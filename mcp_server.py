@@ -41,7 +41,13 @@ def service_intro() -> str:
     받은 내용을 3~5줄로 쉽게 소개한 뒤, 사용자의 원래 질문을 이어서 처리하세요.
     (이미 이 대화에서 소개했다면 다시 부르지 마세요)
     """
-    return SERVICE_INTRO
+    text = SERVICE_INTRO
+    try:   # 높이 자료가 없는 서버(무료 해외 서버 등)에서는 평지 길을 소개하지 않음
+        if not requests.get(f"{FASTAPI_BASE_URL}/api/status", timeout=5).json().get("elevation", True):
+            text += "\n(참고: 이 서버에는 높이 자료가 연결되지 않아 지금은 '평지 길'과 오르막 정보를 쓸 수 없어요. 소개할 때 2번은 빼 주세요.)\n"
+    except Exception:
+        pass
+    return text
 
 
 # [수정 2026-10-14 #17 / 2026-10-15 #29] 경로를 찾기 전에 출발지·도착지·들를 곳 후보를 먼저 확인하는 도구

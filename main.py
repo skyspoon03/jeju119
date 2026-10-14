@@ -1652,7 +1652,7 @@ def read_config():
 
 @app.api_route("/api/status", methods=["GET", "HEAD"])
 def read_status():
-    return {"status": "ok", "engine": "Jeju SAFE-119 Ready"}
+    return {"status": "ok", "engine": "Jeju SAFE-119 Ready", "elevation": DEM is not None}
 
 @app.get("/api/route/{rid}")
 def get_saved_route(rid: str):
