@@ -1636,7 +1636,7 @@ def save_route_for_map(data):
 def _index_html_path():
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])   # HEAD: Render 같은 서버가 살아있는지 확인할 때 씀
 def page_root():
     return FileResponse(_index_html_path())
 
@@ -1650,7 +1650,7 @@ def read_config():
     (JavaScript 키는 원래 웹페이지에 공개되는 키라 내보내도 됨. 등록한 도메인에서만 동작함)"""
     return {"kakao_js_key": KAKAO_JS_KEY}
 
-@app.get("/api/status")
+@app.api_route("/api/status", methods=["GET", "HEAD"])
 def read_status():
     return {"status": "ok", "engine": "Jeju SAFE-119 Ready"}
 
