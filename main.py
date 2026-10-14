@@ -1859,6 +1859,18 @@ def _retrace_ratio(poly, tol_m=20.0):
     vals = [dd <= tol_m for dd, p in zip(d, second) if haversine_distance(p[0], p[1], s0[0], s0[1]) > 80]
     return float(np.mean(vals)) if vals else 0.0
 
+def _split_route_at(poly, pts):
+    """경로(poly)를 들를 곳 위치에서 잘라 구간별로 돌려줌: [(구간 번호, 구간 좌표들), …]
+    pts = [출발, 들를 곳…, 도착]"""
+    if not poly or len(pts) < 3: return [(0, poly)]
+    arr = np.array([to_meters(p[0], p[1]) for p in poly])
+    cut, start = [0], 0
+    for q in pts[1:-1]:
+        d = np.hypot(*(arr[start:] - np.array(to_meters(q[0], q[1]))).T)
+        start = start + int(np.argmin(d)); cut.append(start)
+    cut.append(len(poly) - 1)
+    return [(i, poly[cut[i]:cut[i + 1] + 1]) for i in range(len(cut) - 1)]
+
 def _order_stops(start, stops, end):
     """들를 곳이 여러 개면, 직선거리 기준으로 가장 덜 돌아가는 순서를 고름 (최대 4곳)"""
     if len(stops) <= 1: return stops
@@ -2228,11 +2240,39 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     raw = [_cand("최단", short, is_shortest=True)]
     if stop_list:
         pts = [S] + [(p["lat"], p["lng"]) for p in stop_list] + [E]
+        base_runs = {}
         for opt, nm in ((0, "들를곳경유(추천)"), (4, "들를곳경유(큰길)"), (30, "들를곳경유(최단)")):
             r = _route_points(pts, search_option=opt)
-            if r[0]: raw.append(_cand(nm, r, forced=True))
+            if r[0]:
+                raw.append(_cand(nm, r, forced=True)); base_runs[opt] = r
         if len(raw) == 1:
             return {"success": False, "error": "들를 곳을 지나가는 보행 경로를 찾지 못했습니다."}
+        # [수정 2026-10-15 #36] 들를 곳이 있어도 경로 종류마다 다른 길이 나오도록,
+        #  '들를 곳 사이 구간'마다 테마에 맞는 경유지를 하나 더 넣은 후보를 만듦
+        #  (예전엔 티맵 기본 3가지만 비교해서 밝은 길·새로운 길·카페 길이 모두 같게 나왔음)
+        if themes != ["빠른길"] or avoid:
+            ref = base_runs.get(30) or base_runs.get(0) or next(iter(base_runs.values()))
+            d_ref = min(r[1] for r in base_runs.values())
+            jobs = []
+            for li, leg in _split_route_at(ref[0], pts):
+                if len(leg) < 2 or sum(haversine_distance(leg[i][0], leg[i][1], leg[i + 1][0], leg[i + 1][1])
+                                       for i in range(len(leg) - 1)) < 300:
+                    continue
+                wps = []
+                if "안심" in themes: wps += [(w[0], w[1], "밝은곳") for w in _pick_bright_waypoints(leg)[:1]]
+                if any(t in ("새로운길", "빠른길", "평지") for t in themes):
+                    wps += [(w[0], w[1], "비켜가기") for w in _pick_detour_waypoints(leg)[:2]]
+                if is_place_theme(theme):
+                    tw = _pick_theme_waypoints(leg, theme)[:1]
+                    wps += [(w["lat"], w["lng"], "테마") for w in tw]
+                    if not tw:   # 옆에 장소가 몰린 곳을 못 찾으면, 옆 골목으로 돌아가는 길도 비교해 봄
+                        wps += [(w[0], w[1], "비켜가기") for w in _pick_detour_waypoints(leg)[:2]]
+                for (wl, wg, kind) in wps:
+                    jobs.append((f"들를곳경유+구간{li + 1}{kind}", pts[:li + 1] + [(wl, wg)] + pts[li + 1:]))
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                for nm, r in zip([j[0] for j in jobs], ex.map(lambda j: _route_points(j[1], search_option=0), jobs)):
+                    if r[0] and r[1] <= min(d_ref * 1.3, d_ref + 1200.0):
+                        raw.append(_cand(nm, r, forced=True))
     elif themes != ["빠른길"] or avoid:
         raw.append(_cand("추천(0)", _route(s_info, e_info, search_option=0)))
         raw.append(_cand("대로(4)", _route(s_info, e_info, search_option=4)))
@@ -2310,6 +2350,12 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         elif theme == "안심": reason += f" 들를 곳을 지나는 길 중 안전 점수가 가장 높은 길이에요 ({best['score']}점)."
         elif theme == "새로운길": reason += f" 그중 최단 경로와 겹치는 구간이 가장 적은 길이에요 ({int(best['overlap'] * 100)}%)."
         elif theme == "평지" and best.get("slope"): reason += f" 그중 오르막이 가장 적은 길이에요 (오르막 총 {best['slope']['ascent_m']:.0f}m)."
+        elif is_place_theme(theme):
+            tw = theme.split(":", 1)[-1]
+            reason += f" 그중 길 주변에 {tw}{_josa_iga(tw)} 가장 많은 길이에요 ({len(best['pois'])}곳)."
+        n_cmp = len([c for c in evals if c.get("forced")])
+        if n_cmp > 1:
+            reason += f" (들를 곳을 지나는 길 {n_cmp}개를 비교했어요)"
     elif multi:
         reason = ((f"비교한 길 {len(evals)}개 중 {theme_name} 조건을 함께 가장 잘 맞추는 길이에요. {_diff_text(diff)}. "
                    if has_alt else f"다른 길 {len(evals) - 1}개와 비교했지만, 지금 길이 {theme_name} 조건을 함께 가장 잘 맞춰요. ")
