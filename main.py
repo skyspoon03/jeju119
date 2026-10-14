@@ -2649,8 +2649,14 @@ if MCP_HTTP:
     _MCP_SERVER = _mcp_module.mcp
     _MCP_APP = _MCP_SERVER.streamable_http_app(
         streamable_http_path="/mcp", stateless_http=os.environ.get("MCP_STATELESS", "0") == "1",
-        json_response=os.environ.get("MCP_JSON", "0") == "1",
+        json_response=os.environ.get("MCP_JSON", "1") == "1",
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+    # [수정 2026-10-15 #37] 알림 전용 통로(GET /mcp, SSE)는 쓰지 않음 → 바로 405로 답함
+    #  Render 같은 프록시가 열린 채로 기다리는 통로를 붙잡아 두면 PlayMCP가 다음 요청(도구 목록)을 못 보내고 끊었음
+    @app.get("/mcp")
+    def _mcp_no_stream():
+        return JSONResponse({"jsonrpc": "2.0", "error": {"code": -32000, "message": "SSE stream not supported; use POST"}},
+                            status_code=405, headers={"Allow": "POST, DELETE"})
     app.mount("/", _MCP_APP)      # 위에 만든 /, /map, /api/... 가 먼저이고, 나머지(/mcp)는 MCP 로
 else:
     _MCP_SERVER = _MCP_APP = None
