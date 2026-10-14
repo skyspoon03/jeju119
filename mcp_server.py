@@ -278,7 +278,8 @@ if __name__ == "__main__":
     if os.environ.get("MCP_TRANSPORT") == "streamable-http":
         from mcp.server.transport_security import TransportSecuritySettings
         mcp.run(transport="streamable-http", host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("MCP_PORT", "8001")),
-                stateless_http=True, json_response=True,
+                stateless_http=os.environ.get("MCP_STATELESS", "0") == "1",
+        json_response=os.environ.get("MCP_JSON", "0") == "1",
                 transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
     else:
         mcp.run(transport="stdio")

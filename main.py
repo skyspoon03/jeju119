@@ -2582,7 +2582,8 @@ if MCP_HTTP:
     from mcp.server.transport_security import TransportSecuritySettings
     _MCP_SERVER = _mcp_module.mcp
     _MCP_APP = _MCP_SERVER.streamable_http_app(
-        streamable_http_path="/mcp", stateless_http=True, json_response=True,
+        streamable_http_path="/mcp", stateless_http=os.environ.get("MCP_STATELESS", "0") == "1",
+        json_response=os.environ.get("MCP_JSON", "0") == "1",
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
     app.mount("/", _MCP_APP)      # 위에 만든 /, /map, /api/... 가 먼저이고, 나머지(/mcp)는 MCP 로
 else:
