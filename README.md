@@ -1,3 +1,14 @@
+---
+title: Jeju SAFE-119
+emoji: 🛡️
+colorFrom: blue
+colorTo: yellow
+sdk: docker
+app_port: 7860
+pinned: false
+short_description: 가로등·안전시설·높낮이로 고른 제주 걷기 길
+---
+
 # 제주 SAFE-119
 
 제주 공공데이터로 걷기 길을 골라 주는 서비스예요. 일반 지도 앱은 가장 빠른 길만 알려주는데, 제주 SAFE-119는 길마다 가로등과 안전시설, 오르막을 따져 보고 사용자가 원하는 조건에 맞는 길을 골라요.

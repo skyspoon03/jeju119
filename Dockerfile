@@ -1,9 +1,16 @@
-# 무료 서버(Hugging Face Spaces, Render, Koyeb 등)나 교수님 서버에서 같은 방식으로 실행하기 위한 설정
+# 무료 서버(Hugging Face Spaces 등)나 교수님 서버에서 같은 방식으로 실행하기 위한 설정
 FROM python:3.12-slim
-WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-COPY . .
+
+# Hugging Face Spaces 는 1000번 사용자로 실행하므로, 그 사용자가 파일을 쓸 수 있게 만듦
+RUN useradd -m -u 1000 user
+USER user
+ENV HOME=/home/user PATH=/home/user/.local/bin:$PATH
+WORKDIR /home/user/app
+
+COPY --chown=user requirements.txt .
+RUN pip install --no-cache-dir --user -r requirements.txt
+COPY --chown=user . .
+
 # 키는 여기 적지 말고, 서버 설정 화면의 '환경변수(Secrets)'에 넣으세요
 ENV HOST=0.0.0.0 PORT=7860 MCP_HTTP=1 TMAP_DAILY_LIMIT=900 PYTHONUNBUFFERED=1
 EXPOSE 7860
