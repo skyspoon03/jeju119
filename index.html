@@ -680,7 +680,9 @@
       const mk = layers.ends.add(pin(p.lat, p.lng, stops.length > 1 ? String(i + 1) : '★', css('--stop'),
         `<b>들를 곳 ${i + 1}. ${esc(p.name)}</b><br><small>${hrs}</small>`, 950, 'stop'));
       const li = document.createElement('li');
-      li.innerHTML = `<span class="n" style="background:var(--stop)">${i + 1}</span><span><b>${esc(p.name)}</b><span class="hours">${hrs}</span></span>`;
+      const loose = p.query && p.exact === false
+        ? `<span class="hours" style="color:var(--warn)">'${esc(p.query)}'(으)로 찾은 곳이에요. 다른 곳이면 주소로 다시 적어 주세요${p.address ? ' (' + esc(p.address) + ')' : ''}</span>` : '';
+      li.innerHTML = `<span class="n" style="background:var(--stop)">${i + 1}</span><span><b>${esc(p.name)}</b>${loose}<span class="hours">${hrs}</span></span>`;
       li.onclick = () => { zoomTo(mk.pos, 3); mk.openPopup(); };
       stopList.appendChild(li);
     });

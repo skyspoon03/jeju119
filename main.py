@@ -2108,6 +2108,20 @@ def _cand(name, r, **extra):
 def _avoids(c, avoid):
     return bool(avoid) and any(a in rn for a in avoid for rn in (c.get("road_names") or []))
 
+def _norm_place_name(x):
+    x = re.sub(r'\(.*?\)|\[.*?\]', '', str(x or ''))
+    x = re.sub(r'[\s·\-_.,]', '', x)
+    return re.sub(r'^제주(특별자치도)?', '', x)
+
+def _name_match_score(query, name):
+    """사용자가 말한 이름과 장소 이름이 얼마나 맞는지: 3 똑같음 / 2 그 이름이 통째로 들어 있음 / 1 앞부분이 같음 / 0 다름"""
+    q, n = _norm_place_name(query), _norm_place_name(name)
+    if not q or not n: return 0
+    if q == n: return 3
+    if q in n or n in q: return 2
+    if n.startswith(q[:max(2, len(q) - 2)]): return 1
+    return 0
+
 def _resolve_stops(via_xy, via_name, stops, near):
     """들를 곳: 확인된 좌표(via_xy, '|'로 여러 개) 또는 이름(stops, ','로 여러 개)"""
     out = []
@@ -2120,8 +2134,13 @@ def _resolve_stops(via_xy, via_name, stops, near):
         for nm in [x.strip() for x in str(stops).split(",") if x.strip()]:
             c = search_place_candidates(nm, limit=5)
             if c:
-                c.sort(key=lambda p: haversine_distance(near[0], near[1], p["lat"], p["lng"]))
-                out.append({"name": c[0]["name"], "lat": c[0]["lat"], "lng": c[0]["lng"], "address": c[0].get("address")})
+                # [수정 2026-10-15 #35] 이름이 정확히 맞는 곳을 먼저 고르고, 이름이 비슷한 곳끼리만 가까운 곳을 고름
+                #  (예: '제주중앙중학교' → 더 가까운 '제주중앙여자중학교'가 아니라 이름이 똑같은 곳)
+                #  (체인점처럼 이름이 다 같으면 출발지에서 가까운 지점)
+                c.sort(key=lambda p: (-_name_match_score(nm, p.get("name")),
+                                      haversine_distance(near[0], near[1], p["lat"], p["lng"])))
+                out.append({"name": c[0]["name"], "lat": c[0]["lat"], "lng": c[0]["lng"], "address": c[0].get("address"),
+                            "query": nm, "exact": _name_match_score(nm, c[0]["name"]) >= 3})
             else:
                 out.append({"name": nm, "missing": True})
     return out[:4]
@@ -2365,7 +2384,8 @@ def _stops_with_hours(stop_list):
     for p in stop_list:
         hours, keys = tmap_poi_hours(p["name"], p["lat"], p["lng"])
         keys_log.append(keys)
-        out.append({"name": p["name"], "lat": p["lat"], "lng": p["lng"], "address": p.get("address"), "hours": hours})
+        out.append({"name": p["name"], "lat": p["lat"], "lng": p["lng"], "address": p.get("address"), "hours": hours,
+                    "query": p.get("query"), "exact": p.get("exact", True)})
     _req_state.hours_keys = keys_log
     return out
 

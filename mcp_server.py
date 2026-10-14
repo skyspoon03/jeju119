@@ -215,7 +215,9 @@ def calculate_context_route(start: str, end: str = "", purpose: str = "", start_
             lines = []
             for i, s in enumerate(res["stops"], 1):
                 hrs = f"영업시간 정보(티맵): {s['hours']}" if s.get("hours") else "영업시간 정보 없음 → 방문 전에 확인 필요"
-                lines.append(f"   {i}. {s['name']} — {hrs}")
+                found = (f" ('{s['query']}'(으)로 찾은 곳 — 맞는지 사용자에게 확인하세요{', 주소: ' + s['address'] if s.get('address') else ''})"
+                         if s.get("query") and not s.get("exact", True) else "")
+                lines.append(f"   {i}. {s['name']}{found} — {hrs}")
             stops_block = "\n📌 들를 곳 (지나가는 순서):\n" + "\n".join(lines) + "\n"
 
         # ── 길 주변 장소 ──
