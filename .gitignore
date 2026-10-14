@@ -37,3 +37,6 @@ index_before_*.html
 # 폴더 정리용 임시 파일
 cleanup.ps1
 폴더정리.bat
+
+# 출처를 확인하지 못했고 코드에서 쓰지 않는 파일
+List.xls
