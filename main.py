@@ -2660,8 +2660,8 @@ if MCP_HTTP:
     app.mount("/", _MCP_APP)      # 위에 만든 /, /map, /api/... 가 먼저이고, 나머지(/mcp)는 MCP 로
 
     # [수정 2026-10-15 #38] PlayMCP 연결 문제를 찾기 위한 기록: /mcp 로 온 요청의 종류와 응답을 짧게 로그에 남김
-    #  (MCP_DEBUG=0 이면 끔. 사용자가 입력한 장소 등은 앞 300자만)
-    if os.environ.get("MCP_DEBUG", "1") == "1":
+    #  (MCP_DEBUG=1 일 때만 켬. 사용자가 입력한 장소 등은 앞 300자만)
+    if os.environ.get("MCP_DEBUG", "0") == "1":
         class _McpLog:
             def __init__(self, inner): self.inner = inner
             async def __call__(self, scope, receive, send):
