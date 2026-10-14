@@ -1,0 +1,278 @@
+import os
+import sys
+import requests
+from mcp.server.mcpserver import MCPServer
+
+mcp = MCPServer("Jeju-SAFE-119")
+FASTAPI_BASE_URL = os.environ.get("FASTAPI_BASE_URL", "http://127.0.0.1:8000")   # 서버에 올릴 땐 환경변수로 바꿀 수 있음
+
+THEME_LIST = ("빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 옷가게가 많은 길 / 음식점이 많은 길 / "
+              "관광지가 많은 길 / 카페가 많은 길 / 그 외(직접 말하기)")
+THEME_CHOICES = THEME_LIST.replace(" / ", ", ")
+
+
+# [수정 2026-10-15 #33] 처음 쓰는 사람(평가자 등)에게 서비스를 소개하는 도구
+SERVICE_INTRO = """제주 SAFE-119 소개 (사용자에게 3~5줄로 쉽게 풀어서 전하세요. 표나 긴 목록은 쓰지 마세요)
+
+한 줄 소개: 일반 지도 앱은 빠른 길만 알려주지만, 제주 SAFE-119는 제주 공공데이터로 길을 하나하나 따져 보고 원하는 조건에 맞는 걷기 길을 골라 줍니다.
+
+할 수 있는 것:
+1. 밝은 길 — 제주시·서귀포시 가로등·보안등 위치로 길의 밝기와 어두운 구간을 계산하고, 파출소·편의점·여성안심귀갓길을 더해 100점 만점 안전 점수를 매깁니다.
+2. 평지 길 — 국토지리정보원 높이 자료로 오르막·내리막을 계산해 덜 힘든 길을 고릅니다 (유모차·어르신과 걸을 때).
+3. 조건 섞기 — "밝은 길 + 평지 길"처럼 여러 조건을 함께 고르면 둘 다 가장 잘 맞추는 길을 찾습니다. 카페·음식점·관광지·바닷가가 많은 길, 직접 말한 장소(예: 약국)가 많은 길도 됩니다.
+4. 산책 코스 — 출발지로 돌아오는 30분 같은 산책 코스를 만들고, '다른 코스'로 방향을 바꿀 수 있습니다.
+5. 꼭 들를 곳 — "동문시장에서 과일시루 사고 탑동 가기"처럼 들를 가게를 넣은 길을 찾고, 영업시간 정보가 있으면 알려 줍니다.
+6. 지도 페이지 — 결과마다 지도 링크를 주고, 지도의 '걷는 길 한 줄' 띠에서 어두운 구간과 오르막을 한눈에 볼 수 있습니다.
+
+시작 방법 예시 (하나를 골라 권하세요):
+- "제주시외버스터미널에서 탑동광장까지 밝고 평평한 길로 가고 싶어"
+- "제주시청에서 30분 산책 코스 추천해줘"
+- "동문시장에서 과일시루 들렀다가 탑동 가는 길"
+"""
+
+
+@mcp.tool()
+def service_intro() -> str:
+    """제주 SAFE-119가 무엇을 할 수 있는지 소개하는 도구입니다.
+
+    이런 때 부르세요:
+    - 이 대화에서 사용자가 처음 길안내·산책을 물어볼 때 (find_places 를 부르기 전에 한 번만)
+    - 사용자가 "뭐 할 수 있어?", "이게 뭐야?", "어떻게 써?"처럼 물어볼 때
+    받은 내용을 3~5줄로 쉽게 소개한 뒤, 사용자의 원래 질문을 이어서 처리하세요.
+    (이미 이 대화에서 소개했다면 다시 부르지 마세요)
+    """
+    return SERVICE_INTRO
+
+
+# [수정 2026-10-14 #17 / 2026-10-15 #29] 경로를 찾기 전에 출발지·도착지·들를 곳 후보를 먼저 확인하는 도구
+@mcp.tool()
+def find_places(start: str, end: str = "", stops: str = "") -> str:
+    """제주 길안내·산책을 시작할 때 '가장 먼저' 부르는 도구입니다. 장소를 어떤 곳으로 찾았는지 후보를 보여줍니다.
+
+    사용 순서:
+    0. 이 대화에서 처음 길안내를 하는 거라면, 먼저 service_intro 를 불러 서비스를 짧게 소개하세요 (대화당 한 번).
+    1. 사용자가 출발지·도착지(산책이면 출발지만), 들를 곳을 말하면 이 도구를 먼저 부르세요.
+       - 들를 곳: "동문시장에서 과일시루 사고 갈래"처럼 꼭 들르고 싶은 가게가 있으면 stops 에 넣으세요 (여러 곳은 쉼표로)
+    2. 사용자에게 한 번에 가볍게 물어보세요:
+       - "출발지는 ○○(주소), 도착지는 ○○(주소)로 찾았어요." (각 1번 후보, 들를 곳도 같이)
+         다른 후보가 있으면 "혹시 다른 곳이면 알려주세요 (예: △△, □□)" 정도로 짧게 덧붙이기
+       - 경로 종류를 아직 안 정했으면 "어떤 경로로 가고 싶으신가요?" 와 선택지:
+         빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 옷가게가 많은 길 / 음식점이 많은 길 / 관광지가 많은 길 / 카페가 많은 길 / 그 외(직접 말하기)
+         (여러 개 함께 골라도 된다고 알려 주세요. 예: 밝은 길 + 평지 길)
+       - 산책인데 시간을 안 말했으면 "몇 분 정도 걸을까요? (기본 30분)"도 같이
+       여러 질문을 따로 하지 말고 한 메시지로 물어보세요.
+    3. 사용자가 답하면 calculate_context_route 를 부르세요. 확인된 후보의 xy 값을 start_xy / end_xy / stops_xy 에 넣으세요.
+
+    Args:
+        start: 사용자가 말한 출발지 (장소 이름 또는 도로명 주소)
+        end: 사용자가 말한 도착지. 산책(출발지로 돌아오기)이면 비워 두세요
+        stops: 꼭 들르고 싶은 곳 이름 (여러 곳은 쉼표로, 예: "과일시루, 온누리약국"). 없으면 비워 두세요
+    """
+    try:
+        res = requests.get(f"{FASTAPI_BASE_URL}/api/places", params={"start": start, "end": end, "stops": stops}, timeout=30).json()
+    except Exception as e:
+        return f"⚠ 백엔드 엔진(main.py) 호출 실패: {e}"
+
+    def block(label, info):
+        cands = info.get("candidates", [])
+        if not cands:
+            return f"{label} '{info.get('query')}': 제주에서 찾지 못했습니다. 사용자에게 근처 건물·가게 이름이나 도로명 주소를 물어보세요."
+        lines = [f"{label} '{info.get('query')}' 후보:"]
+        for i, c in enumerate(cands, 1):
+            cat = f" [{c['category']}]" if c.get("category") else ""
+            lines.append(f"   {i}. {c['name']}{cat} - {c.get('address', '')} (xy={c['xy']})")
+        return "\n".join(lines)
+
+    parts = [block("출발지", res.get("start", {}))]
+    if res.get("end"): parts.append(block("도착지", res["end"]))
+    else: parts.append("도착지: 없음 → 출발지로 돌아오는 산책 코스로 안내하면 됩니다.")
+    for i, st in enumerate(res.get("stops", []) or [], 1):
+        parts.append(block(f"들를 곳 {i}", st))
+    return "\n\n".join(parts) + "\n\n→ 1번 후보로 진행할지 경로 종류(와 산책 시간)를 함께 한 번에 가볍게 물어보세요."
+
+
+# [수정 2026-10-14 #6 / 2026-10-15] 도구 설명에 사용 순서를 적음. AI는 이 설명을 읽고 그 순서대로 사용자와 대화함
+@mcp.tool()
+def calculate_context_route(start: str, end: str = "", purpose: str = "", start_xy: str = "", end_xy: str = "",
+                            stops_xy: str = "", stops_name: str = "", minutes: int = 0, variant: int = 0,
+                            avoid_roads: str = "", via_xy: str = "", via_name: str = "") -> str:
+    """제주 보행 경로(출발 → 도착)와 산책 코스(출발지로 돌아오는 한 바퀴)를 추천하고 설명하는 도구입니다.
+    Tmap 보행자 도로망과 제주 공공데이터(가로등·보안등, 여성안심귀갓길, 주변 업종)를 분석합니다.
+
+    사용 순서:
+    1. 먼저 find_places 로 장소 후보를 확인하고, 위치 확인과 경로 종류를 한 메시지로 물어보세요.
+       선택지: 빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 옷가게가 많은 길 / 음식점이 많은 길 / 관광지가 많은 길 / 카페가 많은 길 / 그 외(직접 말하기)
+    2. 이 도구를 부르는 방법:
+       - 일반 길안내: start, end, purpose 와 확인된 start_xy / end_xy
+       - 산책(같은 곳으로 돌아오기, "30분 산책", "한 바퀴"): end 는 비우고 minutes 에 걸을 시간(분, 기본 30)을 넣으세요
+         · 사용자가 "다른 코스", "다른 방향"을 원하면 같은 값에 variant 를 1, 2, 3 … 으로 올려서 다시 부르세요
+       - 들를 곳이 있으면: stops_xy (여러 곳은 '|'로, 예 "33.51,126.52|33.50,126.51") 와 stops_name (같은 순서, '|'로)
+         · 순서는 서버가 덜 돌아가는 순서로 알아서 정합니다
+       - 새로운 길: "평소 안 가본 길", "색다른 길"이면 purpose="새로운 길". 사용자가 평소 다니는 도로를 말하면 avoid_roads 에 (쉼표로)
+       - 바닷가 길: "바다 보면서", "해안 따라"면 purpose="바닷가 길"
+       - 평지 길: "오르막 없는 길", "언덕 피해서", "유모차·어르신이랑 편하게"면 purpose="평지 길" (오르막이 가장 적은 길)
+         · 높낮이 자료가 아직 없으면 도구가 '지원하지 않는다'고 답합니다. 그때는 그대로 전하세요
+       - 여러 조건을 함께 원하면 '+'로 이어서 넣으세요 (최대 3개). 예: "밝고 오르막 없는 길" → purpose="밝은 길 + 평지 길"
+         · '장소가 많은 길'(음식점·카페·관광지·옷가게·바닷가·그 외)은 한 번에 하나만 섞을 수 있어요 (예: "평지 길 + 카페가 많은 길" 가능)
+       사용자가 '그 외'를 고르면 어떤 장소가 많은 길을 원하는지 물어본 뒤, 그 장소 이름을 purpose에 넣으세요. (예: "약국", "꽃집")
+       도구가 '지원하지 않는 조건'이라고 답하면, 그 이유를 그대로 전하고 다른 선택지를 권하세요.
+       도구가 '카카오와 티맵 모두에서 나오지 않는다'고 답하면, 묻기 전에 같은 뜻의 다른 말로 1~2번 더 시도해 보세요.
+       (예: 빵집→베이커리, 술집→호프, 헬스장→피트니스) 그래도 없으면 솔직하게 알려 주세요.
+       데이터에 없는 조건을 지원하는 것처럼 지어내서 설명하지 마세요.
+    3. 결과를 설명할 때:
+       - 왜 이 길(코스)을 골랐는지, 최단 경로보다 얼마나 더 걷는지(산책은 몇 분 코스인지)
+       - 안전 점수(가로등 밝기·끊김 없음·안전시설)와 어두운 구간
+       - 높낮이 정보가 있으면 한 줄로 (예: "오르막 총 12m로 거의 평지예요", "후반에 가파른 오르막이 있어요")
+       - 들를 곳이 있으면 순서와, 영업시간 정보가 있으면 그것도 (없으면 "영업시간은 미리 확인해 주세요")
+       - 테마를 고른 경우 길 주변에 어떤 곳이 있는지
+       회전·횡단보도 같은 단계별 길안내는 설명하지 마세요 (지도에서 보면 됩니다).
+       결과에 있는 '지도로 보기' 링크를 꼭 함께 알려 주세요.
+    4. 결과에 '들렀다 가기 제안'이 있으면 "가장 가까운 ○○이 △m 떨어져 있는데, 들르면 □분 더 걸려요. 들렀다 갈까요?"라고 묻고,
+       좋다고 하면 같은 값에 stops_xy(제안의 xy)와 stops_name(장소 이름)을 넣어 다시 부르세요.
+
+    Args:
+        start: 출발지 이름 (예: "제주시외버스터미널")
+        end: 도착지 이름. 산책(출발지로 돌아오기)이면 비워 두세요
+        purpose: 경로 종류 (빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 옷가게가 많은 길 / 음식점이 많은 길 / 관광지가 많은 길 / 카페가 많은 길) 또는 '그 외' 장소 종류(예: 약국). 여러 개는 '+'로 (예: "밝은 길 + 평지 길")
+        start_xy: find_places 에서 확인된 출발지 xy (예: "33.499726,126.514880")
+        end_xy: find_places 에서 확인된 도착지 xy
+        stops_xy: 들를 곳 xy ('|'로 여러 개)
+        stops_name: 들를 곳 이름 ('|'로 여러 개, stops_xy 와 같은 순서)
+        minutes: 산책 시간(분). 산책일 때만 넣으세요 (10~120, 기본 30)
+        variant: 산책 코스 바꾸기 번호 (처음 0, '다른 코스'마다 1씩 올리기)
+        avoid_roads: 피하고 싶은(평소 다니는) 도로 이름, 쉼표로 (예: "서광로, 중앙로")
+        via_xy: (예전 방식) 들를 곳 하나의 xy. stops_xy 를 쓰세요
+        via_name: (예전 방식) 들를 곳 하나의 이름
+    """
+    try:
+        params = {"start": start, "purpose": purpose}
+        if end and end.strip() and not minutes: params["end"] = end
+        if start_xy: params["start_xy"] = start_xy
+        if end_xy and not minutes: params["end_xy"] = end_xy
+        vx, vn = stops_xy or via_xy, stops_name or via_name
+        if vx: params["via_xy"] = vx
+        if vn: params["via_name"] = vn
+        if vn and not vx:     # 좌표 없이 이름만 왔으면 서버가 이름으로 찾게 함 (들를 곳이 조용히 빠지는 것 방지)
+            params["stops"] = vn.replace("|", ",")
+        if minutes or not params.get("end"): params["loop_minutes"] = int(minutes or 30)
+        if variant: params["variant"] = int(variant)
+        if avoid_roads: params["avoid_roads"] = avoid_roads
+        res = requests.get(f"{FASTAPI_BASE_URL}/api/navigate", params=params, timeout=120).json()
+
+        if not res.get("success"):
+            if res.get("need_theme"):
+                return (f"❓ 경로 종류가 정해지지 않았습니다. 사용자에게 '어떤 경로로 가고 싶으신가요?'라고 묻고 "
+                        f"다음 중 하나를 고르게 한 뒤 다시 호출하세요: {THEME_CHOICES}\n({res.get('error', '')})")
+            if res.get("unsupported_theme"):
+                return f"🚫 {res.get('error')}"
+            if res.get("too_far"):
+                return f"🚌 {res.get('error')}"
+            return f"❌ 경로 탐색 실패: {res.get('error', '위치를 찾을 수 없습니다.')}"
+
+        mode = res.get("mode", "route")
+        theme = res.get("purpose_theme", "")
+        theme_key = res.get("theme_key", "")
+        has_alt = res.get("has_alternative_route", False)
+        stats = res.get("spatial_stats", {})
+        rec = res.get("recommended_route", {})
+        comp = res.get("comparison_with_shortest", {}) or {}
+        sub = stats.get('safety_sub_scores', {}) or {}
+        loop = res.get("loop") or {}
+
+        # ── 거리 / 비교 ──
+        if mode == "loop":
+            compare_str = (f"{loop.get('minutes')}분 산책 코스 ({loop.get('direction') or '들를 곳 경유'} 방향, "
+                           f"같은 길로 되돌아오는 구간 {loop.get('retrace_pct', 0)}%, 비교한 코스 {loop.get('compared')}개)")
+        elif has_alt and comp:
+            dd = comp.get('distance_diff_m', 0)
+            dd_str = (f"{dd:,}m 더 걸음 (+{comp.get('distance_increase_rate', 0)}%)" if dd >= 0
+                      else f"오히려 {-dd:,}m 짧음 (티맵 '최단'은 큰길 위주라 더 짧은 골목길이 있을 수 있음)")
+            compare_str = (f"최단 경로({comp.get('shortest_distance_m', 0):,}m, 약 {comp.get('shortest_time_min', 0)}분)보다 "
+                           f"{dd_str}, 최단 경로와 겹치는 구간 {comp.get('overlap_pct', 0)}%")
+        else:
+            compare_str = "이 길이 최단 경로입니다."
+
+        dark = rec.get("dark_sections", [])
+        dark_str = ("\n".join([f"   • 출발 후 {d['start_m']:,}m ~ {d['end_m']:,}m 구간: 가로등이 적어 어두울 수 있음" for d in dark])
+                    if dark else "   • 가로등이 특히 적은 구간 없음")
+
+        mean_safe, min_safe = stats.get('route_safe_paths_mean_dist'), stats.get('route_safe_paths_min_dist')
+        if mean_safe is None:
+            safe_str = "분석 범위 안에 안심귀갓길 거점 없음"
+        else:
+            counted = " (경로 150m 안이라 안전 점수에 포함됨)" if sub.get('safe_paths', 0) else ""
+            safe_str = f"가장 가까운 곳: {stats.get('route_safe_paths_nearest_name')} (경로에서 최소 {min_safe}m){counted}"
+
+        # ── 들를 곳 ──
+        stops_block = ""
+        if res.get("stops"):
+            lines = []
+            for i, s in enumerate(res["stops"], 1):
+                hrs = f"영업시간 정보(티맵): {s['hours']}" if s.get("hours") else "영업시간 정보 없음 → 방문 전에 확인 필요"
+                lines.append(f"   {i}. {s['name']} — {hrs}")
+            stops_block = "\n📌 들를 곳 (지나가는 순서):\n" + "\n".join(lines) + "\n"
+
+        # ── 길 주변 장소 ──
+        places_block = ""
+        if theme_key not in ("빠른길", "안심", "새로운길", "평지"):
+            sample = rec.get("active_places_sample", [])
+            sample_str = "\n".join([f"   • {p['name']} ({p.get('category', '')}) - {p.get('address', '')}" for p in sample]) if sample else "   (길 주변에 해당 장소 없음)"
+            label = theme.replace('이 많은 길', '').replace('가 많은 길', '').replace(' 길', '')
+            places_block = f"\n🏪 길 주변 {label} 장소 ({rec.get('active_poi_count_total', 0)}곳, 일부만 표시):\n{sample_str}\n"
+            src = res.get("place_source")
+            if src:
+                places_block += f"   (장소 정보 출처: {({'kakao': '카카오 장소 검색', 'tmap': '티맵 장소 검색', 'local': '공공데이터 파일'}).get(src, src)})\n"
+
+        sug = res.get("nearby_suggestion")
+        if sug:
+            extra = f"들르면 약 {sug['extra_min']}분({sug['extra_m']:,}m) 더 걸림" if sug.get("extra_m") is not None else "추가 시간 계산 실패"
+            places_block += (f"\n🔀 들렀다 가기 제안: '{sug['name']}' ({sug.get('category') or ''}{', ' + sug['address'] if sug.get('address') else ''})\n"
+                             f"   경로에서 약 {sug['dist_from_route_m']}m, {extra}. 경로 1km 안에 {sug['count_within_1km']}곳 있음\n"
+                             f"   → 사용자가 원하면 stops_xy=\"{sug['xy']}\", stops_name=\"{sug['name']}\" 로 다시 호출\n")
+
+        # ── 높낮이 ──
+        elev = res.get("elevation")
+        if elev:
+            elev_str = f"⛰️ 높낮이: {elev.get('summary')}\n"
+            if elev.get("shortest_ascent_m") is not None:
+                elev_str += f"   (최단 경로 오르막 총 {elev['shortest_ascent_m']:.0f}m)\n"
+            elev_str += f"   높이 {elev.get('start_elev_m', 0):.0f}m에서 출발 → {elev.get('end_elev_m', 0):.0f}m에 도착 (평지 구간 {elev.get('flat_pct_of_route', 0)}%)\n"
+        else:
+            elev_str = ""
+
+        notice = res.get("distance_notice")
+        return (
+            f"📍 {rec.get('title')}\n"
+            f"⏰ 탐색 시각: {res.get('request_time', '')} | 선택한 경로: [{theme}] | 처리 시간: {res.get('processing_time_sec', 0)}초\n"
+            f"📋 이 길을 고른 이유: {res.get('selection_reason', '')}\n"
+            + (f"⚠️ {notice}\n" if notice else "")
+            + f"\n🚶 거리: {rec.get('distance_m', 0):,}m (약 {rec.get('time_min', 0)}분) — {compare_str}\n"
+            f"🛣️ 지나가는 도로: {rec.get('main_roads', '도로명 없음')}\n"
+            f"{stops_block}"
+            f"{elev_str}\n"
+            f"📊 안전 점수: {stats.get('safety_total_score', 0)}점 / 100점\n"
+            f"   • 가로등 {sub.get('lamp_score', 0)}점 / {sub.get('lamp_max', 50):.0f}점 = "
+            f"밝기 {sub.get('lamp_density_score', 0)}/{sub.get('lamp_density_max', 30):.0f} (km당 {sub.get('lamps_per_km', 0)}개) + "
+            f"끊김 없음 {sub.get('lamp_continuity_score', 0)}/{sub.get('lamp_continuity_max', 20):.0f} (어두운 구간 {sub.get('dark_m', 0):,}m, {sub.get('dark_ratio_pct', 0)}%)\n"
+            f"   • 안전시설 {sub.get('facility_score', 0)}점 / {sub.get('facility_max', 50):.0f}점 (지구대·파출소 {sub.get('police', 0)}곳, 편의점 {sub.get('stores', 0)}곳, 안심귀갓길 거점 {sub.get('safe_paths', 0)}곳)\n"
+            f"   • 계산 방법: {sub.get('rule', '')}\n"
+            f"🌙 어두운 구간:\n{dark_str}\n"
+            f"🛡️ 여성안심귀갓길: {safe_str}\n"
+            f"{places_block}\n"
+            f"🗺️ 지도로 보기(추천 경로 그대로 표시): {res.get('map_url', '')}\n"
+        )
+
+    except requests.exceptions.Timeout:
+        return "⚠ 서버 응답 지연: 경로 분석이 2분 안에 끝나지 않았습니다."
+    except Exception as e:
+        return f"⚠ 백엔드 엔진(main.py) 호출 실패 또는 데이터 파싱 오류: {e}"
+
+if __name__ == "__main__":
+    # 내 PC의 Claude 앱: stdio (기본). 따로 띄우고 싶으면 MCP_TRANSPORT=streamable-http, MCP_PORT=8001
+    if os.environ.get("MCP_TRANSPORT") == "streamable-http":
+        from mcp.server.transport_security import TransportSecuritySettings
+        mcp.run(transport="streamable-http", host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("MCP_PORT", "8001")),
+                stateless_http=True, json_response=True,
+                transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+    else:
+        mcp.run(transport="stdio")

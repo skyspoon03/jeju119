@@ -1,384 +1,825 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>제주 SAFE 119 - 보행자 안전 빅데이터 융합 길안내</title>
-    
-    <!-- PWA 앱 변환용 설정 태그 -->
-    <link rel="manifest" href="/manifest.json">
-    <meta name="theme-color" content="#d9534f">
-    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/3063/3063822.png">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>제주 SAFE-119 걷기 지도</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+  /* [수정 2026-10-15 #31] 화면 다시 꾸미기
+     색: 현무암(글자) · 돌담(보조) · 바다(경로·버튼) · 감귤빛 가로등(불빛·강조) · 밤(어두운 구간) */
+  :root {
+    --ink: #23292E; --sub: #5B646B; --faint: #8A9399; --line: #E3E6E4; --bg: #F6F7F5; --paper: #FFFFFF;
+    --sea: #0E6E7E; --sea-deep: #0A5562; --sea-soft: #E3F1F2;
+    --lamp: #EE7A1A; --lamp-soft: #FBE3C9; --glow: #F5B544;
+    --night: #2B3440;
+    --police: #2F5DA8; --store: #2E8B57; --safe: #D6457A; --theme: #EE7A1A; --stop: #F2C230; --short: #8A9399;
+    --warn: #B4541A;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; font-family: 'Pretendard', -apple-system, 'Malgun Gothic', sans-serif; color: var(--ink);
+               background: var(--bg); -webkit-font-smoothing: antialiased; }
+  body { display: flex; overflow: hidden; }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--sea); outline-offset: 2px; }
+  .num { font-variant-numeric: tabular-nums; }
 
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Pretendard', sans-serif; }
-        body, html { width: 100%; height: 100%; overflow: hidden; display: flex; flex-direction: row; }
-        
-        #sidebar {
-            width: 380px; height: 100%; background: #ffffff; z-index: 1000;
-            box-shadow: 2px 0 10px rgba(0,0,0,0.15); display: flex; flex-direction: column; padding: 20px;
-            overflow-y: auto; position: relative; flex-shrink: 0;
-        }
+  /* ── 왼쪽 패널 ── */
+  #panel { width: 420px; height: 100%; background: var(--paper); border-right: 1px solid var(--line);
+           display: flex; flex-direction: column; z-index: 20; }
+  #panelScroll { flex: 1; overflow-y: auto; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 16px 22px; border-bottom: 1px solid var(--line); }
+  .brand svg { flex: none; }
+  .brand b { font-size: 17px; font-weight: 800; letter-spacing: -.2px; }
+  .brand span { display: block; font-size: 12px; color: var(--sub); margin-top: 1px; }
 
-        @media (max-width: 768px) {
-            body, html { flex-direction: column-reverse; }
-            #sidebar { width: 100%; height: 50%; }
-            #map { width: 100%; height: 50%; }
-        }
+  .block { padding: 18px 22px; border-bottom: 1px solid var(--line); }
+  .block:last-child { border-bottom: 0; }
+  .block h2 { font-size: 13px; font-weight: 700; color: var(--sub); margin-bottom: 10px; }
 
-        h2 { color: #d9534f; margin-bottom: 15px; font-size: 22px; display: flex; align-items: center; gap: 8px; }
-        .input-group { display: flex; flex-direction: column; gap: 10px; margin-bottom: 15px; }
-        label { font-size: 13px; font-weight: bold; color: #555; }
-        input, select { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; }
-        
-        .btn-main {
-            width: 100%; padding: 12px; background: #d9534f; color: white;
-            border: none; border-radius: 6px; font-size: 16px; font-weight: bold; cursor: pointer; margin-top: 5px;
-        }
-        .btn-gps {
-            padding: 10px; background: #20c997; color: white; border: none; border-radius: 6px;
-            font-size: 13px; font-weight: bold; cursor: pointer; margin-bottom: 5px; text-align: center;
-            display: flex; align-items: center; justify-content: center; gap: 6px;
-        }
+  /* 입력 */
+  .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--bg); border-radius: 10px; padding: 3px; margin-bottom: 12px; }
+  .seg button { border: 0; background: transparent; padding: 8px 0; border-radius: 8px; font-size: 14px; font-weight: 600; color: var(--sub); cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px rgba(35,41,46,.12); }
+  .places { position: relative; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .places label { display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid var(--line); }
+  .places label:last-child { border-bottom: 0; }
+  .places .tag { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+                 font-size: 11px; font-weight: 800; color: #fff; }
+  .places input { flex: 1; border: 0; padding: 12px 0; font-size: 15px; background: transparent; min-width: 0; }
+  .places input:focus { outline: none; }
+  .places label:focus-within { background: var(--sea-soft); }
+  .places input::placeholder { color: var(--faint); }
+  #minuteChips { display: none; margin-top: 10px; }
+  #minuteChips.on { display: flex; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 7px 12px; font-size: 13.5px;
+          cursor: pointer; color: var(--ink); }
+  .chip:hover { border-color: var(--faint); }
+  .chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .theme-wrap { margin-top: 14px; }
+  .theme-wrap > p { font-size: 13px; color: var(--sub); margin-bottom: 8px; }
+  #customWrap { display: none; margin-top: 8px; }
+  #customWrap input { width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+  .go { width: 100%; margin-top: 14px; border: 0; border-radius: 12px; padding: 13px; background: var(--sea); color: #fff;
+        font-size: 15.5px; font-weight: 700; cursor: pointer; }
+  .go:hover { background: var(--sea-deep); }
+  .go:disabled { background: var(--faint); cursor: wait; }
 
-        .btn-sos {
-            width: 100%; padding: 14px; background: #ff0000; color: white;
-            border: 2px solid #b30000; border-radius: 8px; font-size: 16px; font-weight: bold;
-            cursor: pointer; margin-top: 15px; animation: pulse 1.5s infinite;
-        }
-        @keyframes pulse {
-            0% { box-shadow: 0 0 0 0 rgba(255, 0, 0, 0.7); }
-            70% { box-shadow: 0 0 0 12px rgba(255, 0, 0, 0); }
-            100% { box-shadow: 0 0 0 0 rgba(255, 0, 0, 0); }
-        }
+  /* [수정 2026-10-15 #33] 처음 온 사람을 위한 소개 */
+  .brand > div { flex: 1; }
+  #helpBtn { flex: none; border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 6px 12px;
+             font-size: 13px; color: var(--sub); cursor: pointer; }
+  #helpBtn:hover { color: var(--ink); border-color: var(--faint); }
+  #intro { padding: 22px 22px 26px; }
+  #intro h2 { font-size: 18px; font-weight: 800; letter-spacing: -.3px; line-height: 1.4; margin-bottom: 6px; }
+  #intro > p { font-size: 13.5px; line-height: 1.65; color: var(--sub); }
+  .feat { list-style: none; margin-top: 16px; display: grid; gap: 14px; }
+  .feat li { display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: start; }
+  .feat .ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; }
+  .feat b { display: block; font-size: 14.5px; font-weight: 700; margin-bottom: 2px; }
+  .feat span { font-size: 13px; line-height: 1.6; color: var(--sub); }
+  .demo { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .demo p { font-size: 13px; color: var(--sub); margin-bottom: 8px; }
+  .demo button { display: block; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--paper);
+                 border-radius: 10px; padding: 10px 12px; font-size: 13.5px; line-height: 1.45; cursor: pointer; margin-top: 6px; }
+  .demo button:hover { border-color: var(--sea); background: var(--sea-soft); }
+  .demo button small { display: block; color: var(--sub); font-size: 12px; }
+  /* 넓은 화면: 처음엔 빈 지도 위에 소개 카드로 띄움 */
+  #mapWrap #intro { position: absolute; left: 24px; top: 24px; max-height: calc(100% - 48px); width: min(460px, calc(100% - 260px));
+                    overflow-y: auto; background: var(--paper); border-radius: 16px; box-shadow: 0 8px 30px rgba(35,41,46,.18); z-index: 15; }
+  #introClose { display: none; float: right; border: 0; background: transparent; font-size: 18px; color: var(--faint); cursor: pointer; margin: -6px -6px 0 0; padding: 4px 8px; }
+  #mapWrap #intro #introClose { display: block; }
+  body.has-result #intro { display: none; }
+  body.has-result.show-intro #intro { display: block; border-bottom: 1px solid var(--line); background: var(--bg); }
 
-        .data-status-card {
-            margin-top: 10px; padding: 10px; background: #eef9f2; border: 1px solid #b2f2bb;
-            border-radius: 6px; font-size: 12px; color: #2b8a3e; display: none;
-        }
+  /* 접힌 검색 요약 */
+  #summary { display: none; align-items: center; gap: 10px; padding: 12px 22px; border-bottom: 1px solid var(--line); background: var(--bg); }
+  #summary p { flex: 1; font-size: 13.5px; line-height: 1.45; min-width: 0; }
+  #summary p b { font-weight: 700; }
+  #summary button { flex: none; border: 1px solid var(--line); background: var(--paper); border-radius: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+  body.has-result #searchBlock { display: none; }
+  body.has-result #summary { display: flex; }
 
-        #result-box {
-            margin-top: 15px; padding: 15px; background: #f8f9fa; border-radius: 8px; border: 1px solid #e9ecef; display: none;
-        }
-        .route-card { margin-bottom: 15px; padding: 12px; border-radius: 8px; background: white; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
-        .fastest { border-left: 5px solid #007bff; }
-        .safest { border-left: 5px solid #d9534f; }
-        .route-title { font-weight: bold; margin-bottom: 8px; font-size: 15px; }
-        .info { font-size: 13px; color: #444; line-height: 1.6; }
+  #msg { display: none; margin: 14px 22px 0; padding: 12px 14px; border-radius: 10px; font-size: 13.5px; line-height: 1.55; }
+  #msg.error { display: block; background: #FCEFE6; color: var(--warn); }
+  #msg.loading { display: block; background: var(--bg); color: var(--sub); }
 
-        .progress-container { margin-top: 6px; background-color: #e9ecef; border-radius: 10px; height: 10px; width: 100%; overflow: hidden; }
-        .progress-bar-sidewalk { background-color: #40c057; height: 100%; width: 0%; transition: width 0.5s; }
+  /* 결과 */
+  #result { display: none; }
+  .route-title { font-size: 19px; font-weight: 800; line-height: 1.35; letter-spacing: -.3px; }
+  .route-theme { display: inline-block; margin-top: 6px; font-size: 13px; font-weight: 600; color: var(--sea); }
+  .facts { display: flex; margin-top: 16px; }
+  .facts div { flex: 1; padding-right: 10px; }
+  .facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+  .facts b { display: block; font-size: 24px; font-weight: 800; letter-spacing: -.5px; line-height: 1.1; }
+  .facts small { font-size: 12px; color: var(--sub); }
+  .facts .score b { color: var(--lamp); }
 
-        #map { flex: 1; height: 100%; position: relative; }
-        #loading { display: none; text-align: center; color: #666; margin-top: 15px; font-weight: bold; }
+  /* 걷는 길 한 줄: 높낮이 + 밝기 */
+  .strip { margin-top: 18px; }
+  .strip svg { display: block; width: 100%; height: auto; touch-action: none; cursor: crosshair; }
+  .strip-read { min-height: 20px; margin-top: 6px; font-size: 12.5px; color: var(--sub); }
+  .strip-key { display: flex; gap: 14px; margin-top: 4px; font-size: 12px; color: var(--sub); }
+  .strip-key i { display: inline-block; width: 14px; height: 6px; border-radius: 3px; vertical-align: middle; margin-right: 5px; }
 
-        .map-control-panel {
-            position: absolute; top: 20px; right: 20px; z-index: 1000;
-            display: flex; flex-direction: column; gap: 10px;
-        }
-        .btn-map-control {
-            background: #ffffff; border-radius: 20px; padding: 10px 18px;
-            font-weight: bold; font-size: 13px; cursor: pointer;
-            box-shadow: 0 3px 8px rgba(0,0,0,0.25); transition: all 0.2s; border: none;
-            display: flex; align-items: center; gap: 6px;
-        }
-        .btn-pop-toggle { border: 2px solid #fd7e14; color: #fd7e14; }
-        .btn-pop-toggle:hover { background: #fff4e6; }
-        .btn-hazard-toggle { border: 2px solid #e03131; color: #e03131; }
-        .btn-hazard-toggle:hover { background: #ffe3e3; }
-        .btn-hazard-toggle.active { background: #e03131; color: white; }
+  .reason { margin-top: 16px; font-size: 14px; line-height: 1.65; }
+  .notice { margin-top: 8px; font-size: 13px; line-height: 1.5; color: var(--warn); }
+  .suggest { display: none; margin-top: 14px; padding: 14px; border-radius: 12px; background: #FEF7DC; font-size: 13.5px; line-height: 1.6; }
+  .suggest button, .ghost { margin-top: 10px; border: 0; border-radius: 9px; padding: 9px 14px; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+  .suggest button { background: var(--ink); color: #fff; }
+  .suggest button:disabled, .ghost:disabled { opacity: .5; cursor: wait; }
+  .ghost { background: var(--sea-soft); color: var(--sea-deep); }
+  .source { margin-top: 8px; font-size: 12px; color: var(--faint); }
 
-        #reportModal {
-            display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            width: 320px; background: white; padding: 20px; border-radius: 10px;
-            box-shadow: 0 5px 20px rgba(0,0,0,0.3); z-index: 2000;
-        }
-        #modalOverlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1999; }
-    </style>
+  /* 안전 점수 */
+  .bars { display: grid; gap: 12px; }
+  .bar-top { display: flex; justify-content: space-between; align-items: baseline; font-size: 13.5px; margin-bottom: 5px; }
+  .bar-top small { font-size: 12px; color: var(--sub); }
+  .bar { height: 8px; border-radius: 8px; background: var(--bg); overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 8px; transition: width .5s ease; }
+  .counts { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; font-size: 13px; }
+  .counts span::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--c); }
+  .rule { margin-top: 12px; font-size: 12px; color: var(--faint); line-height: 1.55; }
+
+  /* 목록 */
+  .list { list-style: none; display: grid; gap: 2px; }
+  .list li { display: flex; gap: 10px; padding: 9px 8px; margin: 0 -8px; border-radius: 9px; font-size: 13.5px; line-height: 1.5; cursor: pointer; }
+  .list li:hover { background: var(--bg); }
+  .list .n { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 800; margin-top: 1px; }
+  .list .empty { cursor: default; color: var(--sub); }
+  .list .empty:hover { background: transparent; }
+  .hours { display: block; font-size: 12.5px; color: var(--sub); }
+  details summary { cursor: pointer; font-size: 13px; color: var(--sub); font-weight: 600; }
+  details[open] summary { margin-bottom: 8px; }
+  .links a { font-size: 13.5px; color: var(--sea); }
+
+  /* ── 지도 ── */
+  #mapWrap { flex: 1; height: 100%; position: relative; }
+  #map { width: 100%; height: 100%; position: relative; z-index: 0; }   /* 지도 위 표시가 소개 카드를 덮지 않게 */
+  .kpop { position: relative; bottom: 18px; background: var(--paper); border-radius: 10px; padding: 10px 28px 10px 12px; font-size: 13px;
+          line-height: 1.5; box-shadow: 0 4px 14px rgba(35,41,46,.22); max-width: 260px; white-space: normal; }
+  .kpop::after { content: ''; position: absolute; left: 50%; bottom: -7px; margin-left: -7px; border: 7px solid transparent; border-bottom: 0; border-top-color: var(--paper); }
+  .kpop .x { position: absolute; top: 5px; right: 8px; cursor: pointer; color: var(--faint); font-size: 14px; }
+  .kpop small { color: var(--sub); }
+  .dotmk { border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 .5px rgba(35,41,46,.35); cursor: pointer; }
+  .pin { width: 30px; height: 30px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); display: grid; place-items: center;
+         border: 2px solid #fff; box-shadow: 0 2px 6px rgba(35,41,46,.35); margin-bottom: 22px; }
+  .pin b { transform: rotate(45deg); color: #fff; font-size: 12px; font-weight: 800; }
+  .pin.stop b { color: var(--ink); }
+  .step-pin { width: 18px; height: 18px; border-radius: 50%; background: #fff; color: var(--sea); border: 2px solid var(--sea);
+              font-size: 10px; font-weight: 800; display: grid; place-items: center; }
+  .here { width: 16px; height: 16px; border-radius: 50%; background: var(--lamp); border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(238,122,26,.25); pointer-events: none; }
+
+  /* 지도 위 상자: 무엇을 보여줄지 + 범례를 하나로 */
+  #layerBox { position: absolute; top: 12px; right: 12px; z-index: 10; background: var(--paper); border-radius: 12px;
+              box-shadow: 0 2px 10px rgba(35,41,46,.18); font-size: 13px; min-width: 190px; }
+  #layerBox summary { padding: 10px 14px; cursor: pointer; font-weight: 700; color: var(--ink); list-style: none; }
+  #layerBox summary::-webkit-details-marker { display: none; }
+  #layerBox summary::after { content: '▾'; float: right; color: var(--faint); }
+  #layerBox[open] summary::after { content: '▴'; }
+  #layerChecks { padding: 0 14px 10px; }
+  #layerChecks label { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; }
+  #layerChecks .sw { flex: none; width: 18px; display: grid; place-items: center; }
+  #layerChecks .fixed { cursor: default; color: var(--sub); }
+  #mapErr { display: none; position: absolute; inset: 0; z-index: 30; background: var(--bg); padding: 48px 40px; font-size: 14px; line-height: 1.8; overflow: auto; }
+  #mapErr code { background: var(--paper); padding: 1px 5px; border-radius: 4px; }
+
+  @media (max-width: 760px) {
+    body { flex-direction: column; }
+    #mapWrap { order: -1; height: 42vh; flex: none; }
+    #panel { width: 100%; flex: 1; min-height: 0; border-right: 0; border-top: 1px solid var(--line); }
+    .brand { padding: 12px 16px; }
+    .block, #summary { padding-left: 16px; padding-right: 16px; }
+    #msg { margin-left: 16px; margin-right: 16px; }
+    #layerBox { top: 8px; right: 8px; min-width: 0; }
+    body.has-result .brand { padding-top: 8px; padding-bottom: 8px; }   /* 휴대폰: 결과가 나오면 로고 줄을 얇게 */
+    body.has-result .brand > div span, body.has-result .brand svg { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+</style>
 </head>
 <body>
 
-    <div id="sidebar">
-        <h2>🛡️ 제주 SAFE 119</h2>
-        
-        <button class="btn-gps" onclick="getMyLocation()">🎯 초고정밀 내 GPS 현재 위치 측위</button>
+<aside id="panel">
+  <div class="brand">
+    <svg width="26" height="30" viewBox="0 0 26 30" aria-hidden="true">
+      <path d="M8 29V9a5 5 0 0 1 5-5h5" fill="none" stroke="#23292E" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M15 4h8l-1.5 4h-5z" fill="#23292E"/>
+      <path d="M16.2 9.5 13 18h12l-3.2-8.5z" fill="#EE7A1A" opacity=".28"/>
+      <path d="M4 29h8" stroke="#23292E" stroke-width="2.2" stroke-linecap="round"/>
+    </svg>
+    <div><b>제주 SAFE-119</b><span>가로등과 안전시설로 고른 제주 걷기 길</span></div>
+    <button type="button" id="helpBtn" aria-controls="intro">처음이세요?</button>
+  </div>
 
-        <div class="input-group">
-            <input type="text" id="startInput" placeholder="출발지 (예: 제주시청 또는 GPS 위치)" value="제주시청">
-            <input type="text" id="endInput" placeholder="도착지 (예: 제주대학교)" value="제주대학교">
-            
-            <label for="modeSelect">🧭 융합 안심 길안내 모드</label>
-            <select id="modeSelect">
-                <option value="max_safe">🛡️ 100% 인도 & 유동인구 융합 안심 모드</option>
-                <option value="pet">🐾 반려동물 안심 산책 모드</option>
-                <option value="auto">⏱️ 시간대별 자동 모드</option>
-                <option value="fast">⚡ 최단 거리 우선 모드</option>
-            </select>
+  <div id="summary">
+    <p id="sumText"></p>
+    <button type="button" id="editBtn">조건 바꾸기</button>
+  </div>
+
+  <div id="panelScroll">
+    <div class="block" id="searchBlock">
+      <form id="searchForm" autocomplete="off">
+        <div class="seg" role="group" aria-label="안내 방식">
+          <button type="button" data-mode="route" aria-pressed="true">길안내</button>
+          <button type="button" data-mode="loop" aria-pressed="false">산책 (돌아오기)</button>
         </div>
-        
-        <button class="btn-main" onclick="searchRoute()">보행자 안전 경로 탐색</button>
-
-        <button class="btn-sos" onclick="triggerSOS()">🚨 SOS 긴급 비상 신고 (112/119)</button>
-
-        <div id="data-status" class="data-status-card">
-            <div id="status-mode"><b>모드:</b> -</div>
-            <div id="status-pop"><b>👥 제주 5종 유동인구 활성지수:</b> <span id="pop-val">0.0</span>/1.0</div>
-            <div id="status-data"><b>💡 연동 데이터:</b> 가로등 7.3만개 + 유동인구 + CCTV/비상벨 + 위험제보</div>
+        <div class="places">
+          <label><span class="tag" style="background:var(--sea)">출</span><input id="startInput" placeholder="출발지 — 장소 이름이나 도로명 주소" required></label>
+          <label id="endRow"><span class="tag" style="background:var(--lamp)">도</span><input id="endInput" placeholder="도착지"></label>
+          <label><span class="tag" style="background:var(--stop);color:var(--ink)">★</span><input id="stopsInput" placeholder="꼭 들를 곳 (선택, 여러 곳은 쉼표로)"></label>
         </div>
-
-        <div id="loading">⏳ 가로등·유동인구·인도망 융합 연산 중...</div>
-
-        <div id="result-box">
-            <div class="route-card safest">
-                <div class="route-title" style="color: #d9534f;">🔴 융합 안심 추천 경로</div>
-                <div class="info" id="safe-info">-</div>
-                <div style="margin-top: 8px; font-size: 11px; font-weight: bold; color: #2b8a3e;">인도/보행자전용 비율 (<span id="safe-side-text">0%</span>)</div>
-                <div class="progress-container"><div id="safe-side-bar" class="progress-bar-sidewalk"></div></div>
-            </div>
-
-            <div class="route-card fastest">
-                <div class="route-title" style="color: #007bff;">🔵 최단 거리 참고 경로</div>
-                <div class="info" id="fast-info">-</div>
-                <div style="margin-top: 8px; font-size: 11px; font-weight: bold; color: #1864ab;">인도/보행자전용 비율 (<span id="fast-side-text">0%</span>)</div>
-                <div class="progress-container"><div id="fast-side-bar" class="progress-bar-sidewalk" style="background-color: #74c0fc;"></div></div>
-            </div>
+        <div class="minutes chips" id="minuteChips" role="group" aria-label="산책 시간">
+          <button type="button" class="chip" data-min="15">15분</button>
+          <button type="button" class="chip" data-min="30" aria-pressed="true">30분</button>
+          <button type="button" class="chip" data-min="45">45분</button>
+          <button type="button" class="chip" data-min="60">1시간</button>
+          <button type="button" class="chip" data-min="90">1시간 30분</button>
         </div>
+        <div class="theme-wrap">
+          <p>어떤 길로 갈까요? 여러 개 함께 고를 수 있어요 <span id="themeHint" style="color:var(--faint)"></span></p>
+          <div class="chips" id="themeChips" role="group" aria-label="경로 종류">
+            <button type="button" class="chip" data-theme="빠른 길">빠른 길</button>
+            <button type="button" class="chip" data-theme="밝은 길" aria-pressed="true">밝은 길</button>
+            <button type="button" class="chip" data-theme="평지 길">평지 길</button>
+            <button type="button" class="chip" data-theme="새로운 길">새로운 길</button>
+            <button type="button" class="chip" data-theme="바닷가 길">바닷가 길</button>
+            <button type="button" class="chip" data-theme="카페가 많은 길">카페 많은 길</button>
+            <button type="button" class="chip" data-theme="음식점이 많은 길">음식점 많은 길</button>
+            <button type="button" class="chip" data-theme="관광지가 많은 길">관광지 많은 길</button>
+            <button type="button" class="chip" data-theme="옷가게가 많은 길">옷가게 많은 길</button>
+            <button type="button" class="chip" data-theme="__custom">직접 입력</button>
+          </div>
+          <div id="customWrap"><input id="customInput" placeholder="많았으면 하는 장소 (예: 약국, 꽃집, 공원)"></div>
+        </div>
+        <button id="searchBtn" class="go" type="submit">길 찾기</button>
+      </form>
     </div>
 
-    <div id="map">
-        <div class="map-control-panel">
-            <button id="popToggleBtn" class="btn-map-control btn-pop-toggle" onclick="togglePopLayer()">🔥 유동인구 밀도 지도 켜기</button>
-            <button id="hazardToggleBtn" class="btn-map-control btn-hazard-toggle" onclick="toggleHazardMode()">⚠️ 보행 위험 구역 제보하기</button>
+    <div id="msg" role="status"></div>
+
+    <section id="intro" aria-label="서비스 소개">
+      <button type="button" id="introClose" aria-label="소개 닫기">✕</button>
+      <h2>제주 밤길, 더 밝고 편한 길로 안내해요</h2>
+      <p>일반 지도 앱은 빠른 길만 알려줘요. 제주 SAFE-119는 제주의 공공데이터로 길을 하나하나 따져 보고, 내가 원하는 조건에 맞는 길을 골라 줘요.</p>
+      <ul class="feat">
+        <li><span class="ic" style="background:var(--lamp-soft)"><svg width="18" height="20" viewBox="0 0 26 30" aria-hidden="true"><path d="M8 29V9a5 5 0 0 1 5-5h5" fill="none" stroke="#23292E" stroke-width="2.6" stroke-linecap="round"/><path d="M15 4h8l-1.5 4h-5z" fill="#EE7A1A"/></svg></span>
+          <div><b>가로등이 많은 밝은 길</b><span>제주시·서귀포시 가로등·보안등 위치로 길의 밝기와 어두운 구간을 계산하고, 파출소·편의점·여성안심귀갓길까지 더해 100점 만점 안전 점수를 매겨요.</span></div></li>
+        <li><span class="ic" style="background:var(--sea-soft)"><svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true"><path d="M1 13 7 5l4 4 3-3 5 7z" fill="#0E6E7E"/></svg></span>
+          <div><b>오르막을 피하는 평지 길</b><span>국토지리정보원 높이 자료로 오르막·내리막을 계산해요. 유모차나 어르신과 걸을 때 덜 힘든 길을 고를 수 있어요.</span></div></li>
+        <li><span class="ic" style="background:#FEF7DC"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 1v16M1 9h16" stroke="#23292E" stroke-width="2.4" stroke-linecap="round"/></svg></span>
+          <div><b>조건을 섞어서 고르기</b><span>"밝은 길 + 평지 길"처럼 여러 개를 함께 고르면, 둘 다 가장 잘 맞추는 길을 찾아요. 카페·음식점·바닷가가 많은 길이나 직접 적은 장소도 섞을 수 있어요.</span></div></li>
+        <li><span class="ic" style="background:var(--bg)"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" fill="none" stroke="#23292E" stroke-width="2.2"/><circle cx="9" cy="2.5" r="2.3" fill="#0E6E7E"/></svg></span>
+          <div><b>산책 코스와 꼭 들를 곳</b><span>출발지로 돌아오는 30분 산책 코스를 만들고, "과일시루 들렀다 가기"처럼 들를 가게를 넣은 길도 찾아요.</span></div></li>
+        <li><span class="ic" style="background:var(--bg)"><svg width="22" height="12" viewBox="0 0 22 12" aria-hidden="true"><rect x="1" y="4" width="20" height="5" rx="2.5" fill="#F5B544"/><rect x="5" y="4" width="5" height="5" fill="#2B3440"/></svg></span>
+          <div><b>걷는 길 한눈에 보기</b><span>결과 위의 띠에서 어두운 구간과 오르막을 한 번에 봐요. 띠 위를 움직이면 지도에 그 지점이 표시돼요.</span></div></li>
+      </ul>
+      <div class="demo">
+        <p>바로 보고 싶다면 예시를 눌러 보세요.</p>
+        <button type="button" data-demo='{"start":"제주시외버스터미널","end":"탑동광장","purpose":"밝은 길 + 평지 길"}'>
+          제주시외버스터미널 → 탑동광장<small>밝은 길 + 평지 길</small></button>
+        <button type="button" data-demo='{"start":"제주시청","purpose":"밝은 길","loop_minutes":"30"}'>
+          제주시청에서 30분 산책<small>밝은 길, 출발지로 돌아오기</small></button>
+        <button type="button" data-demo='{"start":"제주동문시장","end":"탑동광장","purpose":"카페가 많은 길"}'>
+          동문시장 → 탑동광장<small>카페가 많은 길</small></button>
+      </div>
+    </section>
+
+    <div id="result">
+      <div class="block">
+        <h1 class="route-title" id="rTitle"></h1>
+        <span class="route-theme" id="rTheme"></span>
+        <div class="facts">
+          <div><b class="num" id="sDist">-</b><small>거리</small></div>
+          <div><b class="num" id="sTime">-</b><small>걷는 시간</small></div>
+          <div class="score"><b class="num" id="sScore">-</b><small>안전 점수</small></div>
         </div>
+
+        <div class="strip" id="strip">
+          <svg id="stripSvg" viewBox="0 0 360 120" role="img" aria-label="출발부터 도착까지 높낮이와 밝기"></svg>
+          <div class="strip-read" id="stripRead">띠 위에 올려 보면 지도에 그 지점이 표시돼요</div>
+          <div class="strip-key"><span><i style="background:var(--glow)"></i>가로등 있는 구간</span><span><i style="background:var(--night)"></i>어두운 구간</span><span id="keyElev"><i style="background:var(--sea)"></i>높낮이</span></div>
+        </div>
+
+        <p class="reason" id="rReason"></p>
+        <p class="notice" id="rNotice"></p>
+        <div class="suggest" id="rSuggest"></div>
+        <p class="source" id="rSource"></p>
+        <button class="ghost" id="otherLoopBtn" type="button" style="display:none">다른 방향 코스 보기</button>
+      </div>
+
+      <div class="block" id="stopsSection" style="display:none">
+        <h2>들를 곳 (지나가는 순서)</h2>
+        <ul class="list" id="stopList"></ul>
+      </div>
+
+      <div class="block" id="elevSection" style="display:none">
+        <h2>높낮이</h2>
+        <p id="elevText" style="font-size:14px;line-height:1.6"></p>
+        <p class="rule" id="elevRule"></p>
+      </div>
+
+      <div class="block">
+        <h2>안전 점수 <span class="num" id="scTotal" style="color:var(--ink)"></span></h2>
+        <div class="bars">
+          <div>
+            <div class="bar-top"><span>가로등</span><small class="num" id="scLampTxt"></small></div>
+            <div class="bar"><i id="scLampBar" style="background:var(--glow);width:0"></i></div>
+          </div>
+          <div>
+            <div class="bar-top"><span>안전시설</span><small class="num" id="scFacTxt"></small></div>
+            <div class="bar"><i id="scFacBar" style="background:var(--store);width:0"></i></div>
+          </div>
+        </div>
+        <div class="counts">
+          <span style="--c:var(--police)" id="cPolice"></span>
+          <span style="--c:var(--store)" id="cStore"></span>
+          <span style="--c:var(--safe)" id="cSafe"></span>
+          <span style="--c:var(--glow)" id="cLamp"></span>
+        </div>
+        <p class="rule" id="scRule"></p>
+      </div>
+
+      <div class="block">
+        <h2>어두운 구간</h2>
+        <ul class="list" id="darkList"></ul>
+      </div>
+
+      <div class="block">
+        <details>
+          <summary>단계별 길안내 (필요할 때만)</summary>
+          <ul class="list" id="stepList"></ul>
+        </details>
+      </div>
+
+      <div class="block links" id="extraLinks"></div>
     </div>
+  </div>
+</aside>
 
-    <div id="modalOverlay" onclick="closeModal()"></div>
-    <div id="reportModal">
-        <h3 style="margin-bottom: 10px; color: #d9534f;">⚠️ 보행 위험 구역 제보</h3>
-        <p style="font-size: 12px; color: #666; margin-bottom: 10px;">선택한 위치의 위험 요소를 등록하여 다른 보행자의 안전을 지켜주세요.</p>
-        
-        <label style="font-size: 12px; font-weight: bold;">제보 유형</label>
-        <select id="hazardType" style="margin-bottom: 10px;">
-            <option value="가로등 고장">가로등 고장 (야간 어두움)</option>
-            <option value="보육/공사중 불편">공사 중 보행 위험</option>
-            <option value="야간 우범 지역">야간 우범/외딴지역</option>
-        </select>
+<div id="mapWrap">
+  <div id="map"></div>
+  <details id="layerBox" open><summary>지도에 보일 것</summary><div id="layerChecks"></div></details>
+  <div id="mapErr"></div>
+</div>
 
-        <label style="font-size: 12px; font-weight: bold;">상세 설명</label>
-        <input type="text" id="hazardDesc" placeholder="예: 가로등이 꺼져 있어 어두움" style="margin-bottom: 15px;">
+<script>
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmtM = m => m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m) + 'm';
+  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  function showMsg(type, text) { const m = $('msg'); m.className = type; m.innerHTML = text; }
+  function clearMsg() { $('msg').className = ''; $('msg').innerHTML = ''; }
 
-        <button class="btn-main" onclick="submitHazardReport()">제보 등록하기</button>
-    </div>
+  // ── 카카오 지도 ─────────────────────────────────────────────
+  // 서버실행.bat 의 KAKAO_JS_KEY(JavaScript 키)를 /api/config 로 받아서 띄움
+  let map = null, popup = null, hereMark = null;
+  const LAYERS = [   // [이름, 지도 표시 모양, 기본으로 켤지]
+    ['route', '추천 경로', '<svg width="18" height="8"><rect y="1" width="18" height="6" rx="3" fill="#0E6E7E"/></svg>', true, true],
+    ['shortest', '최단 경로 (비교용)', '<svg width="18" height="8"><line x1="1" y1="4" x2="17" y2="4" stroke="#8A9399" stroke-width="3" stroke-dasharray="4 3"/></svg>', true],
+    ['dark', '어두운 구간', '<svg width="18" height="8"><rect y="0" width="18" height="8" rx="3" fill="#2B3440"/></svg>', true],
+    ['police', '지구대·파출소', '<svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#2F5DA8"/></svg>', true],
+    ['store', '편의점', '<svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="#2E8B57"/></svg>', true],
+    ['safe', '여성안심귀갓길', '<svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="#D6457A" fill-opacity=".25" stroke="#D6457A"/></svg>', true],
+    ['theme', '테마 장소', '<svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="#EE7A1A"/></svg>', true],
+    ['steps', '길안내 지점', '<svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="#fff" stroke="#0E6E7E" stroke-width="2"/></svg>', false],
+  ];
+  class Layer {      // 지도에 올린 것들을 한 묶음으로 켜고 끄기
+    constructor(on) { this.items = []; this.on = on; }
+    add(o) { this.items.push(o); o.setMap(this.on ? map : null); return o; }
+    show(v) { this.on = v; this.items.forEach(o => o.setMap(v ? map : null)); }
+    clear() { this.items.forEach(o => o.setMap(null)); this.items = []; }
+  }
+  const layers = { ends: new Layer(true) };
+  LAYERS.forEach(([k, , , on]) => layers[k] = new Layer(on));
+  const ll = (lat, lng) => new kakao.maps.LatLng(lat, lng);
 
-    <script>
-        var map = L.map('map').setView([33.4996213, 126.5311884], 13);
-        L.tileLayer('https://xdworld.vworld.kr/2d/Base/service/{z}/{x}/{y}.png', {
-            maxZoom: 19, attribution: '© 대한민국 국토교통부 V-World'
-        }).addTo(map);
+  function openPopup(pos, html) {
+    const el = document.createElement('div');
+    el.className = 'kpop';
+    el.innerHTML = html + '<span class="x" role="button" aria-label="닫기">✕</span>';
+    el.querySelector('.x').onclick = () => popup.setMap(null);
+    popup.setContent(el); popup.setPosition(pos); popup.setMap(map);
+  }
+  function htmlMarker(lat, lng, html, popupHtml, z, yAnchor) {
+    const el = document.createElement('div');
+    el.innerHTML = html;
+    const pos = ll(lat, lng);
+    const ov = new kakao.maps.CustomOverlay({ position: pos, content: el, xAnchor: .5, yAnchor: yAnchor ?? .5, zIndex: z || 1, clickable: true });
+    if (popupHtml) { el.style.cursor = 'pointer'; el.onclick = () => openPopup(pos, popupHtml); }
+    ov.openPopup = () => popupHtml && openPopup(pos, popupHtml);
+    ov.pos = pos;
+    return ov;
+  }
+  const pinHtml = (label, color, cls) => `<div class="pin ${cls || ''}" style="background:${color}"><b>${label}</b></div>`;
+  const pin = (lat, lng, label, color, popupHtml, z, cls) => htmlMarker(lat, lng, pinHtml(label, color, cls), popupHtml, z, 1);
+  const dot = (lat, lng, px, color, popupHtml) =>
+    htmlMarker(lat, lng, `<div class="dotmk" style="width:${px}px;height:${px}px;background:${color}"></div>`, popupHtml, 2);
+  function line(coords, opt, popupHtml) {
+    const pl = new kakao.maps.Polyline({ path: coords.map(c => ll(c[0], c[1])), strokeWeight: opt.weight, strokeColor: opt.color,
+                                         strokeOpacity: opt.opacity ?? 1, strokeStyle: opt.dash ? 'shortdash' : 'solid', zIndex: opt.z || 1 });
+    if (popupHtml) kakao.maps.event.addListener(pl, 'click', e => openPopup(e.latLng, popupHtml));
+    return pl;
+  }
+  function boundsOf(coords) { const b = new kakao.maps.LatLngBounds(); coords.forEach(c => b.extend(ll(c[0], c[1]))); return b; }
+  function zoomTo(pos, level) { map.setLevel(level); map.setCenter(pos); }
+  function fitRoute(coords) {
+    const narrow = window.innerWidth < 760;
+    map.setBounds(boundsOf(coords), narrow ? 30 : 60, narrow ? 30 : 60, narrow ? 30 : 60, narrow ? 30 : 60);
+  }
 
-        var currentLayers = [];
-        var popLayers = [];
-        var hazardMarkers = [];
-        var myGpsMarker = null;
-        var myGpsCircle = null;
-        var clickedLatLng = null;
-        var isHazardReportMode = false;
+  // 지도를 못 띄운 '진짜 이유'를 구분해서 보여줌
+  const HELP_TAIL = `<br><br><small>설정을 바꾼 뒤에는 이 페이지를 새로고침(Ctrl+F5)해 주세요.</small>`;
+  const MAP_ERRORS = {
+    nokey: () => `<b>서버가 카카오 JavaScript 키를 받지 못했어요.</b><br><br>
+      서버실행.bat 안에 <code>set KAKAO_JS_KEY=키</code> 줄이 있는지 확인하고, <b>서버실행.bat으로</b> 서버를 다시 켜 주세요.<br>
+      확인 방법: <a href="/api/config" target="_blank">${location.origin}/api/config</a> 를 열었을 때 키가 보이면 정상이에요.`,
+    noserver: () => `<b>서버에 연결하지 못했어요.</b><br><br>서버실행.bat이 켜져 있는지 확인해 주세요.`,
+    script: () => `<b>키는 있는데, 카카오 지도 프로그램을 내려받지 못했어요.</b><br><br>
+      다음을 확인해 주세요.<br>
+      1. 인터넷이 연결돼 있는지<br>
+      2. 광고 차단 프로그램(애드블록 등)이 <code>dapi.kakao.com</code>을 막고 있지 않은지 → 이 페이지에서 꺼 보기<br>
+      3. 학교·회사 와이파이라면 카카오 지도가 막혀 있을 수 있어요 → 휴대폰 핫스팟으로 시험해 보기`,
+    domain: () => `<b>키는 있는데, 카카오가 이 주소에서 지도를 쓰지 못하게 막았어요.</b><br><br>
+      지금 주소: <code>${location.origin}</code><br>
+      카카오 개발자 사이트 → 내 애플리케이션 → <b>플랫폼 → Web → 사이트 도메인</b>에 위 주소를 <b>그대로</b> 추가해 주세요.<br>
+      (127.0.0.1 과 localhost 는 다른 주소로 취급돼요. 둘 다 등록해 두면 좋아요.)<br>
+      그래도 안 되면 같은 앱에서 <b>카카오맵</b> 사용 설정이 켜져 있는지 확인해 주세요.`,
+  };
+  function mapError(kind) { const e = $('mapErr'); e.innerHTML = MAP_ERRORS[kind]() + HELP_TAIL; e.style.display = 'block'; }
 
-        loadHazards();
+  async function initMap() {
+    let key = '';
+    try { key = (await (await fetch('/api/config')).json()).kakao_js_key || ''; }
+    catch (e) { mapError('noserver'); return false; }
+    if (!key) { mapError('nokey'); return false; }
+    const why = await new Promise(resolve => {
+      const sc = document.createElement('script');
+      sc.src = 'https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&appkey=' + encodeURIComponent(key);
+      const timer = setTimeout(() => resolve('domain'), 10000);      // 10초 안에 준비가 안 되면 주소(도메인) 문제로 봄
+      sc.onload = () => {
+        if (!(window.kakao && kakao.maps && kakao.maps.load)) { clearTimeout(timer); resolve('domain'); return; }
+        kakao.maps.load(() => { clearTimeout(timer); resolve('ok'); });
+      };
+      sc.onerror = () => { clearTimeout(timer); resolve('script'); };
+      document.head.appendChild(sc);
+    });
+    if (why !== 'ok') { mapError(why); return false; }
+    map = new kakao.maps.Map($('map'), { center: ll(33.4996, 126.5312), level: 6 });
+    map.addControl(new kakao.maps.ZoomControl(), kakao.maps.ControlPosition.LEFT);
+    popup = new kakao.maps.CustomOverlay({ yAnchor: 1, zIndex: 3000, clickable: true });
+    const box = $('layerChecks');
+    LAYERS.forEach(([k, name, sw, on, fixed]) => {
+      const lb = document.createElement('label');
+      if (fixed) { lb.className = 'fixed'; lb.innerHTML = `<span class="sw">${sw}</span>${name}`; }
+      else {
+        lb.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''}><span class="sw">${sw}</span>${name}`;
+        lb.querySelector('input').onchange = e => layers[k].show(e.target.checked);
+      }
+      box.appendChild(lb);
+    });
+    if (window.innerWidth < 760) $('layerBox').open = false;
+    return true;
+  }
 
-        map.on('click', function(e) {
-            if (isHazardReportMode) {
-                clickedLatLng = e.latlng;
-                document.getElementById('modalOverlay').style.display = 'block';
-                document.getElementById('reportModal').style.display = 'block';
-            }
-        });
+  // ── 입력 (안내 방식 · 산책 시간 · 경로 종류) ──────────────────
+  // [수정 2026-10-15 #32] 경로 종류 여러 개 고르기 (최대 3개, '장소가 많은 길'은 하나만)
+  let mode = 'route', minutes = '30', picked = ['밝은 길'];
+  const PLACE_THEMES = new Set(['바닷가 길', '카페가 많은 길', '음식점이 많은 길', '관광지가 많은 길', '옷가게가 많은 길', '__custom']);
+  function press(groupSel, attr, val) {
+    document.querySelectorAll(`${groupSel} [${attr}]`).forEach(b => b.setAttribute('aria-pressed', String(b.getAttribute(attr) === val)));
+  }
+  function setMode(m) {
+    mode = m; press('.seg', 'data-mode', m);
+    $('endRow').style.display = m === 'loop' ? 'none' : 'flex';
+    $('minuteChips').classList.toggle('on', m === 'loop');
+  }
+  function setThemes(list) {
+    picked = list.length ? list : ['밝은 길'];
+    document.querySelectorAll('#themeChips [data-theme]').forEach(b => b.setAttribute('aria-pressed', String(picked.includes(b.dataset.theme))));
+    $('customWrap').style.display = picked.includes('__custom') ? 'block' : 'none';
+  }
+  function toggleTheme(t) {
+    let next = picked.includes(t) ? picked.filter(x => x !== t) : [...picked, t];
+    let hint = '';
+    if (!picked.includes(t) && PLACE_THEMES.has(t)) {          // 장소가 많은 길은 하나만 → 이전 것은 빼기
+      const before = next.length;
+      next = next.filter(x => x === t || !PLACE_THEMES.has(x));
+      if (next.length < before) hint = '(장소가 많은 길은 하나만 고를 수 있어요)';
+    }
+    if (next.length > 3) { next = next.slice(-3); hint = '(최대 3개까지)'; }
+    $('themeHint').textContent = hint;
+    setThemes(next);
+  }
+  document.querySelectorAll('.seg [data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+  document.querySelectorAll('#minuteChips [data-min]').forEach(b => b.onclick = () => { minutes = b.dataset.min; press('#minuteChips', 'data-min', minutes); });
+  document.querySelectorAll('#themeChips [data-theme]').forEach(b => b.onclick = () => {
+    toggleTheme(b.dataset.theme);
+    if (picked.includes('__custom') && b.dataset.theme === '__custom') $('customInput').focus();
+  });
+  if (window.innerWidth >= 760) $('mapWrap').appendChild($('intro'));     // 넓은 화면: 지도 위 카드로
+  $('introClose').onclick = () => {
+    if (document.body.classList.contains('show-intro')) { document.body.classList.remove('show-intro'); $('helpBtn').textContent = '처음이세요?'; }
+    else $('intro').style.display = 'none';
+  };
+  $('helpBtn').onclick = () => {
+    $('intro').style.display = '';
+    document.body.classList.toggle('show-intro');
+    $('helpBtn').textContent = document.body.classList.contains('show-intro') && document.body.classList.contains('has-result') ? '소개 닫기' : '처음이세요?';
+    $('panelScroll').scrollTop = 0;
+    if (!document.body.classList.contains('has-result')) $('intro').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  document.querySelectorAll('[data-demo]').forEach(b => b.onclick = () => {
+    document.body.classList.remove('show-intro'); $('helpBtn').textContent = '처음이세요?';
+    runSearch(JSON.parse(b.dataset.demo), b);
+  });
+  $('editBtn').onclick = () => { document.body.classList.remove('has-result'); $('panelScroll').scrollTop = 0; $('startInput').focus(); };
 
-        function toggleHazardMode() {
-            var btn = document.getElementById('hazardToggleBtn');
-            isHazardReportMode = !isHazardReportMode;
-            if (isHazardReportMode) {
-                btn.classList.add('active');
-                btn.innerText = "📍 지도의 위험 위치를 클릭하세요";
-            } else {
-                btn.classList.remove('active');
-                btn.innerText = "⚠️ 보행 위험 구역 제보하기";
-            }
-        }
+  // ── 걷는 길 한 줄 (높낮이 + 밝기) ─────────────────────────────
+  // 가로 = 출발 후 거리. 위 = 높낮이, 아래 띠 = 가로등 있는 곳(불빛)과 어두운 구간(밤)
+  let stripState = null;
+  function hav(a, b) {
+    const R = 6371000, t = Math.PI / 180, dLa = (b[0] - a[0]) * t, dLo = (b[1] - a[1]) * t;
+    const h = Math.sin(dLa / 2) ** 2 + Math.cos(a[0] * t) * Math.cos(b[0] * t) * Math.sin(dLo / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  function pointAt(cum, coords, dist) {
+    let i = cum.findIndex(c => c >= dist);
+    if (i <= 0) return coords[Math.max(0, i)];
+    const r = (dist - cum[i - 1]) / Math.max(cum[i] - cum[i - 1], 1e-6);
+    return [coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * r, coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * r];
+  }
+  function elevAt(prof, dist) {
+    if (!prof || !prof.length) return null;
+    for (let i = 1; i < prof.length; i++) if (prof[i][0] >= dist) {
+      const r = (dist - prof[i - 1][0]) / Math.max(prof[i][0] - prof[i - 1][0], 1);
+      return prof[i - 1][1] + (prof[i][1] - prof[i - 1][1]) * r;
+    }
+    return prof[prof.length - 1][1];
+  }
+  function renderStrip(d) {
+    const coords = d.route.coords, cum = [0];
+    for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + hav(coords[i - 1], coords[i]));
+    const e = d.elevation, prof = e && e.profile;
+    const total = Math.max(cum[cum.length - 1], prof ? prof[prof.length - 1][0] : 0, 1);
+    const W = 360, L = 2, R = 358, hasE = !!(prof && prof.length > 1);
+    const H = hasE ? 120 : 52, bandY = hasE ? 88 : 18, bandH = 12;
+    const x = m => L + (R - L) * Math.min(m, total) / total;
+    let s = '';
+    if (hasE) {
+      let lo = Math.min(...prof.map(p => p[1])), hi = Math.max(...prof.map(p => p[1]));
+      if (hi - lo < 12) { const m = (hi + lo) / 2; lo = m - 6; hi = m + 6; }   // 거의 평평하면 과장되지 않게
+      const top = 16, bot = bandY - 8, y = z => top + (bot - top) * (1 - (z - lo) / (hi - lo));
+      const pts = prof.map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(' ');
+      s += `<polygon points="${x(0)},${bot} ${pts} ${x(prof[prof.length - 1][0])},${bot}" fill="${css('--sea')}" fill-opacity=".1"/>` +
+           `<polyline points="${pts}" fill="none" stroke="${css('--sea')}" stroke-width="2" stroke-linejoin="round"/>` +
+           `<text x="${L}" y="10" font-size="10.5" fill="${css('--sub')}">${Math.round(prof[0][1])}m</text>` +
+           `<text x="${R}" y="10" font-size="10.5" text-anchor="end" fill="${css('--sub')}">${Math.round(prof[prof.length - 1][1])}m</text>`;
+    }
+    s += `<rect x="${L}" y="${bandY}" width="${R - L}" height="${bandH}" rx="6" fill="${css('--glow')}"/>`;
+    (d.dark_sections || []).forEach(sec => {
+      const a = x(sec.start_m), b = x(sec.end_m);
+      s += `<rect x="${a}" y="${bandY}" width="${Math.max(b - a, 2)}" height="${bandH}" fill="${css('--night')}"/>`;
+    });
+    s += `<rect x="${L}" y="${bandY}" width="${R - L}" height="${bandH}" rx="6" fill="none" stroke="${css('--paper')}" stroke-width="0"/>`;
+    s += `<text x="${L}" y="${bandY + bandH + 14}" font-size="10.5" fill="${css('--sub')}">출발</text>` +
+         `<text x="${R}" y="${bandY + bandH + 14}" font-size="10.5" text-anchor="end" fill="${css('--sub')}">${d.mode === 'loop' ? '돌아옴' : '도착'} ${fmtM(total)}</text>`;
+    s += `<line id="stripCursor" x1="0" x2="0" y1="4" y2="${bandY + bandH}" stroke="${css('--lamp')}" stroke-width="1.5" visibility="hidden"/>`;
+    const svg = $('stripSvg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H + 18 - (hasE ? 18 : 0)}`);
+    svg.innerHTML = s;
+    $('keyElev').style.display = hasE ? '' : 'none';
+    stripState = { coords, cum, total, prof, dark: d.dark_sections || [], x, L, R };
+    $('stripRead').textContent = '띠 위에 올려 보면 지도에 그 지점이 표시돼요';
+  }
+  function stripMove(ev) {
+    if (!stripState || !map) return;
+    const svg = $('stripSvg'), r = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal;
+    const vx = (ev.clientX - r.left) / r.width * vb.width;
+    const t = Math.min(1, Math.max(0, (vx - stripState.L) / (stripState.R - stripState.L)));
+    const dist = t * stripState.total;
+    const c = $('stripCursor'); c.setAttribute('x1', vx); c.setAttribute('x2', vx); c.setAttribute('visibility', 'visible');
+    const p = pointAt(stripState.cum, stripState.coords, Math.min(dist, stripState.cum[stripState.cum.length - 1]));
+    if (!hereMark) hereMark = new kakao.maps.CustomOverlay({ content: '<div class="here"></div>', zIndex: 2500 });
+    hereMark.setPosition(ll(p[0], p[1])); hereMark.setMap(map);
+    const z = elevAt(stripState.prof, dist);
+    const inDark = stripState.dark.some(s => dist >= s.start_m && dist <= s.end_m);
+    $('stripRead').textContent = `출발 후 ${fmtM(dist)}` + (z != null ? ` · 높이 ${Math.round(z)}m` : '') + (inDark ? ' · 가로등이 적은 구간' : '');
+  }
+  function stripLeave() {
+    const c = $('stripCursor'); if (c) c.setAttribute('visibility', 'hidden');
+    if (hereMark) hereMark.setMap(null);
+  }
+  $('stripSvg').addEventListener('pointermove', stripMove);
+  $('stripSvg').addEventListener('pointerdown', stripMove);
+  $('stripSvg').addEventListener('pointerleave', stripLeave);
 
-        function closeModal() {
-            document.getElementById('modalOverlay').style.display = 'none';
-            document.getElementById('reportModal').style.display = 'none';
-            toggleHazardMode();
-        }
+  // ── 결과 그리기 ─────────────────────────────────────────────
+  function placePopup(p) {
+    return `<b>${esc(p.name)}</b>${p.category ? '<br><small>' + esc(p.category) + '</small>' : ''}${p.address ? '<br><small>' + esc(p.address) + '</small>' : ''}`;
+  }
+  function render(d) {
+    Object.values(layers).forEach(l => l.clear()); if (popup) popup.setMap(null); stripLeave();
+    document.body.classList.add('has-result');
+    document.body.classList.remove('show-intro'); $('helpBtn').textContent = '처음이세요?';
+    $('result').style.display = 'block';
+    const isLoop = d.mode === 'loop', q = d.query || {};
 
-        function getMyLocation() {
-            if (navigator.geolocation) {
-                var btn = document.querySelector('.btn-gps');
-                btn.innerText = "🛰️ 위성 GPS 신호 측위 중...";
+    // 접힌 검색 요약 + 입력칸도 지금 경로에 맞춰 둠
+    $('startInput').value = q.start || d.start.name;
+    $('endInput').value = isLoop ? '' : (q.end || d.end.name);
+    $('stopsInput').value = (q.via_name || q.stops || '').split('|').filter(Boolean).join(', ');
+    setMode(isLoop ? 'loop' : 'route');
+    if (isLoop && d.loop) { minutes = String(d.loop.minutes); press('#minuteChips', 'data-min', minutes); }
+    const chipVals = [...document.querySelectorAll('#themeChips [data-theme]')].map(b => b.dataset.theme);
+    const got = [];
+    String(d.theme_name || '').split(' + ').forEach(nm => {
+      if (chipVals.includes(nm)) got.push(nm);
+      else if (String(d.theme_key || '').startsWith('custom:')) { got.push('__custom'); $('customInput').value = d.theme_key.slice(7); }
+    });
+    setThemes([...new Set(got)]);
+    $('sumText').innerHTML = isLoop
+      ? `<b>${esc(d.start.name)}</b>에서 ${d.loop ? d.loop.minutes + '분 ' : ''}산책<br>${esc(d.theme_name)}`
+      : `<b>${esc(d.start.name)}</b> → <b>${esc(d.end.name)}</b><br>${esc(d.theme_name)}`;
 
-                var gpsOptions = {
-                    enableHighAccuracy: true,
-                    timeout: 10000,
-                    maximumAge: 0
-                };
+    $('rTitle').textContent = isLoop ? `${d.start.name}에서 한 바퀴` : `${d.start.name} → ${d.end.name}`;
+    $('rTheme').textContent = d.theme_name;
+    $('sDist').textContent = fmtM(d.route.distance_m);
+    $('sTime').textContent = d.route.time_min + '분';
+    const s = d.safety || {};
+    $('sScore').textContent = Math.round(s.score ?? 0);
+    renderStrip(d);
 
-                navigator.geolocation.getCurrentPosition(function(position) {
-                    var lat = position.coords.latitude;
-                    var lng = position.coords.longitude;
-                    var accuracy = Math.round(position.coords.accuracy);
+    let reason = d.reason || '';
+    $('rReason').textContent = reason;
+    $('rNotice').textContent = d.notice || '';
+    $('rSource').textContent = d.source ? '장소 정보: ' + ({ kakao: '카카오 장소 검색', tmap: '티맵 장소 검색', local: '공공데이터 파일' }[d.source] || d.source) : '';
 
-                    if (myGpsMarker) map.removeLayer(myGpsMarker);
-                    if (myGpsCircle) map.removeLayer(myGpsCircle);
+    const sg = d.nearby_suggestion, box = $('rSuggest');
+    if (sg) {
+      const extra = sg.extra_m != null ? `들렀다 가면 약 <b>${sg.extra_min}분</b>(${fmtM(sg.extra_m)}) 더 걸려요.` : '';
+      box.innerHTML = `가장 가까운 곳은 <b>${esc(sg.name)}</b>${sg.category ? ' (' + esc(sg.category) + ')' : ''}이에요.<br>` +
+        `경로에서 약 ${fmtM(sg.dist_from_route_m)} 떨어져 있어요. ${extra}<br><button id="viaBtn" type="button">여기 들렀다 가기</button>`;
+      box.style.display = 'block';
+      $('viaBtn').onclick = () => runSearch({ ...q, via_xy: sg.xy, via_name: sg.name }, $('viaBtn'));
+      layers.ends.add(pin(sg.lat, sg.lng, '★', css('--stop'), placePopup(sg) + '<br><small>들렀다 갈 수 있는 곳</small>', 900, 'stop'));
+    } else { box.style.display = 'none'; box.innerHTML = ''; }
 
-                    myGpsCircle = L.circle([lat, lng], {
-                        radius: accuracy, color: '#20c997', fillColor: '#20c997', fillOpacity: 0.15
-                    }).addTo(map);
+    if (isLoop) {
+      $('otherLoopBtn').style.display = 'inline-block';
+      $('otherLoopBtn').onclick = () => runSearch({ ...q, variant: String((parseInt(q.variant || '0', 10) || 0) + 1) }, $('otherLoopBtn'));
+    } else $('otherLoopBtn').style.display = 'none';
 
-                    myGpsMarker = L.circleMarker([lat, lng], {
-                        radius: 8, fillColor: '#007bff', color: '#ffffff', weight: 3, fillOpacity: 1
-                    }).addTo(map).bindPopup(`<b>🎯 내 고정밀 GPS 위치</b><br>오차 범위: ±${accuracy}m`).openPopup();
+    // 들를 곳
+    const stops = d.stops || [], stopList = $('stopList');
+    stopList.innerHTML = '';
+    $('stopsSection').style.display = stops.length ? 'block' : 'none';
+    stops.forEach((p, i) => {
+      const hrs = p.hours ? `영업시간(티맵): ${esc(p.hours)}` : '영업시간 정보가 없어요. 가기 전에 확인해 주세요';
+      const mk = layers.ends.add(pin(p.lat, p.lng, stops.length > 1 ? String(i + 1) : '★', css('--stop'),
+        `<b>들를 곳 ${i + 1}. ${esc(p.name)}</b><br><small>${hrs}</small>`, 950, 'stop'));
+      const li = document.createElement('li');
+      li.innerHTML = `<span class="n" style="background:var(--stop)">${i + 1}</span><span><b>${esc(p.name)}</b><span class="hours">${hrs}</span></span>`;
+      li.onclick = () => { zoomTo(mk.pos, 3); mk.openPopup(); };
+      stopList.appendChild(li);
+    });
 
-                    map.setView([lat, lng], 16);
-                    document.getElementById('startInput').value = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
-                    btn.innerText = "🎯 초고정밀 내 GPS 현재 위치 측위";
-                }, function(err) {
-                    btn.innerText = "🎯 초고정밀 내 GPS 현재 위치 측위";
-                    alert("GPS 위치 수신 실패 (" + err.message + ")\n주소창 좌측 위치 권한 허용 상태를 확인해 주세요.");
-                }, gpsOptions);
-            } else {
-                alert("이 브라우저에서는 GPS 위치 조회를 지원하지 않습니다.");
-            }
-        }
+    // 높낮이 글
+    const e = d.elevation;
+    $('elevSection').style.display = e ? 'block' : 'none';
+    if (e) {
+      let t = `<b>${esc(e.level)}</b>. 오르막 총 <b class="num">${Math.round(e.ascent_m)}m</b>, 내리막 총 <span class="num">${Math.round(e.descent_m)}m</span>`;
+      const net = e.end_elev_m - e.start_elev_m;
+      const more = [];
+      if (!isLoop && Math.abs(net) >= 15) more.push(`도착지가 출발지보다 ${Math.round(Math.abs(net))}m ${net > 0 ? '높아요' : '낮아요'}.`);
+      if (e.max_up_pct >= 3) more.push(`가장 가파른 오르막은 ${Math.round(e.max_up_pct)}%` + (e.steep_up_m >= 10 ? `, 가파른 오르막이 약 ${e.steep_up_m}m 있어요.` : '예요.'));
+      if (more.length) t += '<br>' + more.join(' ');
+      if (d.shortest_elevation) t += `<br><span style="color:var(--sub)">최단 경로는 오르막 총 ${Math.round(d.shortest_elevation.ascent_m)}m</span>`;
+      $('elevText').innerHTML = t;
+      $('elevRule').textContent = `높이 자료: 국토지리정보원 수치표고모델${e.dem_res_m ? ` (${Math.round(e.dem_res_m)}m 간격)` : ''}. 경사는 30m 구간 기준이고, 8% 이상이면 가파른 구간으로 봐요.` +
+        (e.dem_res_m > 30 ? ' 짧은 언덕이나 골목 경사는 덜 잡힐 수 있어요.' : '');
+    }
 
-        function triggerSOS() {
-            if (navigator.geolocation) {
-                navigator.geolocation.getCurrentPosition(function(position) {
-                    var lat = position.coords.latitude.toFixed(6);
-                    var lng = position.coords.longitude.toFixed(6);
-                    var msg = `[긴급 SOS 비상신고]\n위험 상황 발생!\n현재 위치: 위도 ${lat}, 경도 ${lng}\n(제주 SAFE 119 앱 자동 긴급 전송)`;
-                    alert(`🚨 112/119 긴급 센터로 정확한 GPS 좌표가 전송되었습니다!\n\n${msg}`);
-                }, null, { enableHighAccuracy: true });
-            } else {
-                alert("🚨 긴급 SOS 비상 신고가 접수되었습니다!");
-            }
-        }
+    // 안전 점수
+    $('scTotal').textContent = `${s.score ?? 0} / 100`;
+    $('scLampTxt').textContent = `${s.lamp_score} / ${s.lamp_max}점 (밝기 ${s.lamp_density_score} + 끊김 없음 ${s.lamp_continuity_score})`;
+    $('scFacTxt').textContent = `${s.facility_score} / ${s.facility_max}점`;
+    requestAnimationFrame(() => {
+      $('scLampBar').style.width = (100 * s.lamp_score / s.lamp_max) + '%';
+      $('scFacBar').style.width = (100 * s.facility_score / s.facility_max) + '%';
+    });
+    $('cPolice').textContent = `지구대·파출소 ${s.police}곳`;
+    $('cStore').textContent = `편의점 ${s.stores}곳`;
+    $('cSafe').textContent = `안심귀갓길 ${s.safe_paths}곳`;
+    $('cLamp').textContent = `가로등 ${s.lamp_count}개 (1km에 ${s.lamps_per_km}개)`;
+    $('scRule').textContent = s.rule ? '계산 방법: ' + s.rule : '';
 
-        async function loadHazards() {
-            try {
-                var res = await fetch('/api/hazards');
-                var data = await res.json();
-                data.hazards.forEach(h => {
-                    var m = L.marker([h.lat, h.lng]).addTo(map)
-                        .bindPopup(`<b>⚠️ [위험 제보] ${h.type}</b><br>${h.desc}`);
-                    hazardMarkers.push(m);
-                });
-            } catch(e) {}
-        }
+    // 지도: 최단 경로(점선) → 추천 경로(바다색, 흰 테두리) → 어두운 구간(밤색)
+    if (d.shortest) layers.shortest.add(line(d.shortest.coords, { color: css('--short'), weight: 5, opacity: .9, dash: true, z: 1 },
+      `최단 경로 ${fmtM(d.shortest.distance_m)}, 약 ${d.shortest.time_min}분`));
+    layers.route.add(line(d.route.coords, { color: '#FFFFFF', weight: 11, opacity: 1, z: 2 }));
+    layers.route.add(line(d.route.coords, { color: css('--sea'), weight: 6, opacity: 1, z: 3 },
+      `추천 경로 ${fmtM(d.route.distance_m)}, 약 ${d.route.time_min}분`));
 
-        async function submitHazardReport() {
-            var type = document.getElementById('hazardType').value;
-            var desc = document.getElementById('hazardDesc').value;
-            if(!desc) return alert("설명을 입력해 주세요!");
+    const darkList = $('darkList'); darkList.innerHTML = '';
+    (d.dark_sections || []).forEach(sec => {
+      const html = `<b>어두운 구간</b><br><small>출발 후 ${fmtM(sec.start_m)} ~ ${fmtM(sec.end_m)}, 주변 가로등 ${sec.lamps}개</small>`;
+      layers.dark.add(line(sec.coords, { color: css('--night'), weight: 7, opacity: 1, z: 4 }, html));
+      const li = document.createElement('li');
+      li.innerHTML = `<span class="n" style="background:var(--night);color:#fff">!</span><span>출발 후 ${fmtM(sec.start_m)} ~ ${fmtM(sec.end_m)}<span class="hours">주변 가로등 ${sec.lamps}개</span></span>`;
+      li.onclick = () => {
+        map.setBounds(boundsOf(sec.coords), 80, 80, 80, 80);
+        const mid = sec.coords[Math.floor(sec.coords.length / 2)];
+        openPopup(ll(mid[0], mid[1]), html);
+      };
+      darkList.appendChild(li);
+    });
+    if (!darkList.children.length) darkList.innerHTML = '<li class="empty">가로등이 특히 적은 구간이 없어요</li>';
 
-            try {
-                var res = await fetch('/api/report_hazard', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({ lat: clickedLatLng.lat, lng: clickedLatLng.lng, type: type, desc: desc })
-                });
-                var data = await res.json();
-                alert(data.message);
-                closeModal();
-                
-                L.marker([clickedLatLng.lat, clickedLatLng.lng]).addTo(map)
-                    .bindPopup(`<b>⚠️ [신규 제보] ${type}</b><br>${desc}`).openPopup();
-            } catch(e) {
-                alert("제보 등록에 실패했습니다.");
-            }
-        }
+    const stepList = $('stepList'); stepList.innerHTML = '';
+    (d.steps || []).forEach((st, i) => {
+      let marker = null;
+      if (st.lat != null && st.lng != null)
+        marker = layers.steps.add(htmlMarker(st.lat, st.lng, `<div class="step-pin">${i + 1}</div>`, `<b>${i + 1}.</b> ${esc(st.text)}`, 5));
+      const li = document.createElement('li');
+      li.innerHTML = `<span class="n" style="background:var(--sea-soft);color:var(--sea-deep)">${i + 1}</span><span>${esc(st.text)}</span>`;
+      li.onclick = () => { if (marker) { zoomTo(marker.pos, 2); marker.openPopup(); } };
+      stepList.appendChild(li);
+    });
 
-        function clearMap() {
-            currentLayers.forEach(layer => map.removeLayer(layer));
-            currentLayers = [];
-        }
+    (d.safety_places || []).forEach(p => {
+      const isStore = p.category === '편의점';
+      (isStore ? layers.store : layers.police).add(dot(p.lat, p.lng, isStore ? 9 : 14, isStore ? css('--store') : css('--police'), placePopup(p)));
+    });
+    (d.safe_paths || []).forEach(p => {
+      const c = new kakao.maps.Circle({ center: ll(p.lat, p.lng), radius: 150, strokeWeight: 1, strokeColor: css('--safe'),
+                                        strokeOpacity: .8, fillColor: css('--safe'), fillOpacity: .12 });
+      kakao.maps.event.addListener(c, 'click', () => openPopup(ll(p.lat, p.lng), `<b>여성안심귀갓길</b><br><small>${esc(p.name)}</small>`));
+      layers.safe.add(c);
+    });
+    (d.theme_places || []).forEach(p => layers.theme.add(dot(p.lat, p.lng, 9, css('--theme'), placePopup(p))));
 
-        async function togglePopLayer() {
-            var btn = document.getElementById('popToggleBtn');
-            if(popLayers.length > 0) {
-                popLayers.forEach(l => map.removeLayer(l));
-                popLayers = [];
-                btn.innerText = "🔥 유동인구 밀도 지도 켜기";
-            } else {
-                btn.innerText = "⏳ 인구 밀도 로딩 중...";
-                var res = await fetch('/api/pop_grid');
-                var data = await res.json();
-                data.spots.forEach(spot => {
-                    var color = spot.score > 0.7 ? '#ff2a2a' : (spot.score > 0.45 ? '#ffa500' : '#3388ff');
-                    var circle = L.circle([spot.lat, spot.lng], {
-                        color: color, fillColor: color, fillOpacity: 0.35, radius: 600
-                    }).addTo(map).bindPopup(`<b>${spot.name}</b><br>👥 유동인구 지수: <b>${spot.score}</b>`);
-                    popLayers.push(circle);
-                });
-                btn.innerText = "❌ 유동인구 밀도 지도 끄기";
-            }
-        }
+    if (isLoop) layers.ends.add(pin(d.start.lat, d.start.lng, '출', css('--sea'), '출발·도착: ' + esc(d.start.name), 1000));
+    else {
+      layers.ends.add(pin(d.start.lat, d.start.lng, '출', css('--sea'), '출발: ' + esc(d.start.name), 1000));
+      layers.ends.add(pin(d.end.lat, d.end.lng, '도', css('--lamp'), '도착: ' + esc(d.end.name), 1000));
+    }
 
-        async function searchRoute() {
-            var start = document.getElementById('startInput').value;
-            var end = document.getElementById('endInput').value;
-            var mode = document.getElementById('modeSelect').value;
+    $('extraLinks').innerHTML = d.kakao_map_url
+      ? `<a href="${esc(d.kakao_map_url)}" target="_blank" rel="noopener">카카오맵에서 출발·도착 위치 열기</a>` : '';
+    $('panelScroll').scrollTop = 0;
+    fitRoute(d.route.coords);
+  }
 
-            if(!start || !end) return alert("출발지와 도착지를 입력하세요!");
+  // ── 검색 (결과는 서버에 저장하지 않음 → 주소에는 조건만 담고 열 때마다 다시 계산) ──
+  async function runSearch(params, btn) {
+    btn.disabled = true;
+    showMsg('loading', '가로등, 안전시설, 주변 장소를 살펴보고 있어요. 3~10초 걸려요.');
+    try {
+      const clean = Object.entries(params).filter(([, v]) => v != null && v !== '');
+      const res = await fetch('/api/navigate?' + new URLSearchParams([...clean, ['include_map', '1']]).toString());
+      const d = await res.json();
+      if (!d.success) { document.body.classList.remove('has-result'); showMsg('error', esc(d.error)); return; }
+      const keep = new URLSearchParams(Object.entries(d.map_data.query || {}).filter(([, v]) => v != null && v !== ''));
+      history.replaceState(null, '', '/map?' + keep.toString());
+      clearMsg();
+      if (!map) { showMsg('error', '경로는 찾았지만 지도를 불러오지 못했어요. 지도 자리에 나온 안내를 확인해 주세요.'); return; }
+      render(d.map_data);
+    } catch (err) {
+      showMsg('error', '서버에 연결하지 못했어요. 서버실행.bat이 켜져 있는지 확인해 주세요.');
+    } finally {
+      btn.disabled = false;
+    }
+  }
 
-            document.getElementById('loading').style.display = 'block';
-            document.getElementById('result-box').style.display = 'none';
-            document.getElementById('data-status').style.display = 'none';
-            clearMap();
+  $('searchForm').addEventListener('submit', e => {
+    e.preventDefault();
+    if (picked.includes('__custom') && !$('customInput').value.trim()) {
+      showMsg('error', '많았으면 하는 장소를 적어 주세요. 예: 약국, 꽃집'); $('customInput').focus(); return;
+    }
+    const purpose = picked.map(t => t === '__custom' ? $('customInput').value.trim() : t).join(' + ');
+    const p = { start: $('startInput').value.trim(), purpose, stops: $('stopsInput').value.trim() };
+    if (mode === 'loop') p.loop_minutes = minutes;
+    else {
+      p.end = $('endInput').value.trim();
+      if (!p.end) { showMsg('error', '도착지를 적거나, 위에서 "산책"을 골라 주세요.'); $('endInput').focus(); return; }
+    }
+    runSearch(p, $('searchBtn'));
+  });
 
-            try {
-                var res = await fetch(`/api/navigate?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&mode=${mode}`);
-                var data = await res.json();
-
-                document.getElementById('loading').style.display = 'none';
-
-                if(!data.success) return alert(data.error || "경로를 찾을 수 없습니다.");
-
-                document.getElementById('data-status').style.display = 'block';
-                document.getElementById('status-mode').innerHTML = `<b>알고리즘:</b> ${data.mode_desc}`;
-                document.getElementById('pop-val').innerText = `${data.pop_score}`;
-
-                document.getElementById('result-box').style.display = 'block';
-                document.getElementById('safe-info').innerHTML = 
-                    `거리: ${(data.safest_path.distance_m/1000).toFixed(2)}km / 예상시간: <b>${data.safest_path.time_min}분</b><br>` +
-                    `💡 <b>확보 가로등: ${data.safest_path.lights}개</b>`;
-
-                document.getElementById('fast-info').innerHTML = 
-                    `거리: ${(data.fastest_path.distance_m/1000).toFixed(2)}km / 예상시간: ${data.fastest_path.time_min}분<br>` +
-                    `💡 확보 가로등: ${data.fastest_path.lights}개`;
-
-                document.getElementById('safe-side-text').innerText = `${data.safest_path.sidewalk_ratio}%`;
-                document.getElementById('safe-side-bar').style.width = `${data.safest_path.sidewalk_ratio}%`;
-
-                document.getElementById('fast-side-text').innerText = `${data.fastest_path.sidewalk_ratio}%`;
-                document.getElementById('fast-side-bar').style.width = `${data.fastest_path.sidewalk_ratio}%`;
-
-                var fastPolyline = L.polyline(data.fastest_path.coords, {color: '#007bff', weight: 5, opacity: 0.7}).addTo(map);
-                var safePolyline = L.polyline(data.safest_path.coords, {color: '#d9534f', weight: 7, opacity: 0.9}).addTo(map);
-
-                var startMarker = L.marker([data.start.lat, data.start.lng]).addTo(map).bindPopup("출발: " + data.start.name);
-                var endMarker = L.marker([data.end.lat, data.end.lng]).addTo(map).bindPopup("도착: " + data.end.name);
-
-                currentLayers.push(fastPolyline, safePolyline, startMarker, endMarker);
-                map.fitBounds(L.latLngBounds([[data.start.lat, data.start.lng], [data.end.lat, data.end.lng]]), {padding: [50, 50]});
-
-            } catch (err) {
-                document.getElementById('loading').style.display = 'none';
-                alert("서버 통신 중 에러가 발생했습니다.");
-            }
-        }
-    </script>
+  const params = new URLSearchParams(location.search);
+  initMap().then(() => {
+    if (params.get('start')) {
+      const p = Object.fromEntries(params.entries());
+      $('startInput').value = p.start || '';
+      $('endInput').value = p.end || '';
+      $('stopsInput').value = (p.via_name || p.stops || '').split('|').join(', ');
+      runSearch(p, $('searchBtn'));
+    } else if (params.get('id')) {
+      showMsg('error', '예전 방식의 지도 링크예요. 경로를 다시 검색해 주세요.');
+    }
+  });
+</script>
 </body>
 </html>

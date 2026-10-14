@@ -1,6 +1,39 @@
-*.csv
-*.xls
-jeju119.zip
-__pycache__/
+# ── 절대 올리면 안 되는 것 ────────────────────────────
+# 1) API 키 (카카오·티맵) — 키는 서버의 환경변수나 .env 에만 넣기
+.env
+서버실행.bat
+
+# 2) 국토지리정보원 높이 자료 — 측량성과라 허가 없이 해외(깃허브 서버 포함)로 내보내면 안 됨
+jeju_dem.npz
+제주 DEM/
+*.img
+*.ige
+*.rrd
+
+# ── 올릴 필요 없는 것 ─────────────────────────────────
+# 실행할 때마다 생기는 기록 (사용자가 입력한 장소가 들어 있음)
+route_debug_log.jsonl
+safe_path_geocode_check.csv
 cache/
-convert_db.py
+__pycache__/
+*.pyc
+
+# 예전 버전 백업
+*.bak
+*_backup_*
+index_osm_backup_*.html
+index_before_*.html
+
+# 이미 CSV(제주도 야외운동기구 위치.csv)로 바꿔 둔 원본 shp 폴더
+제주특별자치도_야외운동기구*/
+
+# 용량이 크고 길찾기에는 쓰지 않는 유동인구 자료 (서버 메모리 절약)
+*유동인구*.csv
+
+# 실수로 생긴 빈 파일
+/3
+/')\[-1\].strip()
+
+# 폴더 정리용 임시 파일
+cleanup.ps1
+폴더정리.bat

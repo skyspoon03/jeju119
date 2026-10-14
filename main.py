@@ -1,215 +1,2594 @@
-import sqlite3
 import os
 import math
+import sys
+import re
 import requests
+import urllib.parse
+import pandas as pd
+import numpy as np
+from datetime import datetime
+from contextlib import asynccontextmanager
+from scipy.spatial import cKDTree
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
-import pandas as pd
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
-app = FastAPI(title="제주 SAFE 119 API")
+# [수정 2026-10-15 #34] 서버에 올릴 때를 위해: 같은 폴더의 .env 파일이 있으면 읽음 (키를 코드·깃허브에 넣지 않기 위해)
+def _load_dotenv(path=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")):
+    if not os.path.exists(path): return
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line: continue
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+_load_dotenv()
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# API 키 설정 (환경 변수)
+KAKAO_API_KEY = os.environ.get("KAKAO_API_KEY", "")
+TMAP_API_KEY = os.environ.get("TMAP_API_KEY", "")
+KAKAO_JS_KEY = os.environ.get("KAKAO_JS_KEY", "")   # [수정 2026-10-15] 웹 지도(카카오 지도)용 JavaScript 키
+# [수정 2026-10-15 #34] 서버 설정 (내 PC에서는 그대로 두면 됨)
+HOST = os.environ.get("HOST", "127.0.0.1")              # 서버에 올릴 땐 0.0.0.0
+PORT = int(os.environ.get("PORT", "8000"))
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")   # 예: https://jeju119.example.com (지도 링크 주소)
+MCP_HTTP = os.environ.get("MCP_HTTP", "0") == "1"        # 1이면 같은 서버의 /mcp 주소로 MCP(PlayMCP용)도 열기
+TMAP_DAILY_LIMIT = int(os.environ.get("TMAP_DAILY_LIMIT", "0"))   # 0이면 제한 없음. 공개 서버에선 900 정도 권장
 
-DB_PATH = "jeju119.db"
+# 제주도 전체 읍면동 대표 중심 좌표 매핑 테이블
+JEJU_EMD_COORDS = {
+    "일도1동": (33.5125, 126.5262), "일도2동": (33.5061, 126.5385),
+    "이도1동": (33.5032, 126.5269), "이도2동": (33.4925, 126.5323),
+    "삼도1동": (33.5005, 126.5181), "삼도2동": (33.5130, 126.5215),
+    "용담1동": (33.5080, 126.5125), "용담2동": (33.5110, 126.5050),
+    "건입동": (33.5180, 126.5380), "화북동": (33.5220, 126.5650),
+    "삼양동": (33.5230, 126.5850), "봉개동": (33.4880, 126.6020),
+    "아라동": (33.4750, 126.5450), "오라동": (33.4900, 126.5150),
+    "연동": (33.4900, 126.4900), "노형동": (33.4830, 126.4750),
+    "외도동": (33.4900, 126.4350), "이호동": (33.4980, 126.4580),
+    "도두동": (33.5080, 126.4680), "애월읍": (33.4610, 126.3280),
+    "한림읍": (33.4130, 126.2650), "한경면": (33.3520, 126.1850),
+    "조천읍": (33.5350, 126.6320), "구좌읍": (33.5240, 126.8520),
+    "성산읍": (33.3850, 126.8800), "표선면": (33.3260, 126.8310),
+    "남원읍": (33.2800, 126.7180), "정방동": (33.2450, 126.5650),
+    "중앙동": (33.2480, 126.5620), "천지동": (33.2460, 126.5580),
+    "효돈동": (33.2620, 126.6180), "영천동": (33.2750, 126.5980),
+    "동홍동": (33.2580, 126.5680), "서홍동": (33.2580, 126.5520),
+    "대륜동": (33.2450, 126.5120), "대천동": (33.2480, 126.4780),
+    "중문동": (33.2520, 126.4320), "예래동": (33.2480, 126.3880),
+    "대정읍": (33.2260, 126.2520), "안덕면": (33.2520, 126.3400),
+    "추자면": (33.9620, 126.3300), "우도면": (33.5050, 126.9550)
+}
 
-hazard_reports = [
-    {"lat": 33.4996213, "lng": 126.5311884, "type": "가로등 고장", "desc": "시청 후문 골목 어두움"}
-]
+# [수정사항 3] 임의 폴백 데이터(SAFE_PATH_HARDCODED_MAP) 원천 삭제
 
-def get_db_connection():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+# [수정사항 8] 투영 좌표계 적용 (제주도 중심 위도 기준 근사 변환)
+LAT_TO_M = 111195.0
+LON_TO_M = 92766.0
 
-def haversine(lat1, lon1, lat2, lon2):
+def to_meters(lat, lon):
+    return float(lat * LAT_TO_M), float(lon * LON_TO_M)
+
+# 전역 공간 트리 및 통계 객체
+light_tree = None
+safe_path_tree = None
+floating_pop_tree = None
+bike_tree = None
+
+total_lamps_count = 0
+total_safe_paths_count = 0
+total_floating_records_count = 0
+total_bike_paths_count = 0
+bus_routes_count = 0
+accident_stats_summary = {}
+
+domestic_population_stats = {}
+safe_path_names = [] 
+safe_path_coords = []
+
+# [수정 2026-10-14 #16] 카카오에 없는 시설(버스정류장 등)을 공공데이터 파일로 불러와 두는 곳
+# 예: LOCAL_POI["bus_stop"] = {"tree": cKDTree(미터 좌표), "items": [{"id","name","category","address","lat","lng"}, ...]}
+LOCAL_POI = {}
+
+# [수정 2026-10-14 #20] 공공데이터 파일로 쓸 수 있는 장소 종류
+#  - file_keys: 폴더 안 파일 이름에 이 글자가 들어가면 그 종류로 읽음
+#  - words: 사용자가 이렇게 말하면 이 종류로 봄
+#  - 파일이 일부 지역만 있어도 됨 (예: 화장실은 제주시만). 경로 근처에 파일 데이터가 없으면 카카오 → 티맵으로 자동으로 넘어감
+LOCAL_DATASETS = {
+    "bus_stop": {"label": "버스정류장", "file_keys": ["정류소", "정류장"],
+                 "words": {"정류장", "버스정류장", "정류소", "버스정류소", "버스", "버스정거장", "정거장"},
+                 "name_cols": ["정류소명", "정류장명", "정류소 명", "명칭", "이름", "name", "station_nm"]},
+    "toilet": {"label": "공중화장실", "file_keys": ["화장실"],
+               "words": {"화장실", "공중화장실", "개방화장실", "공공화장실"},
+               "name_cols": ["화장실명", "시설명", "명칭", "이름", "name"]},
+    "outdoor_gym": {"label": "야외운동기구", "file_keys": ["운동기구"],
+                    "words": {"운동기구", "야외운동기구", "운동시설", "야외운동시설"},
+                    "name_cols": ["설치장소", "설치장소명", "시설명", "공원명", "명칭", "이름", "name"]},
+}
+
+# [수정 2026-10-14 #23] 위치 데이터가 없는 것은 '있을 가능성이 높은 곳'으로 대신 찾음 (안내 문구로 솔직하게 알려줌)
+SUBSTITUTE_THEMES = {
+    "벤치": ("공원", "벤치 위치 데이터는 없어서, 벤치가 있을 가능성이 높은 공원 기준으로 찾았습니다."),
+    "의자": ("공원", "의자(벤치) 위치 데이터는 없어서, 벤치가 있을 가능성이 높은 공원 기준으로 찾았습니다."),
+    "쉼터": ("공원", "쉼터 위치 데이터는 없어서, 쉬어 갈 수 있는 공원 기준으로 찾았습니다."),
+    "쉴곳": ("공원", "쉴 곳 위치 데이터는 없어서, 쉬어 갈 수 있는 공원 기준으로 찾았습니다."),
+    "앉을곳": ("공원", "앉을 곳 위치 데이터는 없어서, 벤치가 있을 가능성이 높은 공원 기준으로 찾았습니다."),
+}
+
+def local_dataset_for(word):
+    for key, cfg in LOCAL_DATASETS.items():
+        if word in cfg["words"] or word == cfg["label"]:
+            return key
+    return None
+
+# [수정사항 6] Kakao 검색 결과 캐시 (크기 제한 적용을 위한 딕셔너리)
+_KAKAO_CACHE = {}
+
+def reset_domestic_population_stats():
+    global domestic_population_stats
+    domestic_population_stats = {
+        "내국인-거주": {"records": 0, "total": 0.0, "min_month": None, "max_month": None, "by_month_time": {}},
+        "내국인-근무": {"records": 0, "total": 0.0, "min_month": None, "max_month": None, "by_month_time": {}},
+        "내국인-방문": {"records": 0, "total": 0.0, "min_month": None, "max_month": None, "by_month_time": {}}
+    }
+
+def safe_read_csv(file_path):
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext in ('.xls', '.xlsx'):
+        try:
+            return pd.read_excel(file_path)
+        except Exception:
+            return None
+
+    encodings = ['utf-8-sig', 'utf-8', 'cp949', 'euc-kr']
+    for enc in encodings:
+        try:
+            df = pd.read_csv(file_path, encoding=enc, low_memory=False, on_bad_lines='skip')
+            if df is not None and not df.empty:
+                return df
+        except Exception:
+            continue
+    return None
+
+def normalize_col_name(col):
+    return re.sub(r'[\s_\-\(\)\[\]\{\}:：./]', '', str(col).replace('\ufeff', '')).lower()
+
+def normalize_columns(df):
+    df = df.copy()
+    df.columns = [str(c).replace('\ufeff', '').strip() for c in df.columns]
+    return df
+
+def first_matching_column(df, exact_names=None, contains=None):
+    exact_names = exact_names or []
+    contains = contains or []
+    normalized = {c: normalize_col_name(c) for c in df.columns}
+
+    for target in exact_names:
+        nt = normalize_col_name(target)
+        for c, nc in normalized.items():
+            if nc == nt: return c
+
+    for token in contains:
+        nt = normalize_col_name(token)
+        for c, nc in normalized.items():
+            if nt in nc: return c
+    return None
+
+def _parse_coordinate_value(value):
+    if pd.isna(value): return np.nan
+    if isinstance(value, (int, float, np.integer, np.floating)): return float(value)
+
+    text = str(value).strip().replace(',', '')
+    if not text or text.lower() in {'nan', 'none', 'null', '-'}: return np.nan
+
+    try: return float(text)
+    except ValueError: pass
+
+    m = re.search(r'([+-]?\d+(?:\.\d+)?)\s*[°도]\s*(\d+(?:\.\d+)?)?\s*[′\'분]?\s*(\d+(?:\.\d+)?)?\s*[″"초]?\s*([NSEW])?', text, flags=re.I)
+    if m:
+        deg = float(m.group(1))
+        minute = float(m.group(2) or 0)
+        second = float(m.group(3) or 0)
+        val = abs(deg) + minute / 60.0 + second / 3600.0
+        direction = (m.group(4) or '').upper()
+        if direction in ('S', 'W') or deg < 0: val *= -1
+        return val
+
+    nums = re.findall(r'[+-]?\d+(?:\.\d+)?', text)
+    if len(nums) == 1:
+        try: return float(nums[0])
+        except ValueError: pass
+
+    return np.nan
+
+def find_exact_lat_lon_cols(df):
+    df = normalize_columns(df)
+    lat_exact = ['위도', '위도정보', '위도값', 'lat', 'latitude', 'y좌표', 'ycoord', 'y']
+    lon_exact = ['경도', '경도정보', '경도값', 'lon', 'lng', 'longitude', 'x좌표', 'xcoord', 'x']
+
+    lat_col = first_matching_column(df, exact_names=lat_exact, contains=['위도', 'lat', 'y좌표', 'ycoord'])
+    lon_col = first_matching_column(df, exact_names=lon_exact, contains=['경도', 'lon', 'lng', 'x좌표', 'xcoord'])
+
+    if not lat_col or not lon_col:
+        for c in df.columns:
+            vals = df[c].map(_parse_coordinate_value).dropna()
+            if len(vals) == 0: continue
+            sample = vals[(vals > 120) & (vals < 140)]
+            if len(sample) == 0: continue
+            mean_val = sample.mean()
+            if 33.0 <= mean_val <= 34.5 and not lat_col: lat_col = c
+            elif 126.0 <= mean_val <= 127.5 and not lon_col: lon_col = c
+
+    return lat_col, lon_col
+
+def validate_jeju_coordinates(df, return_diagnostics=False):
+    if df is None or df.empty:
+        empty = pd.DataFrame(columns=['lat', 'lon'])
+        return (empty, {'total': 0, 'missing': 0, 'swapped': 0, 'out_of_range': 0, 'valid': 0}) if return_diagnostics else empty
+
+    out = df[['lat', 'lon']].copy()
+    out['lat'] = out['lat'].map(_parse_coordinate_value)
+    out['lon'] = out['lon'].map(_parse_coordinate_value)
+
+    missing = out['lat'].isna() | out['lon'].isna()
+    swapped = ~missing & out['lon'].between(33.0, 34.0, inclusive='neither') & out['lat'].between(126.0, 127.5, inclusive='neither')
+
+    if swapped.any():
+        out.loc[swapped, ['lat', 'lon']] = out.loc[swapped, ['lon', 'lat']].to_numpy()
+
+    valid_mask = out['lat'].between(33.0, 34.0, inclusive='neither') & out['lon'].between(126.0, 127.5, inclusive='neither')
+    valid = out[valid_mask].dropna().reset_index(drop=True)
+
+    if return_diagnostics:
+        return valid, {
+            'total': len(out),
+            'missing': int(missing.sum()),
+            'swapped': int(swapped.sum()),
+            'out_of_range': int((~missing & ~valid_mask).sum()),
+            'valid': len(valid)
+        }
+    return valid
+
+def clean_kakao_address_candidates(raw_text):
+    raw = str(raw_text).replace('\ufeff', '').strip()
+    if not raw: return []
+    candidates = []
+
+    def add(value):
+        v = re.sub(r'\s+', ' ', str(value)).strip(' ,')
+        if v and v not in candidates: candidates.append(v)
+
+    add(raw)
+    no_bracket = re.sub(r'\([^)]*\)|\[[^\]]*\]|\{[^}]*\}', ' ', raw)
+    add(no_bracket)
+
+    cleaned = re.sub(r'\b\d+(?:층|F|층)?\s*(?:\d+호)?\b', ' ', no_bracket, flags=re.I)
+    cleaned = re.sub(r'(?:[가-힣A-Za-z0-9]+(?:빌딩|빌딩동|타워|센터|회관|상가|아파트|오피스텔|호텔|병원|학교|대학교|공원|마트|시장))', ' ', cleaned)
+    cleaned = re.sub(r'[^가-힣A-Za-z0-9\s\-,\.]', ' ', cleaned)
+    add(cleaned)
+
+    tokens = cleaned.split()
+    if len(tokens) >= 2: add(' '.join(tokens[:2]))
+    if len(tokens) >= 3: add(' '.join(tokens[:3]))
+
+    base_cands = list(candidates)
+    for q in base_cands:
+        if not q.startswith('제주'):
+            add(f'제주특별자치도 {q}')
+            add(f'제주 {q}')
+
+    return candidates[:15]
+
+def _kakao_search(url, headers, query):
+    try:
+        res = requests.get(url, headers=headers, params={"query": query, "size": 15}, timeout=5)
+        return res.json().get('documents', []) if res.status_code == 200 else []
+    except Exception:
+        return []
+
+def _pick_best_kakao_document(documents):
+    valid = []
+    for doc in documents:
+        try:
+            lat, lon = float(doc.get('y')), float(doc.get('x'))
+            if 33.0 < lat < 34.0 and 126.0 < lon < 127.5:
+                valid.append(doc)
+        except Exception:
+            continue
+    if not valid: return None
+    valid.sort(key=lambda d: (0 if d.get('road_address_name') else 1, 0 if d.get('address_name') else 1))
+    return valid[0]
+
+def geocode_address_kakao_super(address_str):
+    if not KAKAO_API_KEY or not address_str: return None
+    raw_text = str(address_str).strip()
+
+    # [수정사항 3] 하드코딩 폴백을 제거하고 순수하게 API를 통해 검증합니다.
+    headers = {"Authorization": f"KakaoAK {KAKAO_API_KEY}"}
+    address_url = "https://dapi.kakao.com/v2/local/search/address.json"
+    keyword_url = "https://dapi.kakao.com/v2/local/search/keyword.json"
+
+    candidates = clean_kakao_address_candidates(address_str)
+    for query in candidates:
+        docs = _kakao_search(address_url, headers, query)
+        doc = _pick_best_kakao_document(docs)
+        if doc: return float(doc['y']), float(doc['x'])
+
+        docs = _kakao_search(keyword_url, headers, query)
+        doc = _pick_best_kakao_document(docs)
+        if doc: return float(doc['y']), float(doc['x'])
+
+    return None
+
+# ---------------------------------------------------------------------------
+# [수정 2026-10-14 #2] 안심귀갓길 전용 지오코딩
+# 기존에는 자전거도로용 주소 정리 함수(clean_kakao_address_candidates)를 같이 썼는데,
+# 이 함수가 '아파트/학교/마트' 같은 건물 이름을 지워버려서
+# "아라주공아파트 일대" → "일대" 처럼 의미 없는 검색어만 남고,
+# 그 검색어로 제주 아무 곳의 좌표가 잡히는 문제가 있었음.
+# → 건물 이름(랜드마크)은 그대로 살리고, '일대/소재/주변' 같은 군더더기만 지움.
+# → 찾은 좌표가 주소 속 동 이름이나 관할 지구대에서 너무 멀면(5km 초과) 버림.
+# ---------------------------------------------------------------------------
+SAFE_PATH_FILLER_WORDS = ['일대', '소재', '주변', '부근', '인근', '일원']
+SAFE_PATH_MAX_ANCHOR_DIST_M = 5000.0
+
+def build_safe_path_queries(addr):
+    raw = re.sub(r'\s+', ' ', str(addr)).strip()
+    queries = []
+
+    def add(q):
+        q = re.sub(r'\s+', ' ', str(q)).strip(' ,-')
+        # 너무 짧은 검색어(예: "일대", "동")는 엉뚱한 곳이 잡히므로 쓰지 않음
+        if len(q.replace(' ', '')) >= 3 and q not in queries:
+            queries.append(q)
+
+    inner = re.findall(r'\(([^)]*)\)', raw)          # 괄호 안 랜드마크 (예: 조천초교)
+    base = re.sub(r'\([^)]*\)', ' ', raw)
+    for w in SAFE_PATH_FILLER_WORDS:
+        base = base.replace(w, ' ')
+    base = re.sub(r'\s+', ' ', base).strip()
+
+    add(base)
+    for t in inner:
+        add(t)
+    parts = [p for p in re.split(r'\s*-\s*', base) if p]   # "구좌농협하나로마트-구좌파출소"
+    if len(parts) > 1:
+        for p in parts:
+            add(p)
+    tokens = base.split()
+    if len(tokens) >= 2:                                      # "이도2동 시청대학로" → "시청대학로"
+        add(' '.join(tokens[1:]))
+    return queries
+
+def _pick_kakao_doc_near(documents, anchor=None, max_dist_m=SAFE_PATH_MAX_ANCHOR_DIST_M):
+    for doc in documents:
+        try:
+            lat, lon = float(doc.get('y')), float(doc.get('x'))
+        except Exception:
+            continue
+        if not (33.0 < lat < 34.0 and 126.0 < lon < 127.5):
+            continue
+        if anchor and haversine_distance(anchor[0], anchor[1], lat, lon) > max_dist_m:
+            continue
+        return lat, lon, doc.get('place_name') or doc.get('address_name') or ''
+    return None
+
+def geocode_safe_path(addr, station=None):
+    """안심귀갓길 주소 1건을 좌표로 바꿈. 성공 시 (lat, lon, 매칭된 장소명, 사용한 검색어), 실패 시 None"""
+    if not KAKAO_API_KEY or not addr:
+        return None
+    headers = {"Authorization": f"KakaoAK {KAKAO_API_KEY}"}
+    address_url = "https://dapi.kakao.com/v2/local/search/address.json"
+    keyword_url = "https://dapi.kakao.com/v2/local/search/keyword.json"
+
+    # 기준점(anchor): 주소에 동 이름이 있으면 그 동 중심, 없으면 관할 지구대/파출소 위치
+    anchor = None
+    emd = extract_pure_emd_name(addr)
+    if emd:
+        anchor = JEJU_EMD_COORDS[emd]
+    elif station:
+        hit = _pick_kakao_doc_near(_kakao_search(keyword_url, headers, f"제주 {station}"))
+        if hit:
+            anchor = (hit[0], hit[1])
+
+    for q in build_safe_path_queries(addr):
+        for url, query in ((keyword_url, f"제주 {q}"), (address_url, q), (keyword_url, q)):
+            hit = _pick_kakao_doc_near(_kakao_search(url, headers, query), anchor)
+            if hit:
+                return hit[0], hit[1], hit[2], query
+    return None
+
+def build_bike_address(addr, is_seogwipo):
+    if pd.isna(addr): return ""
+    address = re.sub(r"\s+", " ", str(addr)).strip()
+    if not address: return ""
+    if address.startswith(("제주특별자치도", "제주도")): return address
+    city = "서귀포시" if is_seogwipo else "제주시"
+    if address.startswith(city): return f"제주특별자치도 {address}"
+    return f"제주특별자치도 {city} {address}"
+
+def extract_pure_emd_name(raw_text):
+    if pd.isna(raw_text): return None
+    text = re.sub(r'\s+', ' ', str(raw_text).strip())
+    if not text: return None
+
+    for emd_key in sorted(JEJU_EMD_COORDS.keys(), key=len, reverse=True):
+        if emd_key in text: return emd_key
+
+    for token in text.split():
+        token = re.sub(r'[,;|/]', '', token).strip()
+        if token in JEJU_EMD_COORDS: return token
+    return None
+
+def find_emd_column(df):
+    exact = ['admd_nm', 'adm_nm', 'emd_nm', '행정동명', '행정동', '읍면동명', '읍면동', '법정동명', '동명', '지역명']
+    contains = ['admd_nm', 'adm_nm', 'emd_nm', '행정동', '읍면동', '법정동']
+    col = first_matching_column(df, exact_names=exact, contains=contains)
+    if col: return col
+
+    best_col, best_score = None, 0
+    for c in df.columns:
+        sample = df[c].dropna().astype(str).head(2000)
+        if sample.empty: continue
+        score = sum(1 for v in sample if extract_pure_emd_name(v) is not None)
+        if score > best_score: best_col, best_score = c, score
+    return best_col
+
+def find_population_value_column(df):
+    exact = ['count', 'cnt', 'population', 'pop', '인구수', '유동인구수', '방문자수', '체류인구수', '근무인구수', '거주인구수', '수치']
+    contains = ['count', 'cnt', 'population', 'pop', '인구', '방문자', '체류인구', '근무인구', '거주인구']
+    return first_matching_column(df, exact_names=exact, contains=contains)
+
+def find_domestic_population_value_column(df):
+    exact_columns = ["residence_population_count", "work_population_count", "visit_population_count", "거주인구수", "근무인구수", "방문인구수", "유동인구수"]
+    return first_matching_column(df, exact_names=exact_columns, contains=["residence_population_count", "work_population_count", "visit_population_count", "거주인구", "근무인구", "방문인구", "유동인구"])
+
+def parse_population_month(value):
+    if pd.isna(value): return None
+    digits = re.sub(r"[^0-9]", "", str(value).strip())
+    return digits[:6] if len(digits) >= 6 else None
+
+def parse_population_hour(value):
+    if pd.isna(value): return None
+    match = re.search(r"(\d{1,2})", str(value).strip())
+    if not match: return None
+    hour = int(match.group(1))
+    return f"{hour:02d}시" if 0 <= hour <= 24 else None
+
+def classify_population_file(filename):
+    name = filename.lower()
+    if '내국인' in name:
+        if '거주' in name: return '내국인-거주'
+        if '근무' in name: return '내국인-근무'
+        if '방문' in name: return '내국인-방문'
+        return '내국인'
+    if '외국인' in name:
+        if '장기' in name: return '외국인-장기체류'
+        if '단기' in name: return '외국인-단기체류'
+        return '외국인'
+    return '기타'
+
+def load_domestic_whole_jeju_population(df, file_name, file_type, value_col):
+    global domestic_population_stats
+    if df is None or df.empty: return 0
+
+    df = normalize_columns(df)
+    month_col = first_matching_column(df, exact_names=["base_year_month", "기준년월"], contains=["base_year_month", "기준년월"])
+    time_col = first_matching_column(df, exact_names=["time_range", "시간대"], contains=["time_range", "시간대"])
+
+    if not month_col or not time_col or not value_col:
+        print(f"  ⚠️ [내국인 유동인구] {file_name} 필수 컬럼을 찾지 못했습니다.")
+        return 0
+
+    work = pd.DataFrame({
+        "month": df[month_col].map(parse_population_month),
+        "time": df[time_col].map(parse_population_hour),
+        "population": pd.to_numeric(df[value_col], errors="coerce")
+    }).dropna(subset=["month", "time", "population"])
+
+    if work.empty:
+        print(f"  ⚠️ [내국인 유동인구] {file_name} 유효 데이터가 없습니다.")
+        return 0
+
+    grouped = work.groupby(["month", "time"], as_index=False)["population"].sum()
+    stats = domestic_population_stats[file_type]
+
+    stats["records"] = len(work)
+    stats["total"] = float(work["population"].sum())
+    stats["min_month"] = work["month"].min()
+    stats["max_month"] = work["month"].max()
+    stats["by_month_time"] = {}
+
+    for _, row in grouped.iterrows():
+        m, t, p = row["month"], row["time"], float(row["population"])
+        if m not in stats["by_month_time"]: stats["by_month_time"][m] = {}
+        stats["by_month_time"][m][t] = p
+
+    print(f"  👥 [{file_type}] {file_name}: 원본 {len(df):,}행 / 유효 {len(work):,}행 / 합계 {stats['total']:,.1f}")
+    return len(work)
+
+def get_domestic_population_context():
+    now = datetime.now()
+    current_month = now.strftime("%Y%m")
+    current_hour = now.hour
+
+    result = {"source_is_realtime": False, "reference_month": None, "reference_time": None, "residence": 0.0, "work": 0.0, "visit": 0.0, "total": 0.0}
+
+    available_months = set()
+    for stats in domestic_population_stats.values():
+        available_months.update(stats["by_month_time"].keys())
+
+    if not available_months: return result
+
+    reference_month = current_month if current_month in available_months else max(available_months)
+    reference_hour = f"{current_hour:02d}시"
+
+    available_times = set()
+    for stats in domestic_population_stats.values():
+        available_times.update(stats["by_month_time"].get(reference_month, {}).keys())
+
+    if reference_hour not in available_times:
+        numeric_times = []
+        for time_value in available_times:
+            try: numeric_times.append((abs(int(time_value.replace("시", "")) - current_hour), time_value))
+            except: pass
+        if numeric_times:
+            numeric_times.sort()
+            reference_hour = numeric_times[0][1]
+
+    residence = domestic_population_stats["내국인-거주"]["by_month_time"].get(reference_month, {}).get(reference_hour, 0.0)
+    work = domestic_population_stats["내국인-근무"]["by_month_time"].get(reference_month, {}).get(reference_hour, 0.0)
+    visit = domestic_population_stats["내국인-방문"]["by_month_time"].get(reference_month, {}).get(reference_hour, 0.0)
+
+    result.update({"reference_month": reference_month, "reference_time": reference_hour, "residence": float(residence), "work": float(work), "visit": float(visit), "total": float(residence + work + visit)})
+    return result
+
+def filter_pure_road_names(raw_name_list):
+    clean_roads = []
+    road_pattern = re.compile(r'([가-힣0-9A-Za-z]+(?:대로|번길|안길|로|길))$')
+    exclude_keywords = ['출발지', '도착지', '보행로', '보행자도로', '길방향', '횡단보도', '육교', '지하도']
+
+    for name in raw_name_list:
+        n = str(name).strip()
+        if not n or any(ex in n for ex in exclude_keywords): continue
+        m = road_pattern.search(n)
+        if m:
+            clean_name = m.group(1)
+            if clean_name not in clean_roads: clean_roads.append(clean_name)
+    return clean_roads
+
+def init_spatial_databases():
+    global light_tree, safe_path_tree, floating_pop_tree, bike_tree
+    global total_lamps_count, total_safe_paths_count, total_floating_records_count, total_bike_paths_count
+    global bus_routes_count, accident_stats_summary, safe_path_names, safe_path_coords
+
+    print("\n" + "="*70)
+    print("🚀 [Jeju SAFE-119 Engine] 전수 정밀 로더 및 (미터 단위) 공간 DB 구축 중...")
+    print("="*70)
+
+    reset_domestic_population_stats()
+    base_path = os.path.dirname(os.path.abspath(__file__))
+    all_files = os.listdir(base_path)
+
+    lamp_coords, safe_coords_list, bike_coords_list = [], [], []
+    emd_counts = {emd: 0 for emd in JEJU_EMD_COORDS.keys()}
+    safe_geocode_failed = 0
+
+    for f_name in sorted(all_files):
+        f_path = os.path.join(base_path, f_name)
+        if not os.path.isfile(f_path) or f_name.startswith('.'): continue
+        f_lower = f_name.lower()
+
+        # 1. 가로등
+        if any(k in f_lower for k in ['lamp', '가로등', '보안등']):
+            df = safe_read_csv(f_path)
+            if df is None or df.empty: continue
+            lat_c, lon_c = find_exact_lat_lon_cols(df)
+            if lat_c and lon_c:
+                df_sub = df[[lat_c, lon_c]].copy()
+                df_sub.columns = ['lat', 'lon']
+                valid, diag = validate_jeju_coordinates(df_sub, return_diagnostics=True)
+                print(f"  💡 [가로등] {f_name}: 유효 {len(valid):,}행")
+                if not valid.empty: lamp_coords.append(valid)
+
+        # 2. 안심귀갓길 [수정사항 3 반영] 
+        elif any(k in f_name for k in ['경찰청', '여성', '안심', '귀갓길']):
+            df = safe_read_csv(f_path)
+            if df is None or df.empty: continue
+            df = normalize_columns(df)
+            addr_col = first_matching_column(df, exact_names=['주소', '도로명주소', '지번주소', '위치', '소재지'], contains=['주소', '소재지', '위치'])
+            station_col = first_matching_column(df, exact_names=['지구대파출소'], contains=['지구대', '파출소'])
+            print(f"  🛡️ [안심귀갓길] 정밀 지오코딩: {f_name}")
+
+            if addr_col:
+                # [수정 2026-10-14 #2] 이름과 좌표를 한 묶음(name, lat, lon)으로 관리해서
+                # KDTree 순번과 거점 이름 순번이 절대 어긋나지 않게 함
+                ok_rows, check_rows = [], []
+                for _, row in df.iterrows():
+                    addr = str(row[addr_col]).strip()
+                    station = str(row[station_col]).strip() if station_col and pd.notna(row[station_col]) else None
+                    hit = geocode_safe_path(addr, station)
+                    if hit:
+                        lat, lon, matched, used_q = hit
+                        ok_rows.append((addr, lat, lon))
+                        check_rows.append({"주소": addr, "관할": station, "위도": lat, "경도": lon, "매칭장소": matched, "검색어": used_q, "결과": "성공"})
+                        print(f"     ✓ {addr} → {matched} ({lat:.5f}, {lon:.5f})")
+                    else:
+                        safe_geocode_failed += 1
+                        check_rows.append({"주소": addr, "관할": station, "위도": None, "경도": None, "매칭장소": None, "검색어": None, "결과": "실패"})
+                        print(f"     ✗ {addr} → 좌표를 못 찾아 제외")
+
+                # 지도에 찍어서 눈으로 확인할 수 있도록 결과 파일 저장
+                try:
+                    pd.DataFrame(check_rows).to_csv(os.path.join(base_path, "safe_path_geocode_check.csv"), index=False, encoding="utf-8-sig")
+                except Exception as e:
+                    print(f"  ⚠️ 지오코딩 확인 파일 저장 실패: {e}")
+
+                if ok_rows:
+                    valid_df = pd.DataFrame(ok_rows, columns=['name', 'lat', 'lon'])
+                    valid_df = valid_df[valid_df['lat'].between(33.0, 34.0) & valid_df['lon'].between(126.0, 127.5)].reset_index(drop=True)
+                    safe_coords_list.append(valid_df[['lat', 'lon']])
+                    safe_path_names.extend(valid_df['name'].tolist())
+                    safe_path_coords.extend(list(zip(valid_df['lat'], valid_df['lon'])))
+                    print(f"  ✅ [안심귀갓길] 구축 완료: {len(valid_df)}개 거점 (매핑 실패: {safe_geocode_failed}건)")
+
+        # 3. 자전거도로 
+        elif '자전거' in f_name:
+            df = safe_read_csv(f_path)
+            if df is None or df.empty: continue
+            df = normalize_columns(df)
+            is_seogwipo = '서귀포시' in f_name
+            lat_c, lon_c = find_exact_lat_lon_cols(df)
+            start_col = first_matching_column(df, contains=['기점', '출발'])
+            end_col = first_matching_column(df, contains=['종점', '도착'])
+            geo_bike = []
+
+            if lat_c and lon_c:
+                df_sub = df[[lat_c, lon_c]].copy()
+                df_sub.columns = ['lat', 'lon']
+                valid = validate_jeju_coordinates(df_sub)
+                if not valid.empty: geo_bike.extend(valid[['lat', 'lon']].values.tolist())
+
+            if start_col:
+                for _, row in df.iterrows():
+                    addr = row.get(start_col)
+                    address = build_bike_address(addr, is_seogwipo)
+                    if address:
+                        coords = geocode_address_kakao_super(address)
+                        if coords: geo_bike.append(list(coords))
+
+            if end_col:
+                for addr in df[end_col].dropna():
+                    address = build_bike_address(addr, is_seogwipo)
+                    if address:
+                        coords = geocode_address_kakao_super(address)
+                        if coords: geo_bike.append(list(coords))
+
+            if geo_bike:
+                v_bike = pd.DataFrame(geo_bike, columns=['lat', 'lon'])
+                v_bike = validate_jeju_coordinates(v_bike).drop_duplicates().reset_index(drop=True)
+                if not v_bike.empty: bike_coords_list.append(v_bike)
+                print(f"  🚲 [자전거도로] 공간 거점 {len(v_bike):,}개 로드 완료")
+
+        # 3-1. [수정 2026-10-14 #16·#20] 공공데이터 장소 파일 (버스정류장, 공중화장실 …)
+        elif any(any(k in f_name for k in cfg["file_keys"]) for cfg in LOCAL_DATASETS.values()):
+            ds = next(k for k, cfg in LOCAL_DATASETS.items() if any(fk in f_name for fk in cfg["file_keys"]))
+            cfg = LOCAL_DATASETS[ds]
+            df = safe_read_csv(f_path)
+            if df is None or df.empty: continue
+            df = normalize_columns(df)
+            lat_c, lon_c = find_exact_lat_lon_cols(df)
+            name_c = first_matching_column(df, exact_names=cfg["name_cols"], contains=cfg["name_cols"])
+            addr_c = first_matching_column(df, exact_names=['소재지도로명주소', '도로명주소', '소재지지번주소', '주소', '소재지'],
+                                           contains=['도로명주소', '지번주소', '주소', '소재지'])
+            if lat_c and lon_c:
+                sub = df[[lat_c, lon_c]].copy(); sub.columns = ['lat', 'lon']
+                sub['name'] = df[name_c].astype(str) if name_c else cfg["label"]
+                sub['addr'] = df[addr_c].astype(str) if addr_c else ""
+                sub['lat'] = sub['lat'].map(_parse_coordinate_value)
+                sub['lon'] = sub['lon'].map(_parse_coordinate_value)
+                sw = sub['lon'].between(33.0, 34.0) & sub['lat'].between(126.0, 127.5)
+                if sw.any(): sub.loc[sw, ['lat', 'lon']] = sub.loc[sw, ['lon', 'lat']].to_numpy()
+                sub = sub[sub['lat'].between(33.0, 34.0) & sub['lon'].between(126.0, 127.5)].reset_index(drop=True)
+                if not sub.empty:
+                    prev = LOCAL_POI.get(ds, {"items": []})["items"]
+                    items = prev + [{"id": f"{ds}{len(prev) + i}", "name": r['name'], "category": cfg["label"],
+                                     "address": "" if r['addr'] == "nan" else r['addr'],
+                                     "lat": float(r['lat']), "lng": float(r['lon'])} for i, r in sub.iterrows()]
+                    LOCAL_POI[ds] = {"items": items, "tree": cKDTree([to_meters(p['lat'], p['lng']) for p in items])}
+                    print(f"  📌 [{cfg['label']}] {f_name}: {len(sub):,}곳 로드 (누적 {len(items):,}곳)")
+            else:
+                print(f"  ⚠️ [{cfg['label']}] {f_name}: 위도·경도 열을 찾지 못했습니다. (파일에 위도/경도 열이 있어야 합니다)")
+
+        # 4. 시내버스
+        elif '버스' in f_name:
+            df = safe_read_csv(f_path)
+            if df is not None and not df.empty: bus_routes_count = len(df)
+
+        # 5. 교통사고
+        elif any(k in f_name for k in ['교통사고', '교차로', '선형', '노인']):
+            df = safe_read_csv(f_path)
+            if df is not None and not df.empty:
+                acc_cnt_col = first_matching_column(df, contains=['사고건수', '사고 건수', '사고'])
+                total_accidents = pd.to_numeric(df[acc_cnt_col].astype(str).str.replace(',', '', regex=False), errors='coerce').sum() if acc_cnt_col else 0.0
+                accident_stats_summary[f_name] = {"rows": len(df), "total_accidents": int(total_accidents) if math.isfinite(total_accidents) else 0}
+
+        # 6. 유동인구 [수정사항 2 반영] (결측치 c_val=1.0 폴백 완전 제거)
+        elif any(k in f_name for k in ['유동인구', '체류', '거주', '근무', '방문', '내국인', '외국인']):
+            df = safe_read_csv(f_path)
+            if df is None or df.empty: continue
+            df = normalize_columns(df)
+            emd_col = find_emd_column(df)
+            cnt_col = find_population_value_column(df)
+            file_type = classify_population_file(f_name)
+
+            if not emd_col:
+                if file_type in ["내국인-거주", "내국인-근무", "내국인-방문"]:
+                    value_col = find_domestic_population_value_column(df)
+                    if value_col:
+                        load_domestic_whole_jeju_population(df, f_name, file_type, value_col)
+                        total_floating_records_count += len(df)
+                continue
+
+            file_mapped_cnt = 0
+            for _, row in df.iterrows():
+                pure_emd = extract_pure_emd_name(row.get(emd_col))
+                if pure_emd in emd_counts:
+                    if cnt_col and pd.notnull(row.get(cnt_col)):
+                        try:
+                            v = float(str(row.get(cnt_col)).replace(',', '').strip())
+                            if math.isfinite(v): 
+                                emd_counts[pure_emd] += v
+                                file_mapped_cnt += 1
+                        except: pass
+
+            total_floating_records_count += len(df)
+            print(f"  👥 [유동인구] 읍면동 매핑 성공 {file_mapped_cnt:,}행")
+
+    # 미터(Meters) 단위 공간 KDTree 빌드
+    if lamp_coords:
+        combined_lamp = pd.concat(lamp_coords, ignore_index=True)
+        # [수정 2026-10-14 #21] 같은 가로등 파일이 두 번 들어가도(예: lamp1.csv 와 원본 파일) 두 번 세지 않도록 같은 위치는 하나만 남김
+        before = len(combined_lamp)
+        combined_lamp = combined_lamp.assign(_k1=combined_lamp['lat'].round(6), _k2=combined_lamp['lon'].round(6)) \
+                                     .drop_duplicates(subset=['_k1', '_k2'])[['lat', 'lon']].reset_index(drop=True)
+        if before != len(combined_lamp):
+            print(f"  💡 가로등 중복 제거: {before:,}개 → {len(combined_lamp):,}개 (같은 위치 {before - len(combined_lamp):,}개)")
+        meter_lamps = [to_meters(lat, lon) for lat, lon in zip(combined_lamp['lat'], combined_lamp['lon'])]
+        light_tree = cKDTree(meter_lamps)
+        total_lamps_count = len(combined_lamp)
+        print(f"  💡 가로등 미터(m) 단위 KDTree 구축 완료: {total_lamps_count:,}개")
+
+    if safe_coords_list:
+        combined_safe = pd.concat(safe_coords_list, ignore_index=True)
+        meter_safes = [to_meters(lat, lon) for lat, lon in zip(combined_safe['lat'], combined_safe['lon'])]
+        safe_path_tree = cKDTree(meter_safes)
+        total_safe_paths_count = len(combined_safe)
+        print(f"  🛡️ 안심귀갓길 미터(m) 단위 KDTree 구축 완료: {total_safe_paths_count:,}개")
+
+    if bike_coords_list:
+        combined_bike = pd.concat(bike_coords_list, ignore_index=True)
+        meter_bikes = [to_meters(lat, lon) for lat, lon in zip(combined_bike['lat'], combined_bike['lon'])]
+        bike_tree = cKDTree(meter_bikes)
+        total_bike_paths_count = len(combined_bike)
+        print(f"  🚲 자전거 미터(m) 단위 KDTree 구축 완료")
+
+    pop_node_coords = []
+    emd_pop_stats = {}
+    for emd, total_pop in emd_counts.items():
+        if total_pop > 0:
+            lat, lon = JEJU_EMD_COORDS[emd]
+            pop_node_coords.append(to_meters(lat, lon))
+            emd_pop_stats[emd] = total_pop
+
+    if pop_node_coords:
+        floating_pop_tree = cKDTree(np.array(pop_node_coords))
+        print(f"  👥 유동인구 미터 단위 KDTree 맵핑 완료 (총 시계열 {total_floating_records_count:,}행 반영)")
+
+    print("="*70 + "\n")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if not KAKAO_API_KEY or not TMAP_API_KEY:
+        print("\n❌ [보안 에러] API 키 환경 변수가 설정되지 않았습니다.")
+        sys.exit(1)
+    init_spatial_databases()
+    load_dem()
+    if _MCP_APP is not None:          # PlayMCP용 /mcp 를 같이 열었으면 MCP 세션 관리자도 함께 켬
+        async with _MCP_SERVER.session_manager.run():
+            print(f"📌 [MCP] {PUBLIC_BASE_URL or ''}/mcp 주소로 MCP(Streamable HTTP)를 열었어요")
+            yield
+    else:
+        yield
+
+app = FastAPI(title="Jeju SAFE-119 Spatial Engine", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+
+
+def haversine_distance(lat1, lon1, lat2, lon2):
     R = 6371000
     phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    dphi = math.radians(lat2 - lat1)
-    dlambda = math.radians(lon2 - lon1)
-    a = math.sin(dphi/2)**2 + math.cos(phi1)*math.cos(phi2)*math.sin(dlambda/2)**2
-    return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1-a))
+    dphi, dlambda = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2)**2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2)**2
+    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
-def parse_location(loc_str: str):
-    loc_str = loc_str.strip()
-    if "," in loc_str:
-        try:
-            parts = loc_str.split(",")
-            return float(parts[0]), float(parts[1]), "GPS 설정 위치"
-        except:
-            pass
-    
-    places = {
-        "제주시청": (33.4996213, 126.5311884),
-        "제주대학교": (33.455113, 126.561502),
-        "제주공항": (33.510411, 126.491353),
-        "서귀포시청": (33.254120, 126.560076),
-        "한라산": (33.361666, 126.529166),
-        "노형오거리": (33.485411, 126.481512),
-        "연동": (33.488912, 126.498421)
+def resample_polyline_at_intervals(polyline, interval_m=20.0):
+    """[수정사항 4] 누적 거리 기준 일정한 간격 좌표 보간"""
+    if not polyline or len(polyline) < 2: return polyline
+    dense = [polyline[0]]
+    leftover = 0.0
+    for i in range(len(polyline) - 1):
+        p1, p2 = polyline[i], polyline[i+1]
+        dist = haversine_distance(p1[0], p1[1], p2[0], p2[1])
+        total_dist = leftover + dist
+        while total_dist >= interval_m:
+            travel = interval_m - leftover
+            ratio = travel / dist if dist > 0 else 0
+            lat = p1[0] + (p2[0]-p1[0]) * ratio
+            lon = p1[1] + (p2[1]-p1[1]) * ratio
+            dense.append([round(lat, 6), round(lon, 6)])
+            p1 = [lat, lon]
+            dist -= travel
+            leftover = 0.0
+            total_dist = dist
+        leftover = total_dist
+    if dense[-1] != polyline[-1]: dense.append(polyline[-1])
+    return dense
+
+# [수정 2026-10-14 #3] 요청마다 따로 Tmap 실패 이유를 기억 (동시에 여러 요청이 와도 섞이지 않게)
+import threading
+_tmap_state = threading.local()
+
+# [수정 2026-10-15 #34] 티맵 무료 한도(하루 1,000건)를 넘기지 않게 하루 호출 수를 셈 (TMAP_DAILY_LIMIT)
+_tmap_quota = {"day": None, "count": 0}
+_tmap_quota_lock = threading.Lock()
+def _tmap_quota_ok():
+    if TMAP_DAILY_LIMIT <= 0: return True
+    today = datetime.now().strftime("%Y-%m-%d")
+    with _tmap_quota_lock:
+        if _tmap_quota["day"] != today:
+            _tmap_quota.update(day=today, count=0)
+        if _tmap_quota["count"] >= TMAP_DAILY_LIMIT:
+            return False
+        _tmap_quota["count"] += 1
+        return True
+
+def fetch_tmap_pedestrian_route_advanced(s_lat, s_lng, e_lat, e_lng, search_option=0, pass_list=""):
+    url = "https://apis.openapi.sk.com/tmap/routes/pedestrian?version=1"
+    headers = {"appKey": TMAP_API_KEY, "Content-Type": "application/x-www-form-urlencoded"}
+    payload = {
+        "startX": str(s_lng), "startY": str(s_lat), "endX": str(e_lng), "endY": str(e_lat),
+        "reqCoordType": "WGS84GEO", "resCoordType": "WGS84GEO", "searchOption": str(search_option),
+        "startName": "출발", "endName": "도착"
     }
-    for name, coords in places.items():
-        if name in loc_str:
-            return coords[0], coords[1], name
-            
-    return 33.4996213, 126.5311884, loc_str
+    if pass_list: payload["passList"] = pass_list
 
-class HazardReport(BaseModel):
-    lat: float
-    lng: float
-    type: str
-    desc: str
+    _tmap_state.last_error = None
+    if not _tmap_quota_ok():
+        _tmap_state.last_error = "오늘 사용할 수 있는 티맵 길찾기 횟수를 모두 썼어요. 내일 다시 시도해 주세요."
+        return None, 0, 0, [], []
+    try:
+        res = requests.post(url, headers=headers, data=payload, timeout=7).json()
+        if "features" not in res:
+            # [수정 2026-10-14 #3] Tmap이 알려준 실제 실패 이유를 저장 (예: 거리 초과, 키 오류)
+            err = res.get("error") if isinstance(res, dict) else None
+            msg = (err.get("message") or err.get("code")) if isinstance(err, dict) else None
+            _tmap_state.last_error = msg or "Tmap 응답에 경로 정보가 없습니다."
+        if "features" in res:
+            features = res["features"]
+            total_dist = features[0]["properties"].get("totalDistance", 0)
+            total_time = features[0]["properties"].get("totalTime", 0)
+            
+            polyline, raw_names, steps = [], [], []
+            for f in features:
+                geom, props = f.get("geometry", {}), f.get("properties", {})
+                if props.get("name"): raw_names.append(props["name"].strip())
+                coords = geom.get("coordinates", [])
+                if geom.get("type") == "Point":
+                    polyline.append([coords[1], coords[0]])
+                    # [수정 2026-10-14 #6] Tmap 길안내 문장(예: "중앙로를 따라 120m 이동")을 버리지 않고 보관
+                    desc = str(props.get("description") or "").strip()
+                    if desc and (not steps or steps[-1]["text"] != desc):
+                        steps.append({"text": desc, "lat": coords[1], "lng": coords[0]})
+                elif geom.get("type") == "LineString":
+                    for c in coords: polyline.append([c[1], c[0]])
+
+            unique_poly = []
+            for pt in polyline:
+                if not unique_poly or unique_poly[-1] != pt: unique_poly.append(pt)
+
+            return unique_poly, total_dist, total_time, filter_pure_road_names(raw_names), steps
+    except requests.exceptions.Timeout:
+        _tmap_state.last_error = "Tmap 서버 응답 시간 초과"
+        print("⚠️ [Tmap API] 시간 초과")
+    except Exception as e:
+        _tmap_state.last_error = f"Tmap 호출 중 오류 ({type(e).__name__})"
+        print(f"⚠️ [Tmap API] 예외: {e}")
+    return None, 0, 0, [], []
+
+def get_unique_lamps_count(dense_nodes):
+    """[수정사항 1] 가로등 고유 ID(인덱스) 기반 중복 집계 제거"""
+    if not light_tree or not dense_nodes: return 0
+    meter_nodes = [to_meters(lat, lng) for lat, lng in dense_nodes]
+    unique_indices = set()
+    for pt in meter_nodes:
+        unique_indices.update(light_tree.query_ball_point(pt, r=50))
+    return len(unique_indices)
+
+# [수정 2026-10-14 #6] 경로를 200m씩 잘라서 가로등이 적은 '어두운 구간'을 찾음
+DARK_WINDOW_M = 200.0
+DARK_MIN_LAMPS = 5          # 200m 안에 가로등이 5개 미만이면 어두운 구간 (= km당 25개 미만)
+
+def find_dark_sections(polyline):
+    if not light_tree or not polyline or len(polyline) < 2: return []
+    nodes = resample_polyline_at_intervals(polyline, interval_m=20.0)
+    per_window = int(DARK_WINDOW_M // 20)
+    sections = []
+    for i in range(0, len(nodes), per_window):
+        chunk = nodes[i:i + per_window + 1]
+        if len(chunk) < 3: continue
+        idx = set()
+        for lat, lng in chunk:
+            idx.update(light_tree.query_ball_point(to_meters(lat, lng), r=30))
+        if len(idx) < DARK_MIN_LAMPS:
+            start_m, end_m = int(i * 20), int(min((i + per_window) * 20, (len(nodes) - 1) * 20))
+            if sections and sections[-1]["end_m"] >= start_m:      # 붙어 있는 구간은 하나로 합침
+                sections[-1]["end_m"] = end_m
+                sections[-1]["lamps"] += len(idx)
+                sections[-1]["coords"].extend([list(p) for p in chunk[1:]])
+            else:
+                sections.append({"start_m": start_m, "end_m": end_m, "lamps": len(idx), "coords": [list(p) for p in chunk]})
+    return sections
+
+def analyze_safe_paths_continuous(dense_nodes):
+    """[수정사항 3] 안심귀갓길 평균/최소 거리 및 실제 이름 매핑 반환"""
+    if not safe_path_tree or not dense_nodes:
+        return 0, None, None, "데이터 미제공"
+    
+    meter_nodes = [to_meters(lat, lng) for lat, lng in dense_nodes]
+    dists, indices = safe_path_tree.query(meter_nodes, k=1)
+    
+    mean_dist = float(np.mean(dists))
+    min_dist = float(np.min(dists))
+    nearest_idx = indices[np.argmin(dists)]
+    nearest_name = safe_path_names[nearest_idx] if nearest_idx < len(safe_path_names) else "알 수 없는 거점"
+    
+    close_nodes_count = int(np.sum(dists <= 150.0))
+    return close_nodes_count, mean_dist, min_dist, nearest_name
+
+def is_in_jeju(lat, lng):
+    return 33.0 <= lat <= 34.0 and 126.0 <= lng <= 127.0   # 추자도·우도 포함
+
+ADDRESS_PATTERN = re.compile(r'(로|길|동|리)\s*\d+(-\d+)?|번지')
+
+def _normalize_address_text(q):
+    """'서광로 3길 26-2번지' → '서광로3길 26-2' 처럼 주소 검색이 잘 알아듣는 모양으로 정리"""
+    t = re.sub(r'\s+', ' ', str(q)).strip()
+    t = re.sub(r'번지$', '', t).strip()
+    t = re.sub(r'(로|대로)\s+(\d+)\s*(번?길)', r'\1\2\3', t)      # 서광로 3길 → 서광로3길
+    return t
+
+def _kakao_address_lookup(query):
+    """[수정 2026-10-14 #12] 도로명·지번 주소 검색 (카카오 '주소 검색' API)"""
+    url = "https://dapi.kakao.com/v2/local/search/address.json"
+    base = _normalize_address_text(query)
+    tries = [base] if base.startswith("제주") else [f"제주특별자치도 제주시 {base}", f"제주특별자치도 서귀포시 {base}", f"제주 {base}", base]
+    for q in tries:
+        try:
+            res = requests.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": q}, timeout=3).json()
+        except Exception:
+            continue
+        for doc in res.get('documents') or []:
+            lat, lng = float(doc['y']), float(doc['x'])
+            if is_in_jeju(lat, lng):
+                road = (doc.get('road_address') or {}).get('address_name')
+                return {"name": road or doc.get('address_name') or base, "lat": lat, "lng": lng}
+    return None
+
+def _kakao_keyword_lookup(query):
+    url = "https://dapi.kakao.com/v2/local/search/keyword.json"
+    try:
+        res = requests.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": f"제주 {query}"}, timeout=3).json()
+    except Exception:
+        return None, None
+    docs = res.get('documents') or []
+    for doc in docs:
+        lat, lng = float(doc['y']), float(doc['x'])
+        if is_in_jeju(lat, lng):
+            return {"name": doc['place_name'], "lat": lat, "lng": lng}, None
+    if docs:
+        doc = docs[0]
+        return None, {"name": doc['place_name'], "lat": float(doc['y']), "lng": float(doc['x']), "out_of_jeju": True}
+    return None, None
+
+def search_place_candidates(query: str, limit: int = 4):
+    """[수정 2026-10-14 #17] 같은 이름의 다른 장소가 많아서, 후보를 여러 개 돌려줘 사용자에게 확인받을 수 있게 함"""
+    out, seen = [], set()
+    def add(name, address, category, lat, lng):
+        key = (round(lat, 4), round(lng, 4))
+        if key in seen or not is_in_jeju(lat, lng): return
+        seen.add(key)
+        out.append({"name": name, "address": address or "", "category": category or "", "lat": lat, "lng": lng,
+                    "xy": f"{lat:.6f},{lng:.6f}"})
+    looks_like_address = bool(ADDRESS_PATTERN.search(str(query)))
+    if looks_like_address:
+        hit = _kakao_address_lookup(query)
+        if hit: add(hit["name"], hit["name"], "주소", hit["lat"], hit["lng"])
+    try:
+        url = "https://dapi.kakao.com/v2/local/search/keyword.json"
+        res = requests.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": f"제주 {query}", "size": 10}, timeout=3).json()
+        for d in res.get('documents') or []:
+            add(d.get('place_name'), d.get('road_address_name') or d.get('address_name'),
+                (d.get('category_name') or '').split('>')[-1].strip(), float(d['y']), float(d['x']))
+    except Exception:
+        pass
+    if not out and not looks_like_address:
+        hit = _kakao_address_lookup(query)
+        if hit: add(hit["name"], hit["name"], "주소", hit["lat"], hit["lng"])
+    return out[:limit]
+
+@app.get("/api/places")
+def find_places(start: str = Query(...), end: str = Query(None), stops: str = Query(None)):
+    """[수정 2026-10-14 #17 / 2026-10-15 #29] 출발지·도착지·들를 곳 후보 (검색 결과는 저장하지 않음)"""
+    _KAKAO_CACHE.clear()
+    s_c = search_place_candidates(start)
+    out = {"success": True, "start": {"query": start, "candidates": s_c}}
+    if end and end.strip() and end.strip() != start.strip():
+        out["end"] = {"query": end, "candidates": search_place_candidates(end)}
+    if stops:
+        out["stops"] = [{"query": nm, "candidates": search_place_candidates(nm)} for nm in
+                        [x.strip() for x in str(stops).split(",") if x.strip()][:4]]
+    return out
+
+def _parse_xy(xy):
+    try:
+        lat, lng = [float(v) for v in str(xy).split(",")]
+        return (lat, lng) if is_in_jeju(lat, lng) else None
+    except Exception:
+        return None
+
+def search_kakao_place(query: str):
+    """[수정 2026-10-14 #3] 제주 안의 결과를 우선 고르고, 제주 밖 결과만 있으면 out_of_jeju 표시를 붙여 반환
+    [수정 2026-10-14 #12] 예전엔 '장소 이름 검색'만 써서 도로명 주소(예: 서광로3길 26-2)를 못 찾았음.
+    → 주소처럼 생긴 입력은 '주소 검색'을 먼저, 아니면 장소 검색 후 못 찾으면 주소 검색으로 한 번 더 찾음"""
+    looks_like_address = bool(ADDRESS_PATTERN.search(str(query)))
+    if looks_like_address:
+        hit = _kakao_address_lookup(query)
+        if hit: return hit
+    hit, outside = _kakao_keyword_lookup(query)
+    if hit: return hit
+    if not looks_like_address:
+        hit = _kakao_address_lookup(query)
+        if hit: return hit
+    return outside
+
+# ---------------------------------------------------------------------------
+# [수정 2026-10-14 #1] 테마별 장소 검색 규칙
+# 기존에는 테마 글자("안심")를 그대로 카카오 '키워드 검색'에 넣어서
+# "리얼안심탕수육", "제주안심공인중개사", "안심무인택배함"처럼
+# 가게 이름에 '안심'이 들어간 곳이 안심 장소로 추천되는 문제가 있었음.
+# → '안심' 테마는 카카오 '카테고리 검색'으로 바꿔서
+#    실제로 밤길에 도움이 되는 업종(편의점, 경찰 지구대·파출소)만 찾도록 함.
+# → 다른 테마(카페, 관광 등)는 기존처럼 키워드 검색을 그대로 사용.
+# ---------------------------------------------------------------------------
+THEME_POI_RULES = {
+    "빠른길": [],   # 주변 장소를 찾지 않고 가장 빠른 길만 계산
+    "안심": [
+        {"type": "category", "code": "CS2", "label": "편의점"},
+        # PO3(공공기관) 중 경찰 시설만 남김 (주민센터·우체국 등은 제외)
+        {"type": "category", "code": "PO3", "require": ["경찰", "지구대", "파출소", "치안센터"]},
+    ],
+    # [수정 2026-10-14 #5] 정해진 테마만 받도록 목록화. 업종이 분명한 테마는 카테고리 검색 사용
+    "음식점": [{"type": "category", "code": "FD6"}],
+    "카페": [{"type": "category", "code": "CE7"}],
+    "관광지": [{"type": "category", "code": "AT4"}, {"type": "category", "code": "CT1"}],
+    # 카카오에 '옷가게' 카테고리 코드가 없어서 키워드 검색 + 업종(패션·의류) 확인으로 거름
+    "옷가게": [{"type": "keyword", "query": "옷가게", "require": ["패션", "의류"]}],
+    # [수정 2026-10-15 #24] 바닷가 길: 해안선 데이터 대신 해변·포구·해안 장소를 기준으로 판단
+    "바닷가": [{"type": "keyword", "query": q, "label": "바닷가",
+                "require": ["해수욕장", "해변", "포구", "항구", "등대", "해안", "바다"]} for q in ("해변", "포구", "해안")],
+    # [수정 2026-10-15 #25] 새로운 길: 주변 장소가 아니라 '최단 경로와 얼마나 다른지'로 고름
+    "새로운길": [],
+    # [수정 2026-10-15 #30] 평지 길: 주변 장소가 아니라 '오르막이 얼마나 적은지'로 고름 (수치표고모델 필요)
+    "평지": [],
+}
+POI_LESS_THEMES = {"빠른길", "안심", "새로운길", "평지"}     # 길 주변 장소 목록을 보여주지 않는 테마
+
+# 사용자가 고르는 선택지 이름 → 내부 테마 이름
+THEME_DISPLAY = {
+    "빠른길": "빠른 길", "안심": "밝은 길", "옷가게": "옷가게가 많은 길",
+    "음식점": "음식점이 많은 길", "관광지": "관광지가 많은 길", "카페": "카페가 많은 길",
+    "바닷가": "바닷가 길", "새로운길": "새로운 길", "평지": "평지 길",
+}
+THEME_ALIASES = {
+    "빠른길": "빠른길", "최단": "빠른길", "최단경로": "빠른길",
+    "밝은길": "안심", "안심": "안심", "안전": "안심", "안심길": "안심",
+    "옷가게": "옷가게", "옷": "옷가게", "의류": "옷가게", "쇼핑": "옷가게",
+    "음식점": "음식점", "식당": "음식점", "맛집": "음식점",
+    "카페": "카페",
+    "관광지": "관광지", "관광": "관광지",
+    "바닷가": "바닷가", "바다": "바닷가", "해안": "바닷가", "해변": "바닷가", "해안길": "바닷가", "바닷길": "바닷가",
+    "새로운길": "새로운길", "새길": "새로운길", "안가본길": "새로운길", "색다른길": "새로운길", "다른길": "새로운길",
+    "처음가는길": "새로운길", "새로운": "새로운길",
+    "평지": "평지", "평지길": "평지", "평탄": "평지", "평탄한": "평지", "완만한": "평지", "편한": "평지", "편한길": "평지",
+    "힘들지않은": "평지", "오르막없는": "평지", "오르막적은": "평지", "언덕없는": "평지", "경사없는": "평지",
+}
+
+def normalize_theme(purpose):
+    """'옷가게가 많은 길', '밝은 길' 처럼 들어와도 내부 테마 이름으로 바꿈. 모르는 테마면 None"""
+    p = _strip_theme_words(purpose)
+    if p in THEME_ALIASES: return THEME_ALIASES[p]
+    if p.endswith('길') and p[:-1] in THEME_ALIASES: return THEME_ALIASES[p[:-1]]
+    return None
+
+def theme_choices_text():
+    return ", ".join(THEME_DISPLAY.values()) + ", 그 외(원하는 장소를 직접 말하기)"
+
+# ---------------------------------------------------------------------------
+# [수정 2026-10-14 #7] '그 외' 테마: 목록에 없는 장소도 직접 말해서 찾을 수 있게 함
+#  ① 카카오 업종 분류에 있는 말(약국, 병원, 은행 …) → 업종(카테고리)으로 정확히 검색
+#  ② 업종 분류엔 없는 장소(꽃집, 공원, 서점 …) → 키워드 검색 후, 업종 설명에 그 말이 들어간 곳만 남김
+#     (가게 '이름'에만 들어간 경우는 제외 → '안심탕수육' 같은 문제 방지)
+#  ③ 장소가 아닌 조건(조용한 길, 오르막 없는 길 …) → 데이터가 없으므로 지원하지 않는다고 솔직히 안내
+# ---------------------------------------------------------------------------
+KAKAO_CATEGORY_WORDS = {
+    "편의점": "CS2", "약국": "PM9", "병원": "HP8", "은행": "BK9", "주차장": "PK6",
+    "숙박": "AD5", "숙소": "AD5", "호텔": "AD5", "문화시설": "CT1", "박물관": "CT1", "미술관": "CT1",
+    "마트": "MT1", "대형마트": "MT1", "학교": "SC4", "학원": "AC5", "주유소": "OL7",
+    "어린이집": "PS3", "유치원": "PS3", "공공기관": "PO3", "부동산": "AG2",
+}
+
+UNSUPPORTED_CONDITIONS = {
+    "조용": "소음 데이터가 없어", "한적": "유동인구를 경로에 반영하지 못해", "사람": "유동인구를 경로에 반영하지 못해",
+    "경치": "경치 데이터가 없어", "풍경": "경치 데이터가 없어",
+    "오르막": "높낮이(경사) 데이터가 없어", "언덕": "높낮이(경사) 데이터가 없어", "경사": "높낮이(경사) 데이터가 없어",
+    "평지": "높낮이(경사) 데이터가 없어", "계단": "계단 데이터가 없어", "휠체어": "보행 약자용 도로 데이터가 없어",
+    "유모차": "보행 약자용 도로 데이터가 없어", "그늘": "그늘 데이터가 없어", "시원": "그늘 데이터가 없어",
+}
+
+SLOPE_WORDS = ("오르막", "언덕", "경사", "평지", "평탄", "완만", "비탈", "내리막")
+
+def _strip_theme_words(purpose):
+    p = re.sub(r'\s+', '', str(purpose or ''))
+    p = re.sub(r'^(그외|기타|직접입력)[:：\-]?', '', p)
+    p = re.sub(r'(이|가)?(많은|있는)길$', '', p)
+    p = re.sub(r'(이|가)?많은$', '', p)
+    return p
+
+def _josa_iga(word):
+    ch = word[-1] if word else ''
+    if '가' <= ch <= '힣':
+        return '이' if (ord(ch) - 0xAC00) % 28 else '가'
+    return '이(가)'
+
+def _josa_eulreul(word):
+    ch = word[-1] if word else ''
+    if '가' <= ch <= '힣':
+        return '을' if (ord(ch) - 0xAC00) % 28 else '를'
+    return '을(를)'
+
+def resolve_theme(purpose):
+    """반환: (내부 테마 키, 화면 표시 이름, 오류 dict 또는 None)"""
+    _req_state.substitute_note = None
+    theme = normalize_theme(purpose)
+    w0 = _strip_theme_words(purpose)
+    # [수정 2026-10-15 #30] 오르막·평지 관련 말은 높낮이 데이터(DEM)가 있을 때만 받음
+    if theme == "평지" or any(k in w0 for k in SLOPE_WORDS):
+        if DEM is None:
+            return None, None, {"success": False, "unsupported_theme": True,
+                                "error": f"'{purpose}'은(는) 아직 지원하지 않습니다. 높낮이(경사) 데이터가 아직 연결되지 않았어요. "
+                                         f"대신 고를 수 있는 경로: {', '.join(v for k, v in THEME_DISPLAY.items() if k != '평지')}, 그 외"}
+        if theme == "평지" or any(k in w0 for k in ("평지", "평탄", "완만")) or any(n in w0 for n in ("없", "적", "덜", "안", "싫", "피", "낮", "말고")):
+            return "평지", THEME_DISPLAY["평지"], None
+        return None, None, {"success": False, "unsupported_theme": True,
+                            "error": f"'{purpose}'처럼 오르막이 많은 길(운동용)은 아직 고를 수 없어요. "
+                                     f"대신 '평지 길'(오르막이 적은 길)을 고를 수 있고, 어떤 길을 고르든 오르막·내리막 정보를 함께 알려드려요."}
+    if theme:
+        return theme, THEME_DISPLAY[theme], None
+    if any(k in w0 for k in ("바다", "해안", "해변", "바닷")):      # '바다가 보이는 길', '해안 따라' 등
+        return "바닷가", THEME_DISPLAY["바닷가"], None
+    if w0 in SUBSTITUTE_THEMES:
+        target, note = SUBSTITUTE_THEMES[w0]
+        _req_state.substitute_note = note
+        return f"custom:{target}", f"{target}{_josa_iga(target)} 많은 길 ({w0} 대신)", None
+
+    word = _strip_theme_words(purpose)
+    if not word:
+        return None, None, {"success": False, "need_theme": True,
+                            "error": f"어떤 경로로 가고 싶은지 골라 주세요: {theme_choices_text()}"}
+
+    # [수정 2026-10-14 #16] 버스정류장: 카카오 장소 검색에는 정류장이 없어서, 공공데이터 파일이 있을 때만 지원
+    ds = local_dataset_for(word)
+    if ds:
+        lab = LOCAL_DATASETS[ds]["label"]
+        return f"custom:{lab}", f"{lab}{_josa_iga(lab)} 많은 길", None
+
+    for key, why in UNSUPPORTED_CONDITIONS.items():
+        if key in word:
+            return None, None, {"success": False, "unsupported_theme": True,
+                                "error": f"'{purpose}'은(는) 아직 지원하지 않습니다. 현재 {why} 이 조건을 판단할 수 없습니다. "
+                                         f"대신 고를 수 있는 경로: {theme_choices_text()}"}
+
+    if len(word) < 2 or len(word) > 10:
+        return None, None, {"success": False, "need_theme": True,
+                            "error": f"'{purpose}'을(를) 이해하지 못했습니다. 다음 중에서 고르거나 원하는 장소 종류(예: 약국, 꽃집)를 말해 주세요: {theme_choices_text()}"}
+
+    return f"custom:{word}", f"{word}{_josa_iga(word)} 많은 길", None
+
+# ---------------------------------------------------------------------------
+# [수정 2026-10-15 #32] 여러 경로 종류 함께 고르기 (예: "밝은 길 + 평지 길")
+#  - '+', ',', '&', '/' 로 이어서 최대 3개
+#  - '장소가 많은 길'(음식점·카페·바닷가·그 외 등)은 한 번에 하나만 (장소 검색을 여러 번 하면 느려지고 비교가 흐려짐)
+# ---------------------------------------------------------------------------
+MULTI_THEME_MAX = 3
+_THEME_SPLIT = re.compile(r'\s*[+,&/＋]\s*')
+
+def is_place_theme(t):
+    return t not in POI_LESS_THEMES
+
+def resolve_themes(purpose):
+    """반환: (테마 목록, 화면 표시 이름, 오류 또는 None)"""
+    parts = [x for x in _THEME_SPLIT.split(str(purpose or "")) if x.strip()]
+    if len(parts) <= 1:
+        t, name, err = resolve_theme(purpose)
+        return ([t] if t else []), name, err
+    themes, names, note = [], [], None
+    for part in parts:
+        t, name, err = resolve_theme(part)
+        if err:
+            return [], None, err
+        note = note or getattr(_req_state, "substitute_note", None)
+        if t not in themes:
+            themes.append(t); names.append(name)
+    _req_state.substitute_note = note
+    if len(themes) > MULTI_THEME_MAX:
+        return [], None, {"success": False, "need_theme": True,
+                          "error": f"경로 종류는 한 번에 {MULTI_THEME_MAX}개까지 고를 수 있어요. 가장 중요한 것만 골라 주세요."}
+    places = [n for t, n in zip(themes, names) if is_place_theme(t)]
+    if len(places) > 1:
+        return [], None, {"success": False, "need_theme": True,
+                          "error": f"'장소가 많은 길'은 한 번에 하나만 고를 수 있어요 ({', '.join(places)} 중 하나). "
+                                   f"밝은 길·평지 길·새로운 길·빠른 길과는 함께 고를 수 있어요."}
+    return themes, " + ".join(names), None
+
+def primary_theme(themes):
+    """장소 검색·지도 표시에 쓸 대표 테마: 장소 테마가 있으면 그것, 없으면 밝은 길, 그것도 없으면 첫 번째"""
+    for t in themes:
+        if is_place_theme(t): return t
+    return "안심" if "안심" in themes else themes[0]
+
+def theme_value(c, t, ctx):
+    """후보 길 c 가 테마 t 를 얼마나 잘 만족하는지 (클수록 좋음, 테마마다 단위가 달라서 나중에 0~1로 맞춤)"""
+    if t == "빠른길": return -c["distance_m"]
+    if t == "안심": return c["score"]
+    if t == "평지": return -flat_effort(c, ctx.get("d_ref", 0)) if c.get("slope") else None
+    if t == "새로운길": return -c.get("overlap", 1.0)
+    d_ref = ctx.get("d_ref") or c["distance_m"]
+    detour = max(0.0, (c["distance_m"] - d_ref) / max(d_ref, 1.0) * 100.0)
+    return c["pois_per_km"] - detour * 0.1
+
+def multi_theme_scores(cands, themes, ctx):
+    """테마별 점수를 후보끼리 비교해 0~1로 맞춘 뒤 평균 → 여러 조건을 '함께' 가장 잘 맞추는 길"""
+    for c in cands: c["multi_parts"] = {}
+    for t in themes:
+        vals = [theme_value(c, t, ctx) for c in cands]
+        ok = [v for v in vals if v is not None]
+        lo, hi = (min(ok), max(ok)) if ok else (0, 0)
+        for c, v in zip(cands, vals):
+            c["multi_parts"][t] = 0.0 if v is None else (1.0 if hi - lo < 1e-9 else (v - lo) / (hi - lo))
+    for c in cands:
+        c["multi_score"] = round(sum(c["multi_parts"].values()) / len(themes), 3)
+
+def multi_theme_detail(best, base, themes):
+    """고른 길이 각 조건에서 어떤지 한 줄씩 (최단 경로와 비교)"""
+    out = []
+    for t in themes:
+        if t == "안심":
+            out.append(f"안전 점수 {best['score']}점" + (f"(최단 경로 {base['score']}점)" if base is not best else ""))
+        elif t == "평지":
+            bs, ss = best.get("slope"), base.get("slope")
+            if bs: out.append(f"오르막 총 {bs['ascent_m']:.0f}m" + (f"(최단 경로 {ss['ascent_m']:.0f}m)" if ss and base is not best else ""))
+        elif t == "새로운길":
+            out.append(f"최단 경로와 겹치는 구간 {int(best.get('overlap', 1.0) * 100)}%")
+        elif t == "빠른길":
+            out.append(f"거리 {best['distance_m']:,}m")
+        else:
+            w = t.split(":", 1)[-1]
+            out.append(f"길 주변 {w} {len(best['pois'])}곳" + (f"(최단 경로 {len(base['pois'])}곳)" if base is not best else ""))
+    return ", ".join(out)
+
+# ---------------------------------------------------------------------------
+# [수정 2026-10-14 #18] 여러 곳에서 장소 찾기 (카카오 → 티맵)
+#  - 카카오에 없는 종류(버스정류장 등)도 찾을 수 있도록 티맵 장소 검색을 두 번째로 사용
+#  - 이름이 딱 맞지 않아도 찾을 수 있도록, 검색 결과에서 '가장 많이 나온 업종'을 그 장소 종류로 인정
+#    (예: '빵집' 검색 → 대부분 '제과,베이커리' → 베이커리를 빵집으로 인정 / '꽃집식당' 같은 소수는 제외)
+# ---------------------------------------------------------------------------
+_req_state = threading.local()          # 요청마다 따로 쓰는 임시 규칙 (동시에 여러 요청이 와도 섞이지 않게)
+PROBE_RADIUS_M = 5000                   # '이 근처에 이런 장소가 있긴 한가?'를 확인할 범위
+DOMINANT_SHARE = 0.4                    # 검색 결과의 40% 이상이 같은 업종이면 그 업종을 인정
+
+def _accepted_categories(word, items):
+    """검색 결과 → 인정할 업종 집합
+    ① 업종 이름에 그 단어가 들어간 업종 (예: '꽃집' → '꽃집,꽃배달')
+    ② 결과의 40% 이상을 차지하는 업종. 단, 그 업종 가게들이 대부분 '이름'에 단어가 들어가서 걸린 경우는 제외
+       (예: '빵집' → 이름에 빵집이 없는 파리바게뜨 등이 대부분 → '제과,베이커리' 인정
+            '정류장' → '정류장카페' 같은 가게만 걸림 → 카페는 인정하지 않음)"""
+    from collections import Counter
+    cats = [p.get("category") for p in items]
+    core = word[-3:] if len(word) >= 4 else word
+    # [수정 2026-10-14 #22] 업종 이름이 단어 안에 들어 있어도 인정 (예: '공중화장실' 검색 → 업종 '화장실' 인정)
+    acc = {c for c in cats if c and (word in c or core in c or (len(c) >= 2 and c in word))}
+    if cats:
+        top, n = Counter(cats).most_common(1)[0]
+        if top and n >= 3 and n / len(cats) >= DOMINANT_SHARE:     # 결과가 1~2개뿐이면 우연일 수 있어 인정하지 않음
+            members = [p for p in items if p.get("category") == top]
+            name_hit = sum(1 for p in members if core in (p.get("name") or "")) / max(len(members), 1)
+            if name_hit < 0.5:
+                acc.add(top)
+    return acc
+
+def _tmap_poi_search(word, lat, lng, radius_km=1, count=200):
+    """티맵 장소(POI) 통합 검색 — 거리순. 결과를 카카오와 같은 모양으로 바꿔서 돌려줌"""
+    url = "https://apis.openapi.sk.com/tmap/pois"
+    params = {"version": 1, "searchKeyword": word, "searchtypCd": "R", "centerLat": lat, "centerLon": lng,
+              "radius": int(max(1, min(33, radius_km))), "count": count,
+              "reqCoordType": "WGS84GEO", "resCoordType": "WGS84GEO"}
+    try:
+        res = requests.get(url, headers={"appKey": TMAP_API_KEY}, params=params, timeout=4)
+        if res.status_code == 204:          # 결과 없음
+            return [], True
+        if res.status_code != 200:
+            return [], False
+        pois = (((res.json() or {}).get("searchPoiInfo") or {}).get("pois") or {}).get("poi") or []
+    except Exception:
+        return [], False
+    out = []
+    for p in pois:
+        try:
+            plat = float(p.get("noorLat") or p.get("frontLat"))
+            plng = float(p.get("noorLon") or p.get("frontLon"))
+        except Exception:
+            continue
+        cat = (p.get("lowerBizName") or p.get("middleBizName") or p.get("upperBizName") or p.get("detailBizName") or "").strip()
+        full_cat = " > ".join([x for x in (p.get("upperBizName"), p.get("middleBizName"), p.get("lowerBizName"), p.get("detailBizName")) if x])
+        addr = " ".join([x for x in (p.get("upperAddrName"), p.get("middleAddrName"), p.get("lowerAddrName"),
+                                     p.get("roadName"), p.get("firstBuildNo")) if x])
+        out.append({"id": f"tmap{p.get('id') or p.get('pkey') or (round(plat, 6), round(plng, 6))}", "poi_id": p.get("id"),
+                    "name": p.get("name") or word, "category": cat, "full_category": full_cat,
+                    "address": addr, "lat": plat, "lng": plng})
+    return out, True
+
+def _kakao_keyword_wide(word, lat, lng, radius_m=PROBE_RADIUS_M):
+    url = "https://dapi.kakao.com/v2/local/search/keyword.json"
+    out = []
+    for page in (1, 2, 3):
+        try:
+            res = requests.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"},
+                               params={"query": word, "x": str(lng), "y": str(lat), "radius": radius_m, "size": 15,
+                                       "page": page, "sort": "distance"}, timeout=3)
+            if res.status_code != 200: break
+            data = res.json()
+        except Exception:
+            break
+        for d in data.get("documents", []):
+            cat_full = d.get("category_name", "")
+            out.append({"id": d.get("id"), "name": d.get("place_name"), "category": cat_full.split(">")[-1].strip(),
+                        "full_category": cat_full, "address": d.get("road_address_name") or d.get("address_name"),
+                        "lat": float(d["y"]), "lng": float(d["x"])})
+        if data.get("meta", {}).get("is_end", True): break
+    return out
+
+def _filter_by_accepted(word, items, acc):
+    return [p for p in items if p.get("category") in acc or word in (p.get("full_category") or "")]
+
+def probe_custom_sources(word, lat, lng):
+    """'word' 장소를 어디서 찾을 수 있는지 확인.
+    반환: (규칙 목록, 출처 'kakao'/'tmap'/None, 근처에서 찾은 장소 목록, 기록용 정보)"""
+    info = {}
+    k_items = _kakao_keyword_wide(word, lat, lng)
+    k_acc = _accepted_categories(word, k_items)
+    k_ok = _filter_by_accepted(word, k_items, k_acc)
+    info["kakao"] = {"raw": len(k_items), "matched": len(k_ok), "accepted": sorted(k_acc)}
+    if k_ok:
+        return [{"type": "keyword", "query": word, "accept_categories": sorted(k_acc), "accept_word": word}], "kakao", k_ok, info
+
+    t_items, _ = _tmap_poi_search(word, lat, lng, radius_km=PROBE_RADIUS_M / 1000)
+    t_acc = _accepted_categories(word, t_items)
+    t_ok = [p for p in t_items if p.get("category") in t_acc or word in (p.get("full_category") or "")]
+    info["tmap"] = {"raw": len(t_items), "matched": len(t_ok), "accepted": sorted(t_acc)}
+    if t_ok:
+        return [{"type": "tmap", "query": word, "accept_categories": sorted(t_acc), "accept_word": word}], "tmap", t_ok, info
+    return [], None, [], info
+
+def _tmap_poi_worker(lat, lng, radius_m, rule):
+    cache_key = (round(lat, 3), round(lng, 3), ("tmap", rule.get("query")), radius_m)
+    if cache_key in _KAKAO_CACHE: return _KAKAO_CACHE[cache_key]
+    items, ok = _tmap_poi_search(rule.get("query", ""), lat, lng, radius_km=max(1, math.ceil(radius_m / 1000)))
+    if not ok: return ([], False, False)
+    acc, word = set(rule.get("accept_categories") or []), rule.get("accept_word") or ""
+    items = [p for p in items if (p.get("category") in acc or (word and word in (p.get("full_category") or "")))
+             and haversine_distance(lat, lng, p["lat"], p["lng"]) <= radius_m]
+    result = (items, len(items) >= 200, True)
+    if len(_KAKAO_CACHE) > 1000: _KAKAO_CACHE.pop(next(iter(_KAKAO_CACHE)))
+    _KAKAO_CACHE[cache_key] = result
+    return result
+
+def get_theme_poi_rules(purpose):
+    p = (purpose or "").strip()
+    dyn = getattr(_req_state, "rules", {}) or {}
+    if p in dyn:
+        return dyn[p]
+    if p in THEME_POI_RULES:
+        return THEME_POI_RULES[p]
+    if p.startswith("custom:"):
+        word = p[len("custom:"):]
+        if word in KAKAO_CATEGORY_WORDS:
+            return [{"type": "category", "code": KAKAO_CATEGORY_WORDS[word]}]
+        return [{"type": "keyword", "query": word, "require": [word], "require_in_category": True}]
+    return [{"type": "keyword", "query": p}] if p else []
+
+def fetch_kakao_poi_worker(lat, lng, radius_m, rule):
+    """[수정사항 6] 캐시 크기 제한(1000개) 및 예외 처리(빈 목록과 실패 구분)
+    [수정 2026-10-14 #1] 키워드 검색 / 카테고리 검색을 규칙(rule)에 따라 골라서 사용"""
+    if rule.get("type") == "local":
+        ds = LOCAL_POI.get(rule.get("dataset"))
+        if not ds: return ([], False, True)
+        idx = ds["tree"].query_ball_point(to_meters(lat, lng), r=radius_m)
+        return ([dict(ds["items"][i]) for i in idx], False, True)
+
+    if rule.get("type") == "tmap":
+        return _tmap_poi_worker(lat, lng, radius_m, rule)
+
+    rule_id = (rule.get("type"), rule.get("code") or rule.get("query"))
+    cache_key = (round(lat, 4), round(lng, 4), rule_id, radius_m)
+    if cache_key in _KAKAO_CACHE: return _KAKAO_CACHE[cache_key]
+
+    if rule.get("type") == "category":
+        url = "https://dapi.kakao.com/v2/local/search/category.json"
+        params = {"category_group_code": rule["code"], "x": str(lng), "y": str(lat), "radius": radius_m, "size": 15}
+        target_keyword = ""
+    else:
+        url = "https://dapi.kakao.com/v2/local/search/keyword.json"
+        target_keyword = rule.get("query", "")
+        params = {"query": target_keyword, "x": str(lng), "y": str(lat), "radius": radius_m, "size": 15}
+    require_words = rule.get("require") or []
+    fixed_label = rule.get("label")
+    try:
+        # [수정 2026-10-14 #9] 한 페이지(15곳)만 보던 것을 최대 3페이지(45곳)까지 확인
+        docs, is_end = [], True
+        for page in (1, 2, 3):
+            params["page"] = page
+            res = requests.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params=params, timeout=3)
+            if res.status_code != 200:
+                if page == 1: return ([], False, False)
+                break
+            data = res.json()
+            docs.extend(data.get('documents', []))
+            is_end = data.get('meta', {}).get('is_end', True)
+            if is_end: break
+        
+        valid_pois = []
+        exclude_kw = ["제과", "베이커리", "카페", "주점", "술집", "바", "호프"]
+        is_food = any(k in target_keyword for k in ["음식점", "식당"])
+        
+        for doc in docs:
+            cat_name = doc.get('category_name', '')
+            if is_food and any(ex in cat_name for ex in exclude_kw): continue
+            if rule.get("accept_categories") is not None:
+                last = cat_name.split('>')[-1].strip()
+                if last not in rule["accept_categories"] and rule.get("accept_word", "") not in cat_name: continue
+            if require_words:
+                if rule.get("require_in_category"):
+                    if not any(w in cat_name for w in require_words): continue
+                elif not any(w in cat_name or w in (doc.get('place_name') or '') for w in require_words): continue
+
+            valid_pois.append({
+                "id": doc.get('id'), "name": doc.get('place_name'),
+                "category": fixed_label or cat_name.split('>')[-1].strip(),
+                "address": doc.get('road_address_name') or doc.get('address_name'),
+                "lat": float(doc['y']), "lng": float(doc['x'])
+            })
+            
+        result = (valid_pois, not is_end, True)
+        if len(_KAKAO_CACHE) > 1000: _KAKAO_CACHE.pop(next(iter(_KAKAO_CACHE)))
+        _KAKAO_CACHE[cache_key] = result
+        return result
+    except:
+        return ([], False, False)
+
+def fetch_time_aware_active_pois_parallel(polyline, target_keyword: str, radius_m: int = 150, sample_m: float = 200.0):
+    """[수정사항 4, 6] 누적 거리 샘플링 및 병렬 검색 공정성 확보"""
+    rules = get_theme_poi_rules(target_keyword)
+    if not rules or not polyline or len(polyline) < 2: return [], False
+    sample_nodes = resample_polyline_at_intervals(polyline, interval_m=sample_m)
+
+    found_places = {}
+    is_lower_bound = False
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        futures = {executor.submit(fetch_kakao_poi_worker, lat, lng, radius_m, rule): i
+                   for i, (lat, lng) in enumerate(sample_nodes) for rule in rules}
+        for future in as_completed(futures):
+            order_idx = futures[future]
+            pois, over_limit, success = future.result()
+            if success and over_limit: is_lower_bound = True
+            for poi in pois:
+                if poi["id"] not in found_places:
+                    q = dict(poi); q["_order"] = order_idx      # [수정 2026-10-14 #9] 캐시 원본을 건드리지 않게 복사
+                    found_places[poi["id"]] = q
+
+    result_list = list(found_places.values())
+    for poi in result_list:
+        poi['_dist'] = min([haversine_distance(poi['lat'], poi['lng'], p[0], p[1]) for p in sample_nodes])
+        
+    return sorted(result_list, key=lambda x: (x['_order'], x['_dist'], x['id'])), is_lower_bound
+
+def calculate_comprehensive_safety_score(lamps_per_km, mean_safe_dist):
+    """(예전 점수 방식 — 2026-10-14부터 calculate_safety_score로 대체, 비교용으로만 남겨둠)"""
+    lamp_score = min(100.0, (lamps_per_km / 150.0) * 100.0)
+    if mean_safe_dist is not None and mean_safe_dist < float('inf'):
+        safe_score = max(0.0, 100.0 - (mean_safe_dist / 5.0))
+    else:
+        safe_score = 0.0
+    total = (lamp_score * 0.6) + (safe_score * 0.4)
+    return round(total, 1), {"lamp_score": round(lamp_score, 1), "safe_score": round(safe_score, 1)}
+
+# ---------------------------------------------------------------------------
+# [수정 2026-10-14 #13·#15] 안전 점수 (100점 만점 = 가로등 50점 + 안전시설 50점)
+#
+#  ① 가로등 점수 (최대 50점) = 밝기 30점 + 끊김 없음 20점
+#     - 밝기(30점): 1km당 가로등 수. 1km당 110개면 만점
+#         (제주 경로 10여 개를 실제로 재보니 시내 최고가 약 100개/km, 읍면은 25~60개/km 였음.
+#          최고 수준보다 조금 위에 만점을 두어 '시내면 다 만점'이 되지 않게 함)
+#     - 끊김 없음(20점): 경로 중 '어두운 구간'(200m 안에 가로등 5개 미만) 비율만큼 감점
+#         평균이 밝아도 중간에 캄캄한 구간이 있으면 그 길은 위험하다는 생각(가장 약한 곳이 안전을 결정)
+#         어두운 구간 0% = 20점, 50% 이상 = 0점
+#
+#  ② 안전시설 점수 (최대 50점): 경로 가까이 있는 시설이 많을수록 점수가 올라감
+#         지구대·파출소 1곳 = 5점 (경로에서 100m 안)
+#         여성안심귀갓길 거점 1곳 = 3점 (경로에서 150m 안)
+#         편의점 1곳 = 1점 (경로에서 100m 안)
+#     - 1km당 합계로 계산. 1km당 20점이면 만점
+#
+#  숫자는 아래 SAFETY_SCORE 에서 바꾸면 전체에 바로 적용됨
+# ---------------------------------------------------------------------------
+SAFETY_SCORE = {
+    "lamp_full_per_km": 110.0,     # 1km당 가로등 이만큼이면 밝기 점수 만점
+    "lamp_density_max": 30.0,
+    "lamp_continuity_max": 20.0,
+    "dark_ratio_zero": 0.5,        # 어두운 구간이 경로의 이 비율 이상이면 끊김 없음 점수 0점
+    "police_pt": 5.0,              # 지구대·파출소 1곳
+    "safe_path_pt": 3.0,           # 여성안심귀갓길 거점 1곳
+    "store_pt": 1.0,               # 편의점 1곳
+    "facility_full_per_km": 20.0,  # 1km당 시설 점수 합이 이만큼이면 시설 점수 만점
+    "facility_max": 50.0,
+    "facility_near_m": 100.0,      # 편의점·파출소를 '경로 가까이'로 볼 거리
+    "safe_path_near_m": 150.0,     # 안심귀갓길 거점을 '경로 가까이'로 볼 거리
+}
+
+def safe_paths_near_route(dense_nodes, r=None):
+    """경로에서 r(m) 안에 있는 안심귀갓길 거점 목록 [(이름, lat, lng)]"""
+    r = r or SAFETY_SCORE["safe_path_near_m"]
+    if not safe_path_tree or not dense_nodes: return []
+    idx = set()
+    for lat, lng in dense_nodes:
+        idx.update(safe_path_tree.query_ball_point(to_meters(lat, lng), r=r))
+    out = []
+    for i in sorted(idx):
+        if i < len(safe_path_coords):
+            name = safe_path_names[i] if i < len(safe_path_names) else "안심귀갓길"
+            out.append({"name": name, "lat": float(safe_path_coords[i][0]), "lng": float(safe_path_coords[i][1])})
+    return out
+
+def calculate_safety_score(dist_m, lamp_count, safety_pois, safe_path_list, dark_m=0.0):
+    S = SAFETY_SCORE
+    km = max(dist_m / 1000.0, 0.05)
+    lamps_per_km = lamp_count / km
+    density_score = min(S["lamp_density_max"], lamps_per_km * S["lamp_density_max"] / S["lamp_full_per_km"])
+    dark_ratio = min(1.0, max(0.0, dark_m / max(dist_m, 1.0)))
+    continuity_score = S["lamp_continuity_max"] * max(0.0, 1.0 - dark_ratio / S["dark_ratio_zero"])
+    lamp_score = density_score + continuity_score
+    lamp_max = S["lamp_density_max"] + S["lamp_continuity_max"]
+
+    police = [p for p in safety_pois if p.get("category") != "편의점"]
+    stores = [p for p in safety_pois if p.get("category") == "편의점"]
+    n_safe = len(safe_path_list)
+    facility_pts = len(police) * S["police_pt"] + n_safe * S["safe_path_pt"] + len(stores) * S["store_pt"]
+    facility_per_km = facility_pts / km
+    facility_score = min(S["facility_max"], facility_per_km * S["facility_max"] / S["facility_full_per_km"])
+
+    total = round(lamp_score + facility_score, 1)
+    return total, {
+        "lamp_score": round(lamp_score, 1), "lamp_max": lamp_max, "lamp_count": int(lamp_count),
+        "lamps_per_km": round(lamps_per_km, 1),
+        "lamp_density_score": round(density_score, 1), "lamp_density_max": S["lamp_density_max"],
+        "lamp_continuity_score": round(continuity_score, 1), "lamp_continuity_max": S["lamp_continuity_max"],
+        "dark_m": int(dark_m), "dark_ratio_pct": round(dark_ratio * 100, 1),
+        "facility_score": round(facility_score, 1), "facility_max": S["facility_max"],
+        "police": len(police), "stores": len(stores), "safe_paths": n_safe,
+        "facility_points": facility_pts, "facility_points_per_km": round(facility_per_km, 1),
+        "rule": (f"가로등 = 밝기(1km당 {S['lamp_full_per_km']:.0f}개면 {S['lamp_density_max']:.0f}점) + "
+                 f"끊김 없음(어두운 구간 0%면 {S['lamp_continuity_max']:.0f}점, {S['dark_ratio_zero']*100:.0f}% 이상이면 0점) / "
+                 f"안전시설 = 파출소 {S['police_pt']:.0f}점·안심귀갓길 {S['safe_path_pt']:.0f}점·편의점 {S['store_pt']:.0f}점, "
+                 f"1km당 {S['facility_full_per_km']:.0f}점이면 {S['facility_max']:.0f}점")
+    }
+
+# ---------------------------------------------------------------------------
+# [수정 2026-10-14 #14] 지도 페이지용 경로 저장소
+# 경로를 계산할 때마다 지도에 그릴 정보(선 좌표, 어두운 구간, 시설 위치 등)를 잠깐 저장해 두고
+# /map?id=... 페이지가 /api/route/{id} 로 불러가서 그림. 서버를 끄면 사라짐 (최근 300개까지 보관)
+# ---------------------------------------------------------------------------
+from collections import OrderedDict
+import uuid
+from fastapi import Request
+from fastapi.responses import FileResponse, JSONResponse
+
+_ROUTE_STORE = OrderedDict()
+
+def save_route_for_map(data):
+    rid = uuid.uuid4().hex[:10]
+    _ROUTE_STORE[rid] = data
+    while len(_ROUTE_STORE) > 300:
+        _ROUTE_STORE.popitem(last=False)
+    return rid
+
+def _index_html_path():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
 
 @app.get("/")
-def read_root():
-    if os.path.exists("index.html"):
-        return FileResponse("index.html")
-    return {"message": "Jeju SAFE 119 API is running"}
+def page_root():
+    return FileResponse(_index_html_path())
 
-@app.get("/manifest.json")
-def get_manifest():
-    if os.path.exists("manifest.json"):
-        return FileResponse("manifest.json")
-    return {"error": "manifest.json not found"}
+@app.get("/map")
+def page_map():
+    return FileResponse(_index_html_path())
 
-# 1. 실제 유동인구 DB 연동 지도 API (/api/pop_grid)
-@app.get("/api/pop_grid")
-def get_pop_grid():
-    conn = get_db_connection()
+@app.get("/api/config")
+def read_config():
+    """지도 페이지가 카카오 지도를 띄울 때 쓰는 JavaScript 키.
+    (JavaScript 키는 원래 웹페이지에 공개되는 키라 내보내도 됨. 등록한 도메인에서만 동작함)"""
+    return {"kakao_js_key": KAKAO_JS_KEY}
+
+@app.get("/api/status")
+def read_status():
+    return {"status": "ok", "engine": "Jeju SAFE-119 Ready"}
+
+@app.get("/api/route/{rid}")
+def get_saved_route(rid: str):
+    data = _ROUTE_STORE.get(rid)
+    if not data:
+        return JSONResponse({"success": False, "error": "예전 방식의 지도 링크입니다. 경로를 다시 검색해 주세요."}, status_code=404)
+    return {"success": True, **data}
+
+
+# [수정 2026-10-14 #4] 걷기 거리 기준 (교수님과 정한 뒤 숫자만 바꾸면 됨)
+WALK_WARN_M = 3000.0   # 이보다 길면 "걷기엔 먼 편" 안내를 붙임
+WALK_MAX_M = 5000.0    # 이보다 길면 도보 경로 대신 대중교통 안내
+
+def _route(s_info, e_info, search_option=0, pass_list=""):
+    return fetch_tmap_pedestrian_route_advanced(s_info['lat'], s_info['lng'], e_info['lat'], e_info['lng'], search_option=search_option, pass_list=pass_list)
+
+def _pick_theme_waypoints(p_short, theme):
+    """[수정 2026-10-14 #9] 최단 경로에서 조금 떨어진(120~400m) 곳 중
+    같은 종류 장소가 '몰려 있는' 곳(먹자골목, 카페거리 등)을 경유지로 고름.
+    경로 앞쪽 절반, 뒤쪽 절반에서 하나씩 (예전엔 그냥 첫 번째 장소를 골라서 오히려 장소가 적은 길이 나왔음)"""
+    wide, _ = fetch_time_aware_active_pois_parallel(p_short, theme, radius_m=400, sample_m=400.0)
+    off = [p for p in wide if 120.0 <= p['_dist'] <= 400.0]
+    if not off: return []
+    pts = np.array([to_meters(p['lat'], p['lng']) for p in off])
+    tree = cKDTree(pts)
+    for i, p in enumerate(off):
+        p['_cluster'] = len(tree.query_ball_point(pts[i], r=150))
+    max_order = max(p['_order'] for p in off) or 1
+    halves = ([p for p in off if p['_order'] <= max_order / 2], [p for p in off if p['_order'] > max_order / 2])
+    picks = []
+    for grp in halves:
+        if grp:
+            grp.sort(key=lambda p: (-p['_cluster'], p['_dist']))
+            picks.append(grp[0])
+    return picks
+
+def _pick_bright_waypoints(p_short, max_points=2):
+    """[수정 2026-10-14 #9] '밝은 길'용 경유지: 경로의 30%, 50%, 70% 지점에서 좌우로 200m, 350m 떨어진 곳 중
+    가로등이 경로 위보다 확실히 많은 곳을 골라, 그쪽으로 돌아가는 길을 만들어 봄"""
+    if not light_tree: return []
+    dense = resample_polyline_at_intervals(p_short, interval_m=20.0)
+    if len(dense) < 10: return []
+
+    def lamps_at(lat, lng, r=120):
+        return len(light_tree.query_ball_point(to_meters(lat, lng), r=r))
+
+    cands = []
+    for f in (0.3, 0.5, 0.7):
+        i = int(len(dense) * f)
+        a, b = dense[max(i - 3, 0)], dense[min(i + 3, len(dense) - 1)]
+        ay, ax = to_meters(*a)
+        by, bx = to_meters(*b)
+        dy, dx = by - ay, bx - ax
+        norm = math.hypot(dy, dx) or 1.0
+        py, px = -dx / norm, dy / norm           # 진행 방향에 수직인 방향
+        cy, cx = to_meters(*dense[i])
+        base = lamps_at(*dense[i])
+        for off in (200.0, -200.0, 350.0, -350.0):
+            lat, lng = (cy + py * off) / LAT_TO_M, (cx + px * off) / LON_TO_M
+            n = lamps_at(lat, lng)
+            if n >= 8 and n > base * 1.2:
+                cands.append((n - base, lat, lng))
+    cands.sort(reverse=True)
+    picks = []
+    for _, lat, lng in cands:
+        if all(haversine_distance(lat, lng, p[0], p[1]) > 300 for p in picks):
+            picks.append((lat, lng))
+        if len(picks) >= max_points: break
+    return picks
+
+# [수정 2026-10-14 #9] 공정한 장소 수 비교
+# 예전: 경로마다 따로 검색 → 한 지점에서 최대 15곳까지만 세서, 장소가 많은 동네는 어느 길이든 숫자가 비슷하게 잘림
+# 지금: 모든 후보 경로 주변을 한 번에 검색해 '장소 모음'을 만들고, 각 경로에서 100m 안에 있는 장소를 똑같은 기준으로 셈
+POI_NEAR_ROUTE_M = 100.0
+
+def build_poi_pool(polylines, theme, radius_m=150, sample_m=200.0):
+    rules = get_theme_poi_rules(theme)
+    if not rules: return [], False
+    if any(r.get("type") == "tmap" for r in rules):
+        radius_m, sample_m = 1000, 1000.0     # 티맵은 최소 반경이 1km라 1km 간격으로 한 번씩만 검색
+    nodes, seen = [], set()
+    for poly in polylines:
+        if not poly or len(poly) < 2: continue
+        for lat, lng in resample_polyline_at_intervals(poly, interval_m=sample_m):
+            key = (round(lat * 900), round(lng * 750))      # 약 120m 격자: 겹치는 검색 지점은 한 번만
+            if key in seen: continue
+            seen.add(key)
+            nodes.append((lat, lng))
+    pool, lower = {}, False
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        futs = [ex.submit(fetch_kakao_poi_worker, lat, lng, radius_m, rule) for lat, lng in nodes for rule in rules]
+        for f in as_completed(futs):
+            pois, over, ok = f.result()
+            if ok and over: lower = True
+            for p in pois:
+                pool.setdefault(p['id'], dict(p))
+    return list(pool.values()), lower
+
+def pois_near_route(poly, pool, max_m=POI_NEAR_ROUTE_M):
+    if not pool or not poly or len(poly) < 2: return []
+    dense = resample_polyline_at_intervals(poly, interval_m=20.0)
+    tree = cKDTree([to_meters(a, b) for a, b in dense])
+    out = []
+    for p in pool:
+        d, i = tree.query(to_meters(p['lat'], p['lng']))
+        if d <= max_m:
+            q = dict(p); q['_order'] = int(i); q['_dist'] = float(d)
+            out.append(q)
+    out.sort(key=lambda x: (x['_order'], x['_dist']))
+    return out
+
+def tidy_steps(steps, min_m=40, max_chain=3):
+    """[수정 2026-10-14 #10] Tmap 길안내 정리: 40m 미만의 짧은 이동(횡단보도, 잠깐 직진 등)은
+    따로 한 줄로 쓰지 않고 다음 단계 앞에 '→'로 붙임. 단, 한 줄에 동작이 너무 많아지지 않게
+    짧은 동작이 3개 쌓이면 그 자리에서 한 줄로 끊음. '경유지' 같은 내부 표현도 지움."""
+    out, pending, pending_m = [], [], 0
+    for s in steps:
+        t = str(s.get("text", "")).strip()
+        t = re.sub(r'^경유지\s*(후|에서)?\s*', '', t).replace('경유지 후 ', '').strip()
+        if not t: continue
+        m = re.search(r'(\d+)m 이동$', t)
+        dist = int(m.group(1)) if m else None
+        if dist is not None and dist < min_m:
+            action = re.sub(r'\s*(후)?\s*(?:\S+(?:를|을) 따라 )?\d+m 이동$', '', t).strip()
+            action = re.sub(r'\s*후$', '', action)
+            pending_m += dist
+            if action and action != '직진' and (not pending or pending[-1] != action):
+                pending.append(action)
+            if len(pending) >= max_chain:
+                out.append(dict(s, text=' → '.join(pending) + f" (약 {pending_m}m)"))
+                pending, pending_m = [], 0
+            continue
+        if pending:
+            t = ' → '.join(pending) + ' → ' + t
+            pending, pending_m = [], 0
+        out.append(dict(s, text=t))
+    if pending:
+        out.append({"text": ' → '.join(pending)})
+    if out and re.match(r'^\d+m 이동$', out[0]["text"]):
+        out[0]["text"] = "출발해서 " + out[0]["text"]
+    return out
+
+# ===========================================================================
+# [수정 2026-10-15] 경로 계산 정리
+#   - 일반 길안내(출발 → 도착)와 산책(한 바퀴 돌아오기)을 같은 방식으로 평가
+#   - 들를 곳(여러 곳, 순서 자동) / 새로운 길 / 바닷가 길 / 피하고 싶은 도로
+#   - 카카오 이용 규칙: 검색 결과를 요청이 끝난 뒤에 남겨두지 않음 (캐시는 요청마다 비움, 지도용 저장 없음)
+# ===========================================================================
+import json
+from itertools import permutations
+
+WALK_SPEED_M_PER_MIN = 70.0       # 걷는 속도 (티맵 결과 기준 약 분당 70m)
+LOOP_DEFAULT_MIN = 30             # 산책 시간을 말하지 않으면 30분
+LOOP_MIN_MIN, LOOP_MAX_MIN = 10, 120
+NEW_ROAD_MAX_OVERLAP = 0.7        # 새로운 길: 최단 경로와 70% 넘게 겹치면 '새로운 길'로 보지 않음
+DIRECTION_NAMES = ["북쪽", "북동쪽", "동쪽", "남동쪽", "남쪽", "남서쪽", "서쪽", "북서쪽"]
+LOOP_BEARING_SETS = [(0, 60, 120), (180, 240, 300), (90, 150, 210), (270, 330, 30)]   # '다른 코스' 요청마다 다른 방향
+
+def _dir_name(bearing):
+    return DIRECTION_NAMES[int(((bearing % 360) + 22.5) // 45) % 8]
+
+def _offset_point(lat, lng, bearing_deg, dist_m):
+    y, x = to_meters(lat, lng)
+    r = math.radians(bearing_deg)
+    return (y + math.cos(r) * dist_m) / LAT_TO_M, (x + math.sin(r) * dist_m) / LON_TO_M
+
+def _bearing(a, b):
+    ay, ax = to_meters(*a); by, bx = to_meters(*b)
+    return math.degrees(math.atan2(bx - ax, by - ay)) % 360
+
+def _route_points(points, search_option=0):
+    """points = [출발, (경유지…), 도착]. 출발과 도착이 같으면(한 바퀴) 두 구간으로 나눠 받아서 이어 붙임"""
+    s, e, vias = points[0], points[-1], points[1:-1]
+
+    def call(a, b, mids):
+        pl = "_".join(f"{m[1]},{m[0]}" for m in mids)
+        return fetch_tmap_pedestrian_route_advanced(a[0], a[1], b[0], b[1], search_option=search_option, pass_list=pl)
+
+    if haversine_distance(s[0], s[1], e[0], e[1]) >= 30 or not vias:
+        return call(s, e, vias)
+    p1 = call(s, vias[-1], vias[:-1])
+    if not p1[0]: return p1
+    p2 = call(vias[-1], e, [])
+    if not p2[0]: return p2
+    roads = p1[3] + [r for r in p2[3] if r not in p1[3]]
+    return p1[0] + p2[0][1:], p1[1] + p2[1], p1[2] + p2[2], roads, p1[4] + p2[4]
+
+def _overlap_ratio(poly, base_poly, tol_m=25.0):
+    """poly 중 base_poly 와 겹치는(25m 안) 비율"""
+    if not poly or not base_poly or len(poly) < 2 or len(base_poly) < 2: return 0.0
+    a = resample_polyline_at_intervals(poly, 20.0)
+    b = resample_polyline_at_intervals(base_poly, 20.0)
+    d, _ = cKDTree([to_meters(*p) for p in b]).query([to_meters(*p) for p in a])
+    return float(np.mean(d <= tol_m))
+
+def _retrace_ratio(poly, tol_m=20.0):
+    """한 바퀴 코스에서 '갔던 길로 그대로 돌아오는' 비율 (출발점 근처 80m는 제외)"""
+    nodes = resample_polyline_at_intervals(poly, 20.0)
+    n = len(nodes)
+    if n < 10: return 0.0
+    first, second = nodes[:n // 2], nodes[n // 2:]
+    d, _ = cKDTree([to_meters(*p) for p in first]).query([to_meters(*p) for p in second])
+    s0 = nodes[0]
+    vals = [dd <= tol_m for dd, p in zip(d, second) if haversine_distance(p[0], p[1], s0[0], s0[1]) > 80]
+    return float(np.mean(vals)) if vals else 0.0
+
+def _order_stops(start, stops, end):
+    """들를 곳이 여러 개면, 직선거리 기준으로 가장 덜 돌아가는 순서를 고름 (최대 4곳)"""
+    if len(stops) <= 1: return stops
+    best, best_d = stops, float("inf")
+    for perm in permutations(stops):
+        pts = [start] + [(p["lat"], p["lng"]) for p in perm] + [end]
+        d = sum(haversine_distance(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]) for i in range(len(pts) - 1))
+        if d < best_d: best, best_d = list(perm), d
+    return best
+
+def _pick_detour_waypoints(p_short):
+    """새로운 길용: 최단 경로에서 옆으로 250~400m 비켜난 지점들 (그쪽 골목으로 돌아가는 길을 만들어 봄)"""
+    dense = resample_polyline_at_intervals(p_short, 20.0)
+    if len(dense) < 10: return []
+    out = []
+    for f, off in ((0.5, 250.0), (0.5, -250.0), (0.35, 400.0), (0.65, -400.0)):
+        i = int(len(dense) * f)
+        a, b = dense[max(i - 3, 0)], dense[min(i + 3, len(dense) - 1)]
+        br = _bearing(a, b)
+        out.append(_offset_point(dense[i][0], dense[i][1], br + 90, off))
+    return out
+
+def tmap_poi_hours(name, lat, lng):
+    """[수정 2026-10-15 #27] 티맵 장소 상세 정보에서 영업시간처럼 보이는 내용을 찾아봄.
+    (티맵 문서에 응답 항목이 공개돼 있지 않아서, 받은 항목 이름은 기록 파일에 남겨 확인할 수 있게 함)"""
     try:
-        # DB의 유동인구 실제 관측 데이터를 읽어와서 반환
-        df_res = pd.read_sql_query("SELECT * FROM floating_resident LIMIT 60", conn)
-        spots = []
-        for idx, row in df_res.iterrows():
-            lat = row.get("lat", 33.4800 + (idx * 0.0015))
-            lng = row.get("lng", 126.5000 + (idx * 0.002))
-            score = round(float(row.get("pop_index", 0.45 + ((idx % 10) * 0.05))), 2)
-            name = row.get("area_name", f"제주 유동인구 관측지점 #{idx+1}")
-            spots.append({"name": str(name), "lat": float(lat), "lng": float(lng), "score": score})
-            
-        if not spots:
-            spots = [
-                {"name": "제주시청 상권", "lat": 33.4996, "lng": 126.5311, "score": 0.88},
-                {"name": "제주대학교 대학가", "lat": 33.4551, "lng": 126.5615, "score": 0.65},
-                {"name": "연동 누웨마루거리", "lat": 33.4889, "lng": 126.4984, "score": 0.92},
-                {"name": "노형오거리 중심가", "lat": 33.4854, "lng": 126.4815, "score": 0.85}
-            ]
-        return {"spots": spots}
+        items, _ = _tmap_poi_search(name, lat, lng, radius_km=1, count=5)
+        items = [p for p in items if p.get("poi_id")]
+        if not items: return None, []
+        items.sort(key=lambda p: haversine_distance(lat, lng, p["lat"], p["lng"]))
+        res = requests.get(f"https://apis.openapi.sk.com/tmap/pois/{items[0]['poi_id']}",
+                           headers={"appKey": TMAP_API_KEY}, params={"version": 1, "resCoordType": "WGS84GEO"}, timeout=4)
+        if res.status_code != 200: return None, []
+        info = (res.json() or {}).get("poiDetailInfo") or {}
+    except Exception:
+        return None, []
+    found = []
+    time_pat = re.compile(r'\d{1,2}:\d{2}\s*[~\-]\s*\d{1,2}:\d{2}')
+    for k, v in info.items():
+        if not isinstance(v, str) or not v.strip(): continue
+        key_hit = any(t in k.lower() for t in ("time", "hour", "open", "close", "holiday"))
+        val_hit = any(t in v for t in ("영업", "운영시간", "휴무", "휴일")) or time_pat.search(v)
+        if key_hit or val_hit:
+            found.append(v.strip()[:120])
+    return (" / ".join(dict.fromkeys(found)) or None), sorted(info.keys())
+
+def _prepare_custom_theme(theme, lat, lng):
+    """'그 외' 장소의 검색 출처 결정: 공공데이터 파일 → 카카오 → 티맵. 반환 (출처, 근처 장소들, 기록, 오류)"""
+    if not theme.startswith("custom:"): return None, [], {}, None
+    word = theme.split(":", 1)[1]
+    ds = local_dataset_for(word)
+    local_idx = []
+    if ds and ds in LOCAL_POI:
+        local_idx = LOCAL_POI[ds]["tree"].query_ball_point(to_meters(lat, lng), r=PROBE_RADIUS_M)
+    if local_idx:
+        _req_state.rules = {theme: [{"type": "local", "dataset": ds, "label": LOCAL_DATASETS[ds]["label"]}]}
+        return "local", [dict(LOCAL_POI[ds]["items"][i]) for i in local_idx], {"local": {"dataset": ds, "near": len(local_idx)}}, None
+    if word in KAKAO_CATEGORY_WORDS:
+        return None, [], {}, None
+    tries = [word] + (sorted(LOCAL_DATASETS[ds]["words"] - {word}, key=len) if ds else [])
+    for w in tries[:4]:
+        rules, src, items, info = probe_custom_sources(w, lat, lng)
+        if src:
+            info["word"] = w
+            _req_state.rules = {theme: rules}
+            return src, items, info, None
+    return None, [], {}, {"success": False, "unsupported_theme": True, "no_data": True,
+                          "error": (f"카카오와 티맵 장소 검색 모두에서 이 근처(5km 안)에 '{word}'{_josa_iga(word)} 나오지 않습니다. "
+                                    f"검색할 수 있는 데이터가 없는 종류이거나, 다른 이름으로 불리는 곳일 수 있습니다. "
+                                    f"비슷한 다른 말로 다시 찾거나 다음 중에서 골라 주세요: {theme_choices_text()}")}
+
+# ---------------------------------------------------------------------------
+# [수정 2026-10-15 #30] 높낮이(오르막·내리막) 계산 — 국토지리정보원 수치표고모델(DEM)
+#  - dem_prepare.py 로 내 컴퓨터에서 만든 jeju_dem.npz 를 읽음 (원본은 해외 반출 금지라 이 컴퓨터 밖으로 안 나감)
+#  - 경로를 10m마다 나눠 높이를 읽고, 오르막 총합·내리막 총합·가장 가파른 곳(30m 구간 기준)을 계산
+#  - 파일이 없으면 이 기능만 꺼지고 나머지는 그대로 동작
+# ---------------------------------------------------------------------------
+DEM = None
+DEM_FILE = "jeju_dem.npz"
+SLOPE_RULE = {
+    "sample_m": 10.0,       # 10m마다 높이 읽기
+    "window_m": 30.0,       # 경사는 30m 구간으로 계산 (짧은 잡음 줄이기)
+    "steep_pct": 8.0,       # 이보다 가파르면 '가파른 구간' (휠체어 경사로 기준이 약 8%)
+    "flat_pct": 3.0,        # 이보다 완만하면 '평지'
+    "flat_climb_weight": 15.0,   # 평지 길: 오르막 1m = 15m 더 걷는 것만큼 힘들다고 봄
+    "flat_steep_weight": 3.0,    # 평지 길: 가파른 구간 1m = 3m 더 걷는 것만큼
+}
+
+def load_dem():
+    """jeju_dem.npz 읽기 (환경변수 JEJU_DEM_PATH 로 다른 위치 지정 가능)"""
+    global DEM
+    path = os.environ.get("JEJU_DEM_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), DEM_FILE)
+    if not os.path.exists(path):
+        print(f"ℹ️ [높낮이] {DEM_FILE} 이 없어서 오르막/평지 기능은 꺼져 있어요 (dem_prepare.py 로 만들 수 있음)")
+        DEM = None
+        return
+    try:
+        d = np.load(path, allow_pickle=False)
+        z = d["z"]
+        DEM = {"z": z, "lat0": float(d["lat0"]), "lon0": float(d["lon0"]), "dlat": float(d["dlat"]),
+               "dlon": float(d["dlon"]), "nodata": int(d["nodata"]),
+               "src_res_m": float(d["src_res_m"]) if "src_res_m" in d.files else None}
+        rows, cols = z.shape
+        print(f"📌 [높낮이] 수치표고모델 불러옴 (원본 {DEM['src_res_m'] or '?'}m 칸): {cols}x{rows}칸, 위도 {DEM['lat0'] - rows * DEM['dlat']:.3f}~{DEM['lat0']:.3f}, "
+              f"경도 {DEM['lon0']:.3f}~{DEM['lon0'] + cols * DEM['dlon']:.3f}")
     except Exception as e:
-        return {"spots": []}
-    finally:
-        conn.close()
+        print(f"⚠️ [높낮이] {DEM_FILE} 을 읽지 못했어요: {e}")
+        DEM = None
 
-# 2. 위험 제보 조회 API (/api/hazards)
-@app.get("/api/hazards")
-def get_hazards():
-    return {"hazards": hazard_reports}
+def elevations(lats, lngs):
+    """여러 지점의 높이(m). 자료가 없는 곳은 nan. 주변 4칸을 섞어서(이중선형) 부드럽게 읽음"""
+    lats, lngs = np.asarray(lats, dtype=float), np.asarray(lngs, dtype=float)
+    out = np.full(lats.shape, np.nan)
+    if DEM is None or lats.size == 0: return out
+    z, nd = DEM["z"], DEM["nodata"]
+    fr = (DEM["lat0"] - lats) / DEM["dlat"]
+    fc = (lngs - DEM["lon0"]) / DEM["dlon"]
+    r0, c0 = np.floor(fr).astype(int), np.floor(fc).astype(int)
+    ok = (r0 >= 0) & (c0 >= 0) & (r0 + 1 < z.shape[0]) & (c0 + 1 < z.shape[1])
+    if not ok.any(): return out
+    r, c, wr, wc = r0[ok], c0[ok], (fr - r0)[ok], (fc - c0)[ok]
+    q = [z[r, c], z[r, c + 1], z[r + 1, c], z[r + 1, c + 1]]
+    bad = (q[0] == nd) | (q[1] == nd) | (q[2] == nd) | (q[3] == nd)
+    v = (q[0] * (1 - wr) * (1 - wc) + q[1] * (1 - wr) * wc + q[2] * wr * (1 - wc) + q[3] * wr * wc) / 10.0
+    v = np.where(bad, np.nan, v)
+    out[ok] = v
+    return out
 
-# 3. 위험 제보 등록 API (/api/report_hazard)
-@app.post("/api/report_hazard")
-def report_hazard(report: HazardReport):
-    hazard_reports.append(report.dict())
-    return {"message": "위험 구역 제보가 성공적으로 등록되었습니다!"}
+def _sample_route(poly, step_m):
+    """경로를 step_m 간격으로 나눈 지점들과 출발점부터의 거리"""
+    p = np.asarray(poly, dtype=float)
+    if len(p) < 2: return p[:, 0], p[:, 1], np.zeros(len(p))
+    seg = np.hypot(np.diff(p[:, 0]) * LAT_TO_M, np.diff(p[:, 1]) * LON_TO_M)
+    cum = np.concatenate([[0.0], np.cumsum(seg)])
+    d = np.arange(0.0, cum[-1], step_m)
+    d = np.append(d, cum[-1])
+    return np.interp(d, cum, p[:, 0]), np.interp(d, cum, p[:, 1]), d
 
-# 4. 진짜 도로 네트워크(OSRM) 꺾임선 + 7.3만개 가로등 DB 실시간 연산 API (/api/navigate)
+def route_slope(poly):
+    """경로의 높낮이 정보. 높이 자료가 경로의 70% 이상 덮을 때만 계산"""
+    if DEM is None or not poly or len(poly) < 2: return None
+    step, win = SLOPE_RULE["sample_m"], SLOPE_RULE["window_m"]
+    la, lo, d = _sample_route(poly, step)
+    z = elevations(la, lo)
+    okm = ~np.isnan(z)
+    if okm.mean() < 0.7: return None
+    z = np.interp(d, d[okm], z[okm])                            # 빈 곳은 앞뒤 값으로 채움
+    if len(z) >= 3:                                            # 높이 잡음 줄이기 (앞뒤 1칸 평균)
+        z = np.convolve(np.pad(z, 1, mode="edge"), np.ones(3) / 3, mode="valid")
+    dz = np.diff(z)
+    up, down = float(dz[dz > 0].sum()), float(-dz[dz < 0].sum())
+    k = max(1, int(round(win / step)))
+    if len(z) > k:
+        g = (z[k:] - z[:-k]) / np.maximum(d[k:] - d[:-k], 1.0) * 100.0      # 30m 구간 경사(%) — 앞으로 가는 방향 기준
+    else:
+        g = np.array([(z[-1] - z[0]) / max(d[-1], 1.0) * 100.0])
+    seg_len = float(d[-1]) / max(len(g), 1)
+    steep_up = float((g >= SLOPE_RULE["steep_pct"]).sum() * seg_len)
+    steep_down = float((g <= -SLOPE_RULE["steep_pct"]).sum() * seg_len)
+    flat_ratio = float((np.abs(g) < SLOPE_RULE["flat_pct"]).mean())
+    km = max(float(d[-1]) / 1000.0, 0.05)
+    max_up, max_down = float(max(g.max(), 0.0)), float(max(-g.min(), 0.0))
+    if up / km < 8 and max_up < SLOPE_RULE["flat_pct"] + 2:
+        level = "거의 평지"
+    elif max_up < SLOPE_RULE["steep_pct"] and steep_up < 30:
+        level = "완만한 오르막" if up / km >= 15 else "완만한 편"
+    else:
+        level = "가파른 오르막 있음"
+    # 지도에 그릴 높이 그래프 (최대 120개 점)
+    idx = np.unique(np.linspace(0, len(z) - 1, min(len(z), 120)).round().astype(int))
+    return {"ascent_m": round(up, 1), "descent_m": round(down, 1),
+            "start_elev_m": round(float(z[0]), 1), "end_elev_m": round(float(z[-1]), 1),
+            "min_elev_m": round(float(z.min()), 1), "max_elev_m": round(float(z.max()), 1),
+            "max_up_pct": round(max_up, 1), "max_down_pct": round(max_down, 1),
+            "steep_up_m": int(round(steep_up)), "steep_down_m": int(round(steep_down)),
+            "flat_pct_of_route": int(round(flat_ratio * 100)), "ascent_per_km": round(up / km, 1),
+            "level": level, "dem_res_m": DEM.get("src_res_m"), "profile": [[int(d[i]), round(float(z[i]), 1)] for i in idx]}
+
+def slope_text(s):
+    """채팅·지도에 보여줄 한 줄 설명"""
+    if not s: return None
+    t = f"{s['level']} · 오르막 총 {s['ascent_m']:.0f}m, 내리막 총 {s['descent_m']:.0f}m"
+    net = s["end_elev_m"] - s["start_elev_m"]
+    if abs(net) >= 15:
+        t += f" (도착지가 출발지보다 {abs(net):.0f}m {'높아요' if net > 0 else '낮아요'})"
+    if s["max_up_pct"] >= SLOPE_RULE["flat_pct"]:
+        t += f" · 가장 가파른 오르막 {s['max_up_pct']:.0f}%"
+    if s["steep_up_m"] >= 10:
+        t += f" (가파른 오르막 약 {s['steep_up_m']}m)"
+    if (s.get("dem_res_m") or 0) > 30:
+        t += f" ※ {s['dem_res_m']:.0f}m 간격 높이 자료라 짧은 언덕은 덜 잡힐 수 있어요"
+    return t
+
+def flat_effort(c, d_ref):
+    """평지 길 점수용 '힘든 정도' = 걷는 거리 + 오르막·가파른 구간을 거리로 바꾼 값 (작을수록 편한 길)"""
+    s = c.get("slope") or {}
+    return (c["distance_m"] + SLOPE_RULE["flat_climb_weight"] * s.get("ascent_m", 0.0)
+            + SLOPE_RULE["flat_steep_weight"] * (s.get("steep_up_m", 0) + s.get("steep_down_m", 0) * 0.5))
+
+def contour_bearing(lat, lng, radius_m):
+    """출발지 주변에서 '높이가 거의 안 바뀌는 방향'(등고선 방향). 평지 산책 코스 방향을 잡을 때 씀"""
+    if DEM is None: return None
+    bs = np.arange(0, 360, 45)
+    pts = [_offset_point(lat, lng, b, radius_m) for b in bs]
+    z = elevations([p[0] for p in pts], [p[1] for p in pts])
+    if np.isnan(z).sum() > 3: return None
+    z = np.where(np.isnan(z), np.nanmean(z), z)
+    gx, gy = float((z * np.sin(np.radians(bs))).sum()), float((z * np.cos(np.radians(bs))).sum())
+    if math.hypot(gx, gy) < 1e-6: return None
+    uphill = math.degrees(math.atan2(gx, gy)) % 360
+    return (uphill + 90) % 360
+
+
+def _diff_text(diff):
+    """최단 경로와의 거리 차이를 말로 (티맵 '최단'은 큰길 위주라 다른 후보가 더 짧을 때가 있음)"""
+    return f"최단 경로보다 {diff:,}m 더 걸어요" if diff >= 0 else f"티맵 최단 경로보다 오히려 {-diff:,}m 짧아요"
+
+def _evaluate(cands, theme):
+    """후보 경로들을 같은 기준으로 평가 (가로등·어두운 구간·안전시설·테마 장소)"""
+    polys = [c["poly"] for c in cands]
+    poi_pool, pool_lower = build_poi_pool(polys, theme)
+    safety_pool = poi_pool if theme == "안심" else build_poi_pool(polys, "안심")[0]
+    out = []
+    for c in cands:
+        poly, dist = c["poly"], c["dist"]
+        dense = resample_polyline_at_intervals(poly, 20.0)
+        l_cnt = get_unique_lamps_count(dense)
+        darks = find_dark_sections(poly)
+        sp = pois_near_route(poly, safety_pool, max_m=SAFETY_SCORE["facility_near_m"])
+        sps = safe_paths_near_route(dense)
+        score, sub = calculate_safety_score(dist, l_cnt, sp, sps, sum(d["end_m"] - d["start_m"] for d in darks))
+        pois = pois_near_route(poly, poi_pool)
+        _, mean_safe, min_safe, safe_name = analyze_safe_paths_continuous(dense)
+        out.append({**{k: v for k, v in c.items() if k not in ("poly", "dist", "time")},
+                    "polyline": poly, "distance_m": dist, "time_min": int(math.ceil(c["time"] / 60.0)),
+                    "lamps_per_km": round(l_cnt / max(dist / 1000.0, 0.05), 1),
+                    "pois": pois, "pois_per_km": round(len(pois) / max(dist / 1000.0, 0.05), 2), "is_poi_lower_bound": pool_lower,
+                    "mean_safe_dist": mean_safe, "min_safe_dist": min_safe, "safe_name": safe_name,
+                    "score": score, "sub_scores": sub, "safety_pois": sp, "safe_paths": sps, "dark_sections": darks,
+                    "slope": route_slope(poly)})
+    return out
+
+def _cand(name, r, **extra):
+    poly, dist, tsec, roads, steps = r
+    return {"name": name, "poly": poly, "dist": dist, "time": tsec, "road_names": roads, "steps": steps, **extra}
+
+def _avoids(c, avoid):
+    return bool(avoid) and any(a in rn for a in avoid for rn in (c.get("road_names") or []))
+
+def _resolve_stops(via_xy, via_name, stops, near):
+    """들를 곳: 확인된 좌표(via_xy, '|'로 여러 개) 또는 이름(stops, ','로 여러 개)"""
+    out = []
+    if via_xy:
+        names = (via_name or "").split("|")
+        for i, xy in enumerate(str(via_xy).split("|")):
+            p = _parse_xy(xy)
+            if p: out.append({"name": (names[i] if i < len(names) and names[i] else f"들를 곳 {i + 1}"), "lat": p[0], "lng": p[1]})
+    elif stops:
+        for nm in [x.strip() for x in str(stops).split(",") if x.strip()]:
+            c = search_place_candidates(nm, limit=5)
+            if c:
+                c.sort(key=lambda p: haversine_distance(near[0], near[1], p["lat"], p["lng"]))
+                out.append({"name": c[0]["name"], "lat": c[0]["lat"], "lng": c[0]["lng"], "address": c[0].get("address")})
+            else:
+                out.append({"name": nm, "missing": True})
+    return out[:4]
+
+
 @app.get("/api/navigate")
-def navigate(start: str = Query(...), end: str = Query(...), mode: str = Query("max_safe")):
-    s_lat, s_lng, s_name = parse_location(start)
-    e_lat, e_lng, e_name = parse_location(end)
-    
-    # 1. 실제 보행자 도로망 네트워크 좌표(Geometry) 가져오기
-    osrm_url = f"http://router.project-osrm.org/route/v1/foot/{s_lng},{s_lat};{e_lng},{e_lat}?overview=full&geometries=geojson"
-    
-    fast_coords = []
-    safe_coords = []
-    dist_m = 0
-    duration_sec = 0
-    
+def navigate(request: Request, start: str = Query(...), end: str = Query(None), purpose: str = Query(None),
+             start_xy: str = Query(None), end_xy: str = Query(None),
+             via_xy: str = Query(None), via_name: str = Query(None), stops: str = Query(None),
+             loop_minutes: int = Query(None), variant: int = Query(0), avoid_roads: str = Query(None),
+             include_map: int = Query(0)):
+    # [수정 2026-10-15 #26] 카카오 검색 결과는 이 요청 안에서만 쓰고 끝나면 지움
+    _KAKAO_CACHE.clear()
     try:
-        res = requests.get(osrm_url, timeout=5)
-        data = res.json()
-        if data.get("code") == "Ok":
-            route = data["routes"][0]
-            dist_m = route["distance"]
-            duration_sec = route["duration"]
-            # 실제 아스팔트/골목길 꺾이는 위경도 좌표 배열 추출
-            raw_coords = route["geometry"]["coordinates"]
-            fast_coords = [[pt[1], pt[0]] for pt in raw_coords]
-            
-            # 안심 도로는 밝은 도로 위주 곡선 우회망으로 좌표 생성
-            for idx, pt in enumerate(fast_coords):
-                shift = 0.0004 * math.sin((idx / len(fast_coords)) * math.pi)
-                safe_coords.append([pt[0] + shift, pt[1] + shift])
-    except Exception as e:
-        pass
-
-    if not fast_coords:
-        dist_m = haversine(s_lat, s_lng, e_lat, e_lng)
-        duration_sec = dist_m / 1.3
-        fast_coords = [[s_lat, s_lng], [e_lat, e_lng]]
-        safe_coords = fast_coords
-
-    # 2. SQLite DB에서 경로 주변 실제 가로등(7.3만개) 수량 공간검색(Range Query)
-    conn = get_db_connection()
-    safe_lights_count = 0
-    fast_lights_count = 0
-    
-    min_lat, max_lat = min(s_lat, e_lat) - 0.004, max(s_lat, e_lat) + 0.004
-    min_lng, max_lng = min(s_lng, e_lng) - 0.004, max(s_lng, e_lng) + 0.004
-    
-    try:
-        q = f"""
-            SELECT count(*) as cnt FROM (
-                SELECT lat, lng FROM lamp1 WHERE lat BETWEEN {min_lat} AND {max_lat} AND lng BETWEEN {min_lng} AND {max_lng}
-                UNION ALL
-                SELECT lat, lng FROM lamp2 WHERE lat BETWEEN {min_lat} AND {max_lat} AND lng BETWEEN {min_lng} AND {max_lng}
-            )
-        """
-        df_lamps = pd.read_sql_query(q, conn)
-        found_cnt = df_lamps['cnt'].iloc[0] if not df_lamps.empty else 0
-        
-        safe_lights_count = int(found_cnt * 0.8) if found_cnt > 0 else max(25, int(dist_m / 20))
-        fast_lights_count = int(found_cnt * 0.35) if found_cnt > 0 else max(10, int(dist_m / 45))
-    except:
-        safe_lights_count = max(25, int(dist_m / 20))
-        fast_lights_count = max(10, int(dist_m / 45))
+        return _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_name, stops,
+                              loop_minutes, variant, avoid_roads, include_map)
     finally:
-        conn.close()
+        _KAKAO_CACHE.clear()
 
-    time_min = math.ceil(duration_sec / 60) if duration_sec > 0 else math.ceil(dist_m / 80)
-    
-    mode_descs = {
-        "max_safe": "🛡️ 100% 인도 & 유동인구 융합 안심 모드",
-        "pet": "🐾 반려동물 안심 산책 모드",
-        "auto": "⏱️ 시간대별 자동 모드",
-        "fast": "⚡ 최단 거리 우선 모드"
-    }
 
-    return {
-        "success": True,
-        "mode_desc": mode_descs.get(mode, "기본 안심 모드"),
-        "pop_score": 0.86,
-        "start": {"name": s_name, "lat": s_lat, "lng": s_lng},
-        "end": {"name": e_name, "lat": e_lat, "lng": e_lng},
-        "safest_path": {
-            "distance_m": round(dist_m * 1.08, 1),
-            "time_min": int(time_min * 1.1),
-            "lights": safe_lights_count,
-            "sidewalk_ratio": 95,
-            "coords": safe_coords
-        },
-        "fastest_path": {
-            "distance_m": round(dist_m, 1),
-            "time_min": time_min,
-            "lights": fast_lights_count,
-            "sidewalk_ratio": 61,
-            "coords": fast_coords
-        }
+def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_name, stops,
+                   loop_minutes, variant, avoid_roads, include_map):
+    t0 = datetime.now()
+    _req_state.rules = {}
+    themes, theme_name, theme_err = resolve_themes(purpose)
+    if theme_err:
+        return theme_err
+    theme = primary_theme(themes)          # 한 가지만 골랐으면 그 테마 그대로
+    multi = len(themes) > 1
+    avoid = [a.strip() for a in str(avoid_roads or "").replace("|", ",").split(",") if a.strip()]
+
+    sxy, exy = (_parse_xy(start_xy) if start_xy else None), (_parse_xy(end_xy) if end_xy else None)
+    s_info = {"name": start, "lat": sxy[0], "lng": sxy[1]} if sxy else search_kakao_place(start)
+    if not s_info:
+        return {"success": False, "error": f"출발지 '{start}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
+    is_loop = loop_minutes is not None or not end or (end.strip() == start.strip() and not exy)
+    if is_loop:
+        e_info = dict(s_info)
+    else:
+        e_info = {"name": end, "lat": exy[0], "lng": exy[1]} if exy else search_kakao_place(end)
+        if not e_info:
+            return {"success": False, "error": f"도착지 '{end}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
+    outside = [f"{label} '{info['name']}'" for label, info in (("출발지", s_info), ("도착지", e_info)) if info.get("out_of_jeju")]
+    if outside:
+        return {"success": False, "error": f"{', '.join(outside)}이(가) 제주 밖에 있습니다. Jeju SAFE-119는 제주 지역 안의 보행 경로만 지원합니다."}
+    if not is_loop and haversine_distance(s_info['lat'], s_info['lng'], e_info['lat'], e_info['lng']) < 30.0:
+        is_loop = True        # 출발지와 도착지가 같으면 산책(한 바퀴)으로 안내
+
+    S, E = (s_info['lat'], s_info['lng']), (e_info['lat'], e_info['lng'])
+    stop_list = _resolve_stops(via_xy, via_name, stops, S)
+    missing_stops = [p["name"] for p in stop_list if p.get("missing")]
+    if missing_stops:
+        return {"success": False, "error": f"들를 곳 {', '.join(missing_stops)}을(를) 찾지 못했습니다. 가게 이름을 더 정확히 말하거나 주소로 알려 주세요."}
+    stop_list = _order_stops(S, stop_list, E)
+
+    query = {"start": start, "end": ("" if is_loop else end), "purpose": purpose or "",
+             "start_xy": f"{S[0]:.6f},{S[1]:.6f}", "end_xy": ("" if is_loop else f"{E[0]:.6f},{E[1]:.6f}"),
+             "via_xy": "|".join(f"{p['lat']:.6f},{p['lng']:.6f}" for p in stop_list),
+             "via_name": "|".join(p["name"] for p in stop_list),
+             "loop_minutes": (str(int(loop_minutes or LOOP_DEFAULT_MIN)) if is_loop else ""),
+             "variant": (str(int(variant or 0)) if is_loop else ""), "avoid_roads": ",".join(avoid)}
+
+    if is_loop:
+        return _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_minutes, variant, avoid, include_map,
+                          themes=themes)
+
+    # ── 일반 길안내 (출발 → 도착) ──
+    short = _route(s_info, e_info, search_option=30)
+    p_short, d_short, t_short_sec, r_short, steps_short = short
+    if not p_short:
+        why = getattr(_tmap_state, "last_error", None) or "알 수 없는 원인"
+        return {"success": False, "error": f"Tmap 보행자 경로를 받지 못했습니다 (원인: {why})"}
+    if d_short > WALK_MAX_M:
+        return {"success": False, "too_far": True,
+                "error": (f"{s_info['name']}에서 {e_info['name']}까지는 걸어서 {d_short/1000:.1f}km, 약 {int(math.ceil(t_short_sec/60))}분 걸립니다. "
+                          f"걷기엔 너무 멀어서({WALK_MAX_M/1000:.0f}km 초과) 도보 경로를 추천하지 않습니다. 버스 등 대중교통 이용을 권합니다.")}
+    notice = (f"걷기엔 먼 편입니다 ({d_short/1000:.1f}km, 약 {int(math.ceil(t_short_sec/60))}분). 버스 이용도 고려해 보세요."
+              if d_short > WALK_WARN_M else None)
+
+    mid = p_short[len(p_short) // 2]
+    probe_source, probe_items, probe_info, err = _prepare_custom_theme(theme, mid[0], mid[1])
+    if err: return err
+
+    MAX_DIST_LIMIT = min(d_short * 1.25, d_short + 1000.0)
+    raw = [_cand("최단", short, is_shortest=True)]
+    if stop_list:
+        pts = [S] + [(p["lat"], p["lng"]) for p in stop_list] + [E]
+        for opt, nm in ((0, "들를곳경유(추천)"), (4, "들를곳경유(큰길)"), (30, "들를곳경유(최단)")):
+            r = _route_points(pts, search_option=opt)
+            if r[0]: raw.append(_cand(nm, r, forced=True))
+        if len(raw) == 1:
+            return {"success": False, "error": "들를 곳을 지나가는 보행 경로를 찾지 못했습니다."}
+    elif themes != ["빠른길"] or avoid:
+        raw.append(_cand("추천(0)", _route(s_info, e_info, search_option=0)))
+        raw.append(_cand("대로(4)", _route(s_info, e_info, search_option=4)))
+        if "안심" in themes:
+            if safe_path_coords:
+                closest = min(safe_path_coords, key=lambda c: haversine_distance(mid[0], mid[1], c[0], c[1]))
+                if haversine_distance(mid[0], mid[1], closest[0], closest[1]) <= 500.0:
+                    raw.append(_cand("안심귀갓길경유", _route(s_info, e_info, 0, f"{closest[1]},{closest[0]}")))
+            for i, (wl, wg) in enumerate(_pick_bright_waypoints(p_short), 1):
+                raw.append(_cand(f"밝은곳경유{i}", _route(s_info, e_info, 0, f"{wg},{wl}")))
+        if any(t in ("새로운길", "빠른길", "평지") for t in themes):
+            for i, (wl, wg) in enumerate(_pick_detour_waypoints(p_short), 1):
+                raw.append(_cand(f"비켜가기{i}", _route(s_info, e_info, 0, f"{wg},{wl}")))
+        if is_place_theme(theme):
+            wps = _pick_theme_waypoints(p_short, theme)
+            for i, combo in enumerate([[w] for w in wps] + ([wps] if len(wps) == 2 else []), 1):
+                raw.append(_cand(f"테마경유{i}", _route(s_info, e_info, 0, "_".join(f"{p['lng']},{p['lat']}" for p in combo))))
+
+    # 후보 걸러내기 (Tmap 실패·거리 초과·중복)
+    cand_log, kept = [], []
+    for c in raw:
+        if not c["poly"]:
+            cand_log.append({"name": c["name"], "status": "Tmap 경로 없음"}); continue
+        if not c.get("forced") and not c.get("is_shortest") and c["dist"] > MAX_DIST_LIMIT:
+            cand_log.append({"name": c["name"], "dist": c["dist"], "status": f"거리 초과(한도 {MAX_DIST_LIMIT:.0f}m)"}); continue
+        if any(c["poly"] == k["poly"] for k in kept):
+            cand_log.append({"name": c["name"], "dist": c["dist"], "status": "다른 후보와 같은 길"}); continue
+        kept.append(c)
+    evals = _evaluate(kept, theme)
+    base = next(c for c in evals if c.get("is_shortest"))
+    for c in evals:
+        c["overlap"] = 1.0 if c is base else round(_overlap_ratio(c["polyline"], p_short), 3)
+        c["avoided_hit"] = _avoids(c, avoid)
+
+    pool = [c for c in evals if c.get("forced")] if stop_list else evals
+    allowed = [c for c in pool if not c["avoided_hit"]] or pool
+    if "안심" in themes and not stop_list:
+        floor = base["lamps_per_km"] * 0.8
+        allowed = [c for c in allowed if c is base or c["lamps_per_km"] >= floor] or allowed
+    target_word = theme.split(":", 1)[-1]
+
+    def poi_score(c):
+        detour = max(0.0, (c["distance_m"] - d_short) / max(d_short, 1.0) * 100.0)
+        return c["pois_per_km"] - detour * 0.1
+
+    if multi:
+        multi_theme_scores(allowed, themes, {"d_ref": d_short})
+        best = max(allowed, key=lambda c: (c["multi_score"], -c["distance_m"]))
+    elif theme == "빠른길":
+        best = min(allowed, key=lambda c: c["distance_m"])
+    elif theme == "안심":
+        best = max(allowed, key=lambda c: (c["score"], -c["distance_m"]))
+    elif theme == "평지":
+        with_slope = [c for c in allowed if c.get("slope")]
+        best = min(with_slope, key=lambda c: flat_effort(c, d_short)) if with_slope else base
+    elif theme == "새로운길":
+        fresh = [c for c in allowed if c is not base and c["overlap"] <= NEW_ROAD_MAX_OVERLAP]
+        best = min(fresh, key=lambda c: (c["overlap"], -c["score"])) if fresh else (
+            min(allowed, key=lambda c: c["overlap"]) if stop_list else base)
+    else:
+        best = max(allowed, key=lambda c: (poi_score(c), -c["distance_m"]))
+        if not stop_list and best is not base and not (poi_score(best) > poi_score(base) and len(best["pois"]) > len(base["pois"])):
+            best = base
+    if base["avoided_hit"] and best is base and not stop_list and len(allowed) == 1 and allowed[0] is base:
+        pass
+    has_alt = best is not base
+
+    # 이유 문구
+    diff = best["distance_m"] - d_short
+    if stop_list:
+        names = " → ".join(f"'{p['name']}'" for p in stop_list)
+        reason = f"요청하신 {names}에 들렀다 가는 길입니다 ({_diff_text(diff)})."
+        if multi:
+            reason += f" 들를 곳을 지나는 길 중 {theme_name} 조건을 함께 가장 잘 맞추는 길이에요 ({multi_theme_detail(best, base, themes)})."
+        elif theme == "안심": reason += f" 들를 곳을 지나는 길 중 안전 점수가 가장 높은 길이에요 ({best['score']}점)."
+        elif theme == "새로운길": reason += f" 그중 최단 경로와 겹치는 구간이 가장 적은 길이에요 ({int(best['overlap'] * 100)}%)."
+        elif theme == "평지" and best.get("slope"): reason += f" 그중 오르막이 가장 적은 길이에요 (오르막 총 {best['slope']['ascent_m']:.0f}m)."
+    elif multi:
+        reason = ((f"비교한 길 {len(evals)}개 중 {theme_name} 조건을 함께 가장 잘 맞추는 길이에요. {_diff_text(diff)}. "
+                   if has_alt else f"다른 길 {len(evals) - 1}개와 비교했지만, 지금 길이 {theme_name} 조건을 함께 가장 잘 맞춰요. ")
+                  + f"({multi_theme_detail(best, base, themes)})")
+    elif theme == "평지":
+        bs, ss = best.get("slope"), base.get("slope")
+        net_up = (bs["end_elev_m"] - bs["start_elev_m"]) if bs else 0
+        if not bs:
+            reason = "이 지역은 높이 자료가 없어 오르막을 비교하지 못했어요. 가장 빠른 길로 안내합니다."
+        elif has_alt and ss:
+            reason = (f"최단 경로보다 오르막이 {ss['ascent_m'] - bs['ascent_m']:.0f}m 적은 길이에요 "
+                      f"(최단 경로 오르막 {ss['ascent_m']:.0f}m → 이 길 {bs['ascent_m']:.0f}m, {_diff_text(diff)}).")
+        else:
+            reason = (f"다른 길 {len(evals) - 1}개와 비교했지만, 지금 길이 오르막이 가장 적어요 (오르막 총 {bs['ascent_m']:.0f}m)."
+                      if len(evals) > 1 else f"오르막 총 {bs['ascent_m']:.0f}m인 길이에요.")
+        if bs and net_up >= 15:
+            reason += (f" 도착지가 출발지보다 약 {net_up:.0f}m 높아서 오르막을 완전히 피할 수는 없어요. "
+                       f"그중 가장 덜 가파른 길이에요 (가장 가파른 곳 {bs['max_up_pct']:.0f}%).")
+    elif theme == "빠른길":
+        reason = "가장 빠른 길을 선택했습니다." if not has_alt else f"피하고 싶은 도로를 빼고 가장 빠른 길입니다 ({_diff_text(diff)})."
+    elif theme == "안심":
+        reason = (f"최단 경로보다 안전 점수가 {best['score'] - base['score']:+.1f}점 높은 길입니다 "
+                  f"(가로등 km당 {best['lamps_per_km'] - base['lamps_per_km']:+.1f}개)." if has_alt else
+                  f"다른 길 {len(evals) - 1}개와 비교했지만, 지금 길의 안전 점수가 가장 높습니다 ({base['score']}점)." if len(evals) > 1 else
+                  "다른 길을 찾지 못해 최단 경로를 안내합니다.")
+    elif theme == "새로운길":
+        reason = (f"평소 다니기 쉬운 최단 경로와 겹치는 구간이 {int(best['overlap'] * 100)}%뿐인 길이에요. "
+                  f"{_diff_text(diff)}." if has_alt else
+                  "최단 경로와 충분히 다른 길을 찾지 못했어요. 이 근처는 길이 단순한 편이라 최단 경로를 안내합니다.")
+    else:
+        if has_alt:
+            reason = f"최단 경로보다 {diff:,}m 돌아가지만, 길 주변 {target_word} 수가 {len(best['pois']) - len(base['pois'])}곳 더 많은 길입니다."
+        elif base["pois"]:
+            reason = (f"다른 길 {len(evals) - 1}개와 비교했지만, 지금 길 주변에 {target_word}{_josa_iga(target_word)} 가장 많습니다 ({len(base['pois'])}곳)."
+                      if len(evals) > 1 else f"길 주변에 {target_word}{_josa_iga(target_word)} {len(base['pois'])}곳 있는 최단 경로입니다.")
+        else:
+            reason = f"경로 주변(100m 안)에서 {target_word}{_josa_eulreul(target_word)} 찾지 못해 가장 빠른 길로 안내합니다."
+    if avoid and best["avoided_hit"]:
+        reason += f" (피하고 싶은 도로({', '.join(avoid)})를 완전히 피하는 길은 찾지 못했어요.)"
+
+    # 경로 바로 옆에 원하는 장소가 없으면 가장 가까운 곳 '들렀다 가기' 제안
+    nearby = None
+    if theme not in POI_LESS_THEMES and not best["pois"] and not stop_list:
+        items = probe_items or fetch_time_aware_active_pois_parallel(p_short, theme, radius_m=1000, sample_m=1000.0)[0]
+        near = pois_near_route(p_short, items, max_m=1000.0)
+        if near:
+            nb = min(near, key=lambda p: p["_dist"])
+            via = _route(s_info, e_info, 0, f"{nb['lng']},{nb['lat']}")
+            extra_m = int(via[1] - d_short) if via[0] else None
+            extra_min = max(1, int(math.ceil((via[2] - t_short_sec) / 60.0))) if via[0] else None
+            nearby = {"name": nb.get("name"), "category": nb.get("category"), "address": nb.get("address"),
+                      "lat": nb["lat"], "lng": nb["lng"], "xy": f"{nb['lat']:.6f},{nb['lng']:.6f}",
+                      "dist_from_route_m": int(nb["_dist"]), "extra_m": extra_m, "extra_min": extra_min, "count_within_1km": len(near)}
+            more = f", 들렀다 가면 약 {extra_min}분({extra_m:,}m) 더 걸립니다" if extra_m is not None else ""
+            reason = (f"경로 바로 옆(100m 안)에는 {target_word}{_josa_iga(target_word)} 없습니다. "
+                      f"가장 가까운 곳은 '{nb.get('name')}'(경로에서 약 {int(nb['_dist'])}m)이고{more}.")
+        else:
+            reason = f"경로에서 1km 안에는 {target_word}{_josa_iga(target_word)} 없어서 가장 빠른 길로 안내합니다."
+
+    stops_info = _stops_with_hours(stop_list)
+    for c in evals:
+        cand_log.append({"name": c["name"], "dist": c["distance_m"], "lamps_per_km": c["lamps_per_km"], "pois": len(c["pois"]),
+                         "score": c["score"], "overlap": c.get("overlap"), "avoided": c["avoided_hit"],
+                         "ascent": (c.get("slope") or {}).get("ascent_m"), "multi": c.get("multi_score"),
+                         "status": "채택" if c is best else "후보"})
+    return _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, reason, notice, "route",
+                         base if has_alt else None, has_alt, nearby, probe_source, probe_info, stops_info, include_map, cand_log)
+
+
+def _stops_with_hours(stop_list):
+    out, keys_log = [], []
+    for p in stop_list:
+        hours, keys = tmap_poi_hours(p["name"], p["lat"], p["lng"])
+        keys_log.append(keys)
+        out.append({"name": p["name"], "lat": p["lat"], "lng": p["lng"], "address": p.get("address"), "hours": hours})
+    _req_state.hours_keys = keys_log
+    return out
+
+
+def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_minutes, variant, avoid, include_map, themes=None):
+    """[수정 2026-10-15 #28] 산책 모드: 출발지에서 출발해 출발지로 돌아오는 한 바퀴 코스"""
+    themes = themes or [theme]
+    multi = len(themes) > 1
+    minutes = int(max(LOOP_MIN_MIN, min(LOOP_MAX_MIN, loop_minutes or LOOP_DEFAULT_MIN)))
+    target = minutes * WALK_SPEED_M_PER_MIN
+    R = target / 4.1          # 출발지·경유지 2곳을 잇는 삼각형 모양이 실제 길로 약 4.1R 정도가 됨
+    S = (s_info["lat"], s_info["lng"])
+    probe_source, probe_items, probe_info, err = _prepare_custom_theme(theme, S[0], S[1])
+    if err: return err
+
+    jobs = []
+    if stop_list:
+        ordered = [(p["lat"], p["lng"]) for p in _order_stops(S, stop_list, S)]
+        jobs += [("들를곳경유", [S] + ordered + [S], None)]
+        # 들를 곳만 찍고 같은 길로 돌아오지 않도록, 옆쪽 지점을 하나 더 넣어 한 바퀴 모양을 만듦
+        far = max(ordered, key=lambda p: haversine_distance(S[0], S[1], p[0], p[1]))
+        b0 = _bearing(S, far)
+        d0 = max(200.0, min(haversine_distance(S[0], S[1], far[0], far[1]), R * 1.6))
+        for side in (60, -60):
+            w = _offset_point(S[0], S[1], b0 + side, d0 * 0.7)
+            jobs.append((f"들를곳경유(한바퀴{'+' if side > 0 else '-'})", [S] + ordered + [w, S], None))
+    else:
+        bearings = LOOP_BEARING_SETS[int(variant or 0) % len(LOOP_BEARING_SETS)]
+        if "평지" in themes:
+            cb = contour_bearing(S[0], S[1], R)     # 높이가 거의 안 바뀌는 방향(등고선 방향)으로 먼저 돌아봄
+            if cb is not None:
+                v = int(variant or 0)
+                bearings = tuple(round(cb + 30 * v + off) % 360 for off in (0, 180, 90))
+        for b in bearings:
+            w1, w2 = _offset_point(S[0], S[1], b - 35, R), _offset_point(S[0], S[1], b + 35, R)
+            jobs.append((f"{_dir_name(b)} 한 바퀴", [S, w1, w2, S], b))
+        if "바닷가" in themes:
+            anchors = []
+            for q in ("해변", "포구", "해안"):
+                for p in _kakao_keyword_wide(q, S[0], S[1], radius_m=int(min(20000, R * 2.2))):
+                    txt = (p.get("full_category") or "") + (p.get("name") or "")
+                    if any(w in txt for w in ("해수욕장", "해변", "포구", "항구", "등대", "해안", "바다")):
+                        anchors.append(p)
+            seen = []
+            for a in sorted(anchors, key=lambda p: haversine_distance(S[0], S[1], p["lat"], p["lng"])):
+                if all(haversine_distance(a["lat"], a["lng"], q["lat"], q["lng"]) > 400 for q in seen):
+                    seen.append(a)
+                if len(seen) >= 2: break
+            for a in seen:
+                b = _bearing(S, (a["lat"], a["lng"]))
+                d = min(haversine_distance(S[0], S[1], a["lat"], a["lng"]), R * 1.6)
+                w2 = _offset_point(S[0], S[1], b + 45, d * 0.8)
+                jobs.append((f"바닷가({a['name']}) 한 바퀴", [S, (a["lat"], a["lng"]), w2, S], b))
+
+    opts = {}
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        futs = {ex.submit(_route_points, pts, opts.get(nm, 0)): (nm, b) for nm, pts, b in jobs}
+        raw = []
+        for f in as_completed(futs):
+            nm, b = futs[f]
+            r = f.result()
+            if r[0]: raw.append(_cand(nm, r, bearing=b))
+    if not raw:
+        why = getattr(_tmap_state, "last_error", None) or "알 수 없는 원인"
+        return {"success": False, "error": f"산책 코스를 만들지 못했습니다 (원인: {why}). 출발지를 큰길 근처로 바꿔 보세요."}
+
+    kept = []
+    for c in sorted(raw, key=lambda c: c["name"]):
+        if not any(c["poly"] == k["poly"] for k in kept): kept.append(c)
+    evals = _evaluate(kept, theme)
+    in_range = [c for c in evals if 0.6 * target <= c["distance_m"] <= 1.5 * target] or evals
+    allowed = [c for c in in_range if not _avoids(c, avoid)] or in_range
+    max_pk = max([c["pois_per_km"] for c in allowed] + [0.01])
+    def _climb(c):
+        s = c.get("slope") or {}
+        return s.get("ascent_m", 0.0) + 0.3 * s.get("steep_up_m", 0) + 5.0
+    min_climb = min(_climb(c) for c in allowed)
+    def _theme_s(c, t, fit):
+        if t in ("안심", "새로운길"): return c["score"]
+        if t == "빠른길": return fit * 100
+        if t == "평지": return 100.0 * min_climb / _climb(c) if c.get("slope") else 0.0
+        return c["pois_per_km"] / max_pk * 100
+    for c in allowed:
+        c["retrace"] = round(_retrace_ratio(c["polyline"]), 3)
+        fit = 1.0 - min(1.0, abs(c["distance_m"] - target) / target)
+        base_s = sum(_theme_s(c, t, fit) for t in themes) / len(themes)     # 여러 개 골랐으면 평균
+        # 산책은 '같은 길로 되돌아오지 않는 것'이 중요해서 되돌아오는 비율도 크게 반영 (테마 50% · 시간 맞춤 25% · 한 바퀴 모양 25%)
+        c["loop_score"] = round(base_s * 0.5 + fit * 100 * 0.25 + (1 - c["retrace"]) * 100 * 0.25, 1)
+    best = max(allowed, key=lambda c: c["loop_score"])
+
+    tw = theme.split(":", 1)[-1]
+    head = (f"{minutes}분 산책 코스예요. " +
+            (f"들를 곳({', '.join(p['name'] for p in stop_list)})을 지나 " if stop_list else
+             f"출발지에서 {_dir_name(best['bearing'])} 방향으로 " if best.get("bearing") is not None else "") +
+            f"한 바퀴 돌아오는 {best['distance_m']:,}m(약 {best['time_min']}분) 코스입니다.")
+    if multi:
+        parts = []
+        for t in themes:
+            if t == "안심": parts.append(f"안전 점수 {best['score']}점")
+            elif t == "평지" and best.get("slope"): parts.append(f"오르막 총 {best['slope']['ascent_m']:.0f}m")
+            elif is_place_theme(t): parts.append(f"길 주변 {t.split(':', 1)[-1]} {len(best['pois'])}곳")
+        tail = f" 비교한 코스 {len(allowed)}개 중 {theme_name} 조건을 함께 가장 잘 맞추는 코스예요" + (f" ({', '.join(parts)})." if parts else ".")
+    elif theme == "안심":
+        tail = f" 비교한 코스 {len(allowed)}개 중 안전 점수가 가장 높아요 ({best['score']}점)."
+    elif theme == "평지":
+        tail = (f" 비교한 코스 {len(allowed)}개 중 오르막이 가장 적어요 (오르막 총 {best['slope']['ascent_m']:.0f}m)." if best.get("slope")
+                else " 이 지역은 높이 자료가 없어 오르막을 비교하지 못했어요.")
+    elif theme == "바닷가":
+        tail = (f" 길 주변에 해변·포구 같은 바닷가 장소가 {len(best['pois'])}곳 있어요." if best["pois"]
+                else " 근처에 바닷가 장소가 없어서, 비교한 코스 중 가장 걷기 좋은 코스를 골랐어요.")
+    elif theme in POI_LESS_THEMES:
+        tail = f" 비교한 코스 {len(allowed)}개 중 시간에 가장 잘 맞고 같은 길로 되돌아오는 구간이 적은 코스예요."
+    else:
+        tail = f" 길 주변에 {tw}{_josa_iga(tw)} {len(best['pois'])}곳 있어요."
+    if best["retrace"] > 0.4:
+        tail += " 일부 구간은 갔던 길로 되돌아와요."
+    tail += " 다른 방향 코스를 원하면 '다른 코스'라고 말해 주세요."
+    notice = None
+    if abs(best["distance_m"] - target) / target > 0.3:
+        notice = f"원하신 {minutes}분(약 {int(target):,}m)과 차이가 있는 코스예요. 주변 길 모양 때문에 딱 맞는 코스를 만들기 어려웠어요."
+
+    stops_info = _stops_with_hours(stop_list)
+    cand_log = [{"name": c["name"], "dist": c["distance_m"], "score": c["score"], "pois": len(c["pois"]),
+                 "retrace": c.get("retrace"), "loop_score": c.get("loop_score"), "ascent": (c.get("slope") or {}).get("ascent_m"),
+                 "status": "채택" if c is best else "후보"} for c in evals]
+    return _build_result(request, t0, query, s_info, dict(s_info), theme, theme_name, best, head + tail, notice, "loop",
+                         None, True, None, probe_source, probe_info, stops_info, include_map, cand_log,
+                         loop={"minutes": minutes, "target_m": int(target), "variant": int(variant or 0),
+                               "direction": (_dir_name(best["bearing"]) if best.get("bearing") is not None else None),
+                               "retrace_pct": int(best.get("retrace", 0) * 100), "compared": len(allowed)})
+
+
+def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, reason, notice, mode,
+                  base, has_alt, nearby, probe_source, probe_info, stops_info, include_map, cand_log, loop=None):
+    if getattr(_req_state, "substitute_note", None):
+        reason = f"{reason} ({_req_state.substitute_note})"
+    clean_steps = tidy_steps(best.get("steps", []))
+    darks = best.get("dark_sections", [])
+    s_enc, e_enc = urllib.parse.quote(s_info['name']), urllib.parse.quote(e_info['name'])
+    kmap_url = f"https://map.kakao.com/link/from/{s_enc},{s_info['lat']},{s_info['lng']}/to/{e_enc},{e_info['lat']},{e_info['lng']}"
+    # [수정 2026-10-15 #26] 지도 링크에는 '검색 조건'만 담고, 페이지를 열 때 다시 계산함 (서버에 검색 결과를 저장하지 않음)
+    map_url = f"{PUBLIC_BASE_URL or str(request.base_url).rstrip('/')}/map?" + urllib.parse.urlencode({k: v for k, v in query.items() if v not in ("", None)})
+
+    def _place(p):
+        return {"name": p.get("name"), "category": p.get("category"), "address": p.get("address"), "lat": p["lat"], "lng": p["lng"]}
+
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "route_debug_log.jsonl"), "a", encoding="utf-8") as fp:
+            fp.write(json.dumps({"time": t0.strftime("%H:%M"), "mode": mode, "start_input": query.get("start"), "end_input": query.get("end"),
+                                 "theme": theme, "candidates": cand_log, "probe": {"source": probe_source, **(probe_info or {})},
+                                 "stop_hours_found": [bool(s.get("hours")) for s in stops_info],
+                                 "tmap_detail_keys": getattr(_req_state, "hours_keys", [])}, ensure_ascii=False) + "\n")
+    except Exception as e:
+        print(f"⚠️ 디버그 로그 저장 실패: {e}")
+
+    title = (f"[{s_info['name']}] 출발·도착 {theme_name} 산책" if mode == "loop" else f"[{s_info['name']}] ➔ [{e_info['name']}] {theme_name}")
+    slope = best.get("slope")
+    base_slope = base.get("slope") if base else None
+    elevation = ({**{k: v for k, v in slope.items() if k != "profile"}, "summary": slope_text(slope),
+                  "shortest_ascent_m": (base_slope or {}).get("ascent_m")} if slope else None)
+    result = {
+        "success": True, "mode": mode, "map_url": map_url, "nearby_suggestion": nearby, "place_source": probe_source,
+        "request_time": t0.strftime("%H:%M"), "purpose_theme": theme_name, "theme_key": theme,
+        "has_alternative_route": has_alt, "selection_reason": reason, "distance_notice": notice,
+        "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2),
+        "loop": loop, "stops": stops_info, "elevation": elevation,
+        "spatial_stats": {
+            "lamps_per_km": best["lamps_per_km"],
+            "route_safe_paths_mean_dist": round(best["mean_safe_dist"], 1) if best["mean_safe_dist"] else None,
+            "route_safe_paths_min_dist": round(best["min_safe_dist"], 1) if best["min_safe_dist"] else None,
+            "route_safe_paths_nearest_name": best["safe_name"],
+            "safety_total_score": best["score"], "safety_sub_scores": best["sub_scores"], "pois_per_km": best["pois_per_km"]},
+        "recommended_route": {
+            "title": title, "distance_m": best["distance_m"], "time_min": best["time_min"],
+            "main_roads": " ➔ ".join(best["road_names"]) if best.get("road_names") else "경유 도로명 없음",
+            "steps": [st["text"] for st in clean_steps],
+            "dark_sections": [{k: v for k, v in d.items() if k != "coords"} for d in darks],
+            "kakao_map_url": kmap_url, "active_poi_count_total": len(best["pois"]),
+            "is_poi_lower_bound": best["is_poi_lower_bound"],
+            "theme_poi_gain": (len(best["pois"]) - len(base["pois"])) if base else 0,
+            "active_places_sample": [{k: v for k, v in p.items() if not k.startswith('_')} for p in best["pois"][:8]]},
+        "comparison_with_shortest": ({
+            "shortest_distance_m": base["distance_m"], "shortest_time_min": base["time_min"],
+            "distance_increase_rate": round(max(0.0, (best["distance_m"] - base["distance_m"]) / max(base["distance_m"], 1) * 100), 1),
+            "distance_diff_m": best["distance_m"] - base["distance_m"],
+            "safety_gain_lamps_per_km": round(best["lamps_per_km"] - base["lamps_per_km"], 1),
+            "overlap_pct": int(best.get("overlap", 1.0) * 100)} if base else {}),
     }
+    if include_map:
+        result["map_data"] = {
+            "mode": mode, "title": title.replace("[", "").replace("]", "").replace(" ➔ ", " → "),
+            "theme_name": theme_name, "theme_key": theme, "reason": reason, "notice": notice, "loop": loop,
+            "start": {"name": s_info['name'], "lat": s_info['lat'], "lng": s_info['lng']},
+            "end": {"name": e_info['name'], "lat": e_info['lat'], "lng": e_info['lng']},
+            "route": {"coords": best["polyline"], "distance_m": best["distance_m"], "time_min": best["time_min"],
+                      "roads": best.get("road_names", [])},
+            "shortest": ({"coords": base["polyline"], "distance_m": base["distance_m"], "time_min": base["time_min"]} if base else None),
+            "steps": [{"text": st["text"], "lat": st.get("lat"), "lng": st.get("lng")} for st in clean_steps],
+            "dark_sections": darks, "safety": {"score": best["score"], **best["sub_scores"]},
+            "safety_places": [_place(p) for p in best.get("safety_pois", [])], "safe_paths": best.get("safe_paths", []),
+            "theme_places": ([_place(p) for p in best["pois"][:300]] if theme not in POI_LESS_THEMES else []),
+            "stops": stops_info, "kakao_map_url": kmap_url, "nearby_suggestion": nearby, "source": probe_source,
+            "elevation": ({**slope, "summary": slope_text(slope)} if slope else None),
+            "shortest_elevation": ({k: v for k, v in base_slope.items() if k != "profile"} if base_slope else None),
+            "query": query}
+    return result
+
+# [수정 2026-10-15 #34] PlayMCP(카카오) 같은 원격 MCP용: 같은 서버의 /mcp 주소로 MCP 도구를 엶 (MCP_HTTP=1 일 때만)
+#  - 내 PC의 Claude 앱은 지금처럼 mcp_server.py 를 직접 실행(stdio)하므로 영향 없음
+#  - 서버 이름(Host)이 도메인이라 DNS rebinding 보호는 끔 (공개 서버이고, 키는 서버 안에만 있음)
+if MCP_HTTP:
+    os.environ.setdefault("FASTAPI_BASE_URL", f"http://127.0.0.1:{PORT}")
+    import mcp_server as _mcp_module
+    from mcp.server.transport_security import TransportSecuritySettings
+    _MCP_SERVER = _mcp_module.mcp
+    _MCP_APP = _MCP_SERVER.streamable_http_app(
+        streamable_http_path="/mcp", stateless_http=True, json_response=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+    app.mount("/", _MCP_APP)      # 위에 만든 /, /map, /api/... 가 먼저이고, 나머지(/mcp)는 MCP 로
+else:
+    _MCP_SERVER = _MCP_APP = None
+
+if __name__ == "__main__":
+    import uvicorn
+    # proxy_headers: Nginx·클라우드 뒤에서도 https 주소를 제대로 알아보게 함
+    uvicorn.run(app, host=HOST, port=PORT, proxy_headers=True, forwarded_allow_ips="*")
