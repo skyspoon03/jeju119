@@ -2658,6 +2658,33 @@ if MCP_HTTP:
         return JSONResponse({"jsonrpc": "2.0", "error": {"code": -32000, "message": "SSE stream not supported; use POST"}},
                             status_code=405, headers={"Allow": "POST, DELETE"})
     app.mount("/", _MCP_APP)      # 위에 만든 /, /map, /api/... 가 먼저이고, 나머지(/mcp)는 MCP 로
+
+    # [수정 2026-10-15 #38] PlayMCP 연결 문제를 찾기 위한 기록: /mcp 로 온 요청의 종류와 응답을 짧게 로그에 남김
+    #  (MCP_DEBUG=0 이면 끔. 사용자가 입력한 장소 등은 앞 300자만)
+    if os.environ.get("MCP_DEBUG", "1") == "1":
+        class _McpLog:
+            def __init__(self, inner): self.inner = inner
+            async def __call__(self, scope, receive, send):
+                if scope.get("type") != "http" or not scope.get("path", "").startswith("/mcp"):
+                    return await self.inner(scope, receive, send)
+                body, chunks = b"", []
+                async def recv():
+                    nonlocal body
+                    m = await receive()
+                    if m.get("type") == "http.request": body += m.get("body", b"")
+                    return m
+                async def snd(m):
+                    if m.get("type") == "http.response.start":
+                        chunks.append(f"status={m.get('status')}")
+                    elif m.get("type") == "http.response.body" and len(chunks) < 3:
+                        chunks.append(m.get("body", b"")[:300].decode("utf-8", "replace"))
+                    await send(m)
+                hdr = {k.decode(): v.decode() for k, v in scope.get("headers", []) if k.decode() in ("accept", "content-type", "mcp-protocol-version", "user-agent")}
+                try:
+                    await self.inner(scope, recv, snd)
+                finally:
+                    print(f"🔎 [MCP] {scope.get('method')} {scope.get('path')} 헤더={hdr} 요청={body[:300].decode('utf-8', 'replace')} 응답={' | '.join(chunks)}", flush=True)
+        app.add_middleware(lambda inner: _McpLog(inner))
 else:
     _MCP_SERVER = _MCP_APP = None
 

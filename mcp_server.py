@@ -3,7 +3,8 @@ import sys
 import requests
 from mcp.server.mcpserver import MCPServer
 
-mcp = MCPServer("Jeju-SAFE-119")
+mcp = MCPServer("Jeju-SAFE-119", version="1.0.0",
+                instructions="제주 걷기 길 추천 도구입니다. 처음이면 service_intro, 장소 확인은 find_places, 길찾기는 calculate_context_route 를 쓰세요.")
 FASTAPI_BASE_URL = os.environ.get("FASTAPI_BASE_URL", "http://127.0.0.1:8000")   # 서버에 올릴 땐 환경변수로 바꿀 수 있음
 
 THEME_LIST = ("빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 옷가게가 많은 길 / 음식점이 많은 길 / "
