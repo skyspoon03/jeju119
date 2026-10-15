@@ -227,7 +227,10 @@ def calculate_context_route(start: str, end: str = "", purpose: str = "", start_
         if theme_key not in ("빠른길", "안심", "새로운길", "평지"):
             sample = rec.get("active_places_sample", [])
             sample_str = "\n".join([f"   • {p['name']} ({p.get('category', '')}) - {p.get('address', '')}" for p in sample]) if sample else "   (길 주변에 해당 장소 없음)"
-            label = theme.replace('이 많은 길', '').replace('가 많은 길', '').replace(' 길', '')
+            # 여러 조건을 섞었으면 '장소' 조건만 이름으로 씀 (예: '카페가 많은 길 + 평지 길' → '카페')
+            parts = [x.strip() for x in str(theme).split('+')]
+            part = next((x for x in parts if '많은 길' in x or '바닷가' in x), parts[0])
+            label = part.replace('이 많은 길', '').replace('가 많은 길', '').replace(' 길', '')
             places_block = f"\n🏪 길 주변 {label} 장소 ({rec.get('active_poi_count_total', 0)}곳, 일부만 표시):\n{sample_str}\n"
             src = res.get("place_source")
             if src:
