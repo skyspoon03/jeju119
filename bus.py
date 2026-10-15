@@ -268,3 +268,69 @@ def route_live_info(route_id):
         return items[0] if items else {}
     except Exception:
         return {}
+
+
+# ── 함께 쓰는 공공데이터 파일 (data 폴더, 이용허락범위 제한 없음) ──
+#  - 제주시내버스노선현황(2025-12-31): 노선별 하루 운행 횟수·배차간격·운행 대수·운행 구간
+#  - 저상버스운행노선현황(2024-12-31): 노선별 저상버스(휠체어·유모차 타기 쉬운 버스) 대수
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+ROUTE_STATS, LOWFLOOR, STOP_INFO = {}, {}, {}   # STOP_INFO: 정류소ID → 주변 설명 (예: "에코마트 앞")
+
+
+def _load_csv_stats():
+    import csv, glob, re
+    def rows(pattern):
+        files = sorted(glob.glob(os.path.join(DATA_DIR, pattern)))
+        if not files: return []
+        for enc in ("utf-8-sig", "cp949"):
+            try:
+                with open(files[-1], encoding=enc) as f:
+                    return list(csv.DictReader(f))
+            except UnicodeDecodeError:
+                continue
+        return []
+    prev = None
+    for r in rows("*버스노선현황*.csv"):
+        no = re.sub(r"\(.*?\)", "", str(r.get("노선명") or "")).strip()
+        if not no: continue
+        sec = str(r.get("운행구간") or "").strip()
+        m = re.search(r"(\d[\d-]*)\s*노선과 (반대|동일)", sec)
+        if m and m.group(1) in ROUTE_STATS:
+            sec = ROUTE_STATS[m.group(1)]["section"] + (" (반대 방향)" if m.group(2) == "반대" else "")
+        ROUTE_STATS[no] = {"type": r.get("구분"), "section": sec, "km": r.get("거리(km)"),
+                           "daily_runs": r.get("1일운행횟수(평일)"), "interval": r.get("배차간격(분)(평일)"),
+                           "vehicles": r.get("운행대수(평일)"), "company": r.get("운행업체"),
+                           "as_of": r.get("데이터기준일자")}
+        prev = no
+    for r in rows("*버스정류소현황*.csv"):
+        sid = re.sub(r"\D", "", str(r.get("정류소아이디") or ""))
+        if sid: STOP_INFO[sid] = str(r.get("위치정보(주변설명)") or "").strip()
+    for r in rows("*저상버스*.csv"):
+        try: n = int(r.get("저상버스대수") or 0)
+        except ValueError: n = 0
+        for no in str(r.get("노선정보") or "").split("+"):
+            no = no.strip()
+            if no and re.match(r"^\d", no):
+                LOWFLOOR[no] = n
+    if ROUTE_STATS or LOWFLOOR:
+        print(f"🚌 [버스] 노선현황 {len(ROUTE_STATS)}개, 저상버스 노선 {len(LOWFLOOR)}개 불러옴 (공공데이터 파일)")
+
+
+def stop_landmark(stop_id):
+    """정류장 주변 설명 (정류소현황 파일, TAGO 정류장ID 의 숫자 부분으로 맞춤)"""
+    import re
+    return STOP_INFO.get(re.sub(r"\D", "", str(stop_id or ""))) or None
+
+
+def route_stats(route_no):
+    """노선 번호 → 하루 운행 횟수·배차간격·저상버스 대수 (파일에 있는 것만)"""
+    no = _norm_no(route_no)
+    out = dict(ROUTE_STATS.get(no) or {})
+    if no in LOWFLOOR: out["lowfloor"] = LOWFLOOR[no]
+    return out
+
+
+try:
+    _load_csv_stats()
+except Exception as _e:
+    print(f"⚠️ [버스] 노선현황 파일을 읽지 못했어요: {_e}")

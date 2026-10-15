@@ -2256,11 +2256,13 @@ def _walk_leg(request, a, b, purpose):
 def _bus_option_brief(o):
     return {"route_no": o["route"]["no"], "route_id": o["route"]["id"], "route_type": o["route"].get("type"),
             "direction": f"{o['route'].get('start')} → {o['route'].get('end')}",
-            "board_stop": {"name": o["board"]["name"], "no": o["board"].get("no"), "lat": o["board"]["lat"], "lng": o["board"]["lng"]},
-            "alight_stop": {"name": o["alight"]["name"], "no": o["alight"].get("no"), "lat": o["alight"]["lat"], "lng": o["alight"]["lng"]},
+            "board_stop": {"name": o["board"]["name"], "no": o["board"].get("no"), "lat": o["board"]["lat"], "lng": o["board"]["lng"],
+                           "landmark": bus.stop_landmark(o["board"]["id"])},
+            "alight_stop": {"name": o["alight"]["name"], "no": o["alight"].get("no"), "lat": o["alight"]["lat"], "lng": o["alight"]["lng"],
+                            "landmark": bus.stop_landmark(o["alight"]["id"])},
             "n_stops": o["n_stops"], "ride_m": o["ride_m"], "ride_min": o["ride_min"],
             "walk_to_stop_m": o["walk1_m"], "walk_from_stop_m": o["walk2_m"],
-            "total_min_est": int(round(o["cost"]))}
+            "total_min_est": int(round(o["cost"])), "stats": bus.route_stats(o["route"]["no"])}
 
 
 def _bus_live(route_id):
@@ -2307,10 +2309,10 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
             stop = {"name": f"{top['name']} 정류장", "lat": top["lat"], "lng": top["lng"]}
             walk = _walk_leg(request, stop, {"name": e_info["name"], "lat": e_info["lat"], "lng": e_info["lng"]}, purpose)
             return {"success": True, "mode": "alight_only", "route_no": route_no, "end": e_info["name"],
-                    "alight_stop": {"name": top["name"], "no": top.get("no"), "dist_m": top["dist_m"],
+                    "alight_stop": {"name": top["name"], "no": top.get("no"), "dist_m": top["dist_m"], "landmark": bus.stop_landmark(top["id"]),
                                     "directions": top.get("directions", [])},
                     "other_stops": [{"name": s["name"], "dist_m": s["dist_m"]} for s in near[1:]],
-                    "walk_from_stop": walk, "live": _bus_live(top["route"]["id"]),
+                    "walk_from_stop": walk, "live": _bus_live(top["route"]["id"]), "stats": bus.route_stats(route_no),
                     "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
 
         # ② 출발지 → 버스 → 목적지

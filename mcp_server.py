@@ -329,19 +329,22 @@ def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = 
             return line
 
         live = res.get("live") or {}
-        live_str = ""
-        if live:
-            parts = []
-            if live.get("interval_min"): parts.append(f"배차간격 평일 {live['interval_min']}분")
-            if live.get("first"): parts.append(f"첫차 {live['first']}")
-            if live.get("last"): parts.append(f"막차 {live['last']}")
-            if parts: live_str = "⏱️ " + ", ".join(parts) + "\n"
+        stats = res.get("stats") or (res.get("best") or {}).get("stats") or {}
+        parts = []
+        if stats.get("daily_runs"): parts.append(f"평일 하루 {stats['daily_runs']}회")
+        if stats.get("interval"): parts.append(f"배차간격 {stats['interval']}분")
+        elif live.get("interval_min"): parts.append(f"배차간격 평일 {live['interval_min']}분")
+        if live.get("first"): parts.append(f"첫차 {live['first']}")
+        if live.get("last"): parts.append(f"막차 {live['last']}")
+        if stats.get("lowfloor"): parts.append(f"저상버스 {stats['lowfloor']}대 운행(휠체어·유모차 타기 쉬움)")
+        live_str = ("⏱️ " + ", ".join(parts) + "\n") if parts else ""
 
         if res.get("mode") == "alight_only":
             a = res["alight_stop"]
             others = ", ".join(f"{o['name']}({o['dist_m']}m)" for o in res.get("other_stops", []))
             return (f"🚌 {res.get('route_no')}번 버스로 '{res.get('end')}' 가기\n"
-                    f"📍 내릴 정류장: {a['name']}" + (f" (정류장번호 {a['no']})" if a.get('no') else "") +
+                    f"📍 내릴 정류장: {a['name']}" + (f" ({a['landmark']})" if a.get('landmark') else "")
+                    + (f" (정류장번호 {a['no']})" if a.get('no') else "") +
                     f" — 목적지에서 직선 {a['dist_m']}m\n"
                     + (f"   이 정류장을 지나는 방향: {' / '.join(a.get('directions') or [])} (타는 방향에 맞는 쪽에서 내리면 돼요)\n" if a.get('directions') else "")
                     + (f"   다른 가까운 정류장: {others}\n" if others else "")
@@ -351,8 +354,11 @@ def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = 
         out = (f"🚌 {res['start']} → {res['end']} 버스 + 걷기 안내 (걷는 구간: {res.get('purpose')})\n"
                f"⏰ 전체 약 {b['total_min_est']}분 예상 (기다리는 시간 10분 포함, 어림값)\n\n"
                + walk_line("① 정류장까지", res.get("walk_to_stop")) +
-               f"🚍 ② {b['route_no']}번 버스 ({b['direction']} 방향) — '{b['board_stop']['name']}'에서 타서 "
-               f"{b['n_stops']}정류장 뒤 '{b['alight_stop']['name']}'에서 내리기 (약 {b['ride_m']/1000:.1f}km, {b['ride_min']}분)\n"
+               f"🚍 ② {b['route_no']}번 버스 ({b['direction']} 방향) — '{b['board_stop']['name']}'"
+               + (f"({b['board_stop']['landmark']})" if b['board_stop'].get('landmark') else "") +
+               f"에서 타서 {b['n_stops']}정류장 뒤 '{b['alight_stop']['name']}'"
+               + (f"({b['alight_stop']['landmark']})" if b['alight_stop'].get('landmark') else "") +
+               f"에서 내리기 (약 {b['ride_m']/1000:.1f}km, {b['ride_min']}분)\n"
                + (live_str and "   " + live_str)
                + walk_line("③ 내려서 목적지까지", res.get("walk_from_stop")))
         if res.get("other_options"):
