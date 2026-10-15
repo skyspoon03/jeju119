@@ -1312,6 +1312,11 @@ _req_state = threading.local()          # 요청마다 따로 쓰는 임시 규�
 #  (예전엔 하나 끝나면 다음 것을 보내서, 들를 곳이 있으면 결과까지 20~30초 걸렸음)
 #  요청마다 따로 쓰는 정보(_req_state)도 일하는 쪽에 그대로 넘겨 줌
 PARALLEL_WORKERS = int(os.environ.get("PARALLEL_WORKERS", "8"))
+def _mark(step):
+    """단계별로 걸린 시간 기록 (결과의 timing 항목 — 어디서 느린지 확인용)"""
+    lst = getattr(_req_state, "timing", None)
+    if lst is not None:
+        lst.append((step, datetime.now()))
 def _parallel(calls, workers=None):
     """calls = [함수, …] → 결과를 같은 순서로 돌려줌"""
     calls = list(calls)
@@ -2216,6 +2221,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                    loop_minutes, variant, avoid_roads, include_map):
     t0 = datetime.now()
     _req_state.rules = {}
+    _req_state.timing = [("시작", t0)]
     themes, theme_name, theme_err = resolve_themes(purpose)
     if theme_err:
         return theme_err
@@ -2246,7 +2252,9 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         is_loop = True        # 출발지와 도착지가 같으면 산책(한 바퀴)으로 안내
 
     S, E = (s_info['lat'], s_info['lng']), (e_info['lat'], e_info['lng'])
+    _mark("장소 찾기")
     stop_list = _resolve_stops(via_xy, via_name, stops, S)
+    _mark("들를 곳 찾기")
     missing_stops = [p["name"] for p in stop_list if p.get("missing")]
     if missing_stops:
         return {"success": False, "error": f"들를 곳 {', '.join(missing_stops)}을(를) 찾지 못했습니다. 가게 이름을 더 정확히 말하거나 주소로 알려 주세요."}
@@ -2284,9 +2292,11 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     notice = (f"걷기엔 먼 편입니다 ({d_short/1000:.1f}km, 약 {int(math.ceil(t_short_sec/60))}분). 버스 이용도 고려해 보세요."
               if d_short > WALK_WARN_M else None)
 
+    _mark("기본 경로")
     mid = p_short[len(p_short) // 2]
     probe_source, probe_items, probe_info, err = _prepare_custom_theme(theme, mid[0], mid[1])
     if err: return err
+    _mark("테마 준비")
 
     MAX_DIST_LIMIT = min(d_short * 1.25, d_short + 1000.0)
     raw = [_cand("최단", short, is_shortest=True)]
@@ -2344,6 +2354,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         got = _parallel([(lambda t=t: _route(s_info, e_info, t[1], t[2])) for t in todo])
         raw += [_cand(t[0], r) for t, r in zip(todo, got)]
 
+    _mark("후보 경로")
     # 후보 걸러내기 (Tmap 실패·거리 초과·중복)
     cand_log, kept = [], []
     for c in raw:
@@ -2355,6 +2366,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
             cand_log.append({"name": c["name"], "dist": c["dist"], "status": "다른 후보와 같은 길"}); continue
         kept.append(c)
     evals = _evaluate(kept, theme)
+    _mark("후보 평가")
     base = next(c for c in evals if c.get("is_shortest"))
     for c in evals:
         c["overlap"] = 1.0 if c is base else round(_overlap_ratio(c["polyline"], p_short), 3)
@@ -2468,7 +2480,9 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         else:
             reason = f"경로에서 1km 안에는 {target_word}{_josa_iga(target_word)} 없어서 가장 빠른 길로 안내합니다."
 
+    _mark("고르기")
     stops_info = _stops_with_hours(stop_list)
+    _mark("영업시간")
     for c in evals:
         cand_log.append({"name": c["name"], "dist": c["distance_m"], "lamps_per_km": c["lamps_per_km"], "pois": len(c["pois"]),
                          "score": c["score"], "overlap": c.get("overlap"), "avoided": c["avoided_hit"],
@@ -2617,6 +2631,10 @@ def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_mi
                                "retrace_pct": int(best.get("retrace", 0) * 100), "compared": len(allowed)})
 
 
+def _timing_summary():
+    lst = list(getattr(_req_state, "timing", None) or []) + [("끝", datetime.now())]
+    return {f"{i}.{b[0]}": round((b[1] - a[1]).total_seconds(), 2) for i, (a, b) in enumerate(zip(lst, lst[1:]), 1)}
+
 def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, reason, notice, mode,
                   base, has_alt, nearby, probe_source, probe_info, stops_info, include_map, cand_log, loop=None):
     if getattr(_req_state, "substitute_note", None):
@@ -2655,6 +2673,7 @@ def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, r
         "request_time": t0.strftime("%H:%M"), "purpose_theme": theme_name, "theme_key": theme,
         "has_alternative_route": has_alt, "selection_reason": reason, "distance_notice": notice,
         "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2),
+        "timing": _timing_summary(),
         "loop": loop, "stops": stops_info, "elevation": elevation,
         "spatial_stats": {
             "lamps_per_km": best["lamps_per_km"],
