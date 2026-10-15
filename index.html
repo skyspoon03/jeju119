@@ -704,7 +704,7 @@
     const c = $('stripCursor');
     if (c) { const vx = st.x(fw.along); c.setAttribute('x1', vx); c.setAttribute('x2', vx); c.setAttribute('visibility', 'visible'); }
     // 알림 고르기: 경로 이탈 > 지금 어두운 구간 > 곧 어두운 구간 > 곧 오르막
-    if (sure && pr.off > 50) return fwSay('off', `⚠️ 경로에서 ${fmtM(pr.off)} 벗어났어요. 지도의 파란 선 쪽으로 돌아가 주세요`, 'warn');
+    if (sure && pr.off > 50) return fwSay('off', `⚠️ 경로에서 ${fmtM(pr.off)} 벗어났어요. 지도의 청록색 경로 쪽으로 돌아가 주세요`, 'warn');
     const inDark = st.dark.find(s => fw.along >= s.start_m && fw.along <= s.end_m);
     if (inDark) return fwSay('in' + inDark.start_m, `🌙 지금 가로등이 적은 구간이에요 (${fmtM(inDark.end_m - fw.along)} 남음). 주변을 잘 살피며 걸어요`, 'info');
     const nextDark = st.dark.find(s => s.start_m > fw.along && s.start_m - fw.along <= 150);
