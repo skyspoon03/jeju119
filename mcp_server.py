@@ -285,6 +285,12 @@ def calculate_context_route(start: str, end: str = "", purpose: str = "", start_
         return f"⚠ 백엔드 엔진(main.py) 호출 실패 또는 데이터 파싱 오류: {e}"
 
 
+def _bus_kind(o):
+    """버스 종류 표시. 300·301·302번 '도심급행'은 이름만 급행이고 요금은 일반(간선)과 같음"""
+    no, tp = str(o.get("route_no") or ""), str(o.get("route_type") or "")
+    if no in ("300", "301", "302"): return "도심급행(요금은 일반 버스와 같음) "
+    return "급행(요금이 일반 버스보다 비쌈) " if "급행" in tp else ""
+
 # [수정 2026-10-15 #41] 버스 + 걷기 안내
 @mcp.tool(title="제주 버스 + 걷기 안내", annotations=ToolAnnotations(title="제주 버스 + 걷기 안내", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
 def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = "", start_xy: str = "", end_xy: str = "") -> str:
@@ -354,7 +360,7 @@ def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = 
         out = (f"🚌 {res['start']} → {res['end']} 버스 + 걷기 안내 (걷는 구간: {res.get('purpose')})\n"
                f"⏰ 전체 약 {b['total_min_est']}분 예상 (기다리는 시간 10분 포함, 어림값)\n\n"
                + walk_line("① 정류장까지", res.get("walk_to_stop")) +
-               f"🚍 ② {b['route_no']}번 {'급행' if '급행' in str(b.get('route_type') or '') else ''}버스 ({b['direction']} 방향) — '{b['board_stop']['name']}'"
+               f"🚍 ② {b['route_no']}번 {_bus_kind(b)}버스 ({b['direction']} 방향) — '{b['board_stop']['name']}'"
                + (f"({b['board_stop']['landmark']})" if b['board_stop'].get('landmark') else "") +
                f"에서 타서 {b['n_stops']}정류장 뒤 '{b['alight_stop']['name']}'"
                + (f"({b['alight_stop']['landmark']})" if b['alight_stop'].get('landmark') else "") +
@@ -363,7 +369,7 @@ def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = 
                + walk_line("③ 내려서 목적지까지", res.get("walk_from_stop")))
         if res.get("other_options"):
             out += "\n🔁 다른 버스: " + " / ".join(
-                f"{o['route_no']}번{'(급행)' if '급행' in str(o.get('route_type') or '') else ''} ({o['board_stop']['name']} → {o['alight_stop']['name']}, 약 {o['total_min_est']}분)"
+                f"{o['route_no']}번{('(' + _bus_kind(o).strip() + ')') if _bus_kind(o) else ''} ({o['board_stop']['name']} → {o['alight_stop']['name']}, 약 {o['total_min_est']}분)"
                 for o in res["other_options"]) + "\n"
         out += f"\nℹ️ {res.get('note', '')}\n"
         return out
