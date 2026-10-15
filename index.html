@@ -267,7 +267,7 @@
         <li><span class="ic" style="background:var(--lamp-soft)"><svg width="18" height="20" viewBox="0 0 26 30" aria-hidden="true"><path d="M8 29V9a5 5 0 0 1 5-5h5" fill="none" stroke="#23292E" stroke-width="2.6" stroke-linecap="round"/><path d="M15 4h8l-1.5 4h-5z" fill="#EE7A1A"/></svg></span>
           <div><b>가로등이 많은 밝은 길</b><span>제주시·서귀포시 가로등·보안등 위치로 길의 밝기와 어두운 구간을 계산하고, 파출소·편의점·여성안심귀갓길까지 더해 100점 만점 안전 점수를 매겨요.</span></div></li>
         <li><span class="ic" style="background:var(--sea-soft)"><svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true"><path d="M1 13 7 5l4 4 3-3 5 7z" fill="#0E6E7E"/></svg></span>
-          <div><b>오르막을 피하는 평지 길</b><span>국토지리정보원 높이 자료로 오르막·내리막을 계산해요. 유모차나 어르신과 걸을 때 덜 힘든 길을 고를 수 있어요.</span></div></li>
+          <div><b>오르막을 피하는 평지 길</b><span>공개 높이 자료(수치표고모델)로 오르막·내리막을 계산해요. 유모차나 어르신과 걸을 때 덜 힘든 길을 고를 수 있어요.</span></div></li>
         <li><span class="ic" style="background:#FEF7DC"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 1v16M1 9h16" stroke="#23292E" stroke-width="2.4" stroke-linecap="round"/></svg></span>
           <div><b>조건을 섞어서 고르기</b><span>"밝은 길 + 평지 길"처럼 여러 개를 함께 고르면, 둘 다 가장 잘 맞추는 길을 찾아요. 카페·음식점·바닷가가 많은 길이나 직접 적은 장소도 섞을 수 있어요.</span></div></li>
         <li><span class="ic" style="background:var(--bg)"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" fill="none" stroke="#23292E" stroke-width="2.2"/><circle cx="9" cy="2.5" r="2.3" fill="#0E6E7E"/></svg></span>
@@ -699,8 +699,8 @@
       if (more.length) t += '<br>' + more.join(' ');
       if (d.shortest_elevation) t += `<br><span style="color:var(--sub)">최단 경로는 오르막 총 ${Math.round(d.shortest_elevation.ascent_m)}m</span>`;
       $('elevText').innerHTML = t;
-      $('elevRule').textContent = `높이 자료: 국토지리정보원 수치표고모델${e.dem_res_m ? ` (${Math.round(e.dem_res_m)}m 간격)` : ''}. 경사는 30m 구간 기준이고, 8% 이상이면 가파른 구간으로 봐요.` +
-        (e.dem_res_m > 30 ? ' 짧은 언덕이나 골목 경사는 덜 잡힐 수 있어요.' : '');
+      $('elevRule').textContent = `높이 자료: ${e.dem_source || '국토지리정보원 수치표고모델'}${e.dem_res_m ? ` (${Math.round(e.dem_res_m)}m 간격)` : ''}. 경사는 30m 구간 기준이고, 8% 이상이면 가파른 구간으로 봐요.` +
+        (e.dem_res_m > 35 ? ' 짧은 언덕이나 골목 경사는 덜 잡힐 수 있어요.' : '');
     }
 
     // 안전 점수

@@ -2011,9 +2011,10 @@ def load_dem():
         z = d["z"]
         DEM = {"z": z, "lat0": float(d["lat0"]), "lon0": float(d["lon0"]), "dlat": float(d["dlat"]),
                "dlon": float(d["dlon"]), "nodata": int(d["nodata"]),
-               "src_res_m": float(d["src_res_m"]) if "src_res_m" in d.files else None}
+               "src_res_m": float(d["src_res_m"]) if "src_res_m" in d.files else None,
+               "source": str(d["source"]) if "source" in d.files else "국토지리정보원 수치표고모델(DEM)"}
         rows, cols = z.shape
-        print(f"📌 [높낮이] 수치표고모델 불러옴 (원본 {DEM['src_res_m'] or '?'}m 칸): {cols}x{rows}칸, 위도 {DEM['lat0'] - rows * DEM['dlat']:.3f}~{DEM['lat0']:.3f}, "
+        print(f"📌 [높낮이] {DEM['source']} 불러옴 (원본 {DEM['src_res_m'] or '?'}m 칸): {cols}x{rows}칸, 위도 {DEM['lat0'] - rows * DEM['dlat']:.3f}~{DEM['lat0']:.3f}, "
               f"경도 {DEM['lon0']:.3f}~{DEM['lon0'] + cols * DEM['dlon']:.3f}")
     except Exception as e:
         print(f"⚠️ [높낮이] {DEM_FILE} 을 읽지 못했어요: {e}")
@@ -2086,7 +2087,7 @@ def route_slope(poly):
             "max_up_pct": round(max_up, 1), "max_down_pct": round(max_down, 1),
             "steep_up_m": int(round(steep_up)), "steep_down_m": int(round(steep_down)),
             "flat_pct_of_route": int(round(flat_ratio * 100)), "ascent_per_km": round(up / km, 1),
-            "level": level, "dem_res_m": DEM.get("src_res_m"), "profile": [[int(d[i]), round(float(z[i]), 1)] for i in idx]}
+            "level": level, "dem_res_m": DEM.get("src_res_m"), "dem_source": DEM.get("source"), "profile": [[int(d[i]), round(float(z[i]), 1)] for i in idx]}
 
 def slope_text(s):
     """채팅·지도에 보여줄 한 줄 설명"""
@@ -2099,7 +2100,7 @@ def slope_text(s):
         t += f" · 가장 가파른 오르막 {s['max_up_pct']:.0f}%"
     if s["steep_up_m"] >= 10:
         t += f" (가파른 오르막 약 {s['steep_up_m']}m)"
-    if (s.get("dem_res_m") or 0) > 30:
+    if (s.get("dem_res_m") or 0) > 35:
         t += f" ※ {s['dem_res_m']:.0f}m 간격 높이 자료라 짧은 언덕은 덜 잡힐 수 있어요"
     return t
 
