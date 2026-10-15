@@ -288,9 +288,20 @@ def calculate_context_route(start: str, end: str = "", purpose: str = "", start_
 
 def _bus_kind(o):
     """버스 종류 표시. 300·301·302번 '도심급행'은 이름만 급행이고 요금은 일반(간선)과 같음"""
-    no, tp = str(o.get("route_no") or ""), str(o.get("route_type") or "")
+    # TAGO 는 제주 간선버스도 '급행'으로 적는 경우가 있어서, 번호로 판단함 (제주 급행버스 = 100번대 빨간 버스)
+    no = str(o.get("route_no") or "").split("-")[0]
     if no in ("300", "301", "302"): return "도심급행(요금은 일반 버스와 같음) "
-    return "급행(요금이 일반 버스보다 비쌈) " if "급행" in tp else ""
+    return "급행(요금이 일반 버스보다 비쌈) " if (len(no) == 3 and no.startswith("1")) else ""
+
+def _dir_text(b):
+    """방향 글: 출발·종점이 같으면 '순환'으로, 아니면 '○○ → △△ 방향'"""
+    d = str(b.get("direction") or "")
+    s, _, e = d.partition(" → ")
+    if s and s == e:
+        sec = (b.get("stats") or {}).get("section")
+        return f"순환 노선{': ' + sec if sec else ''}"
+    return f"{d} 방향"
+
 
 # [수정 2026-10-15 #41] 버스 + 걷기 안내
 @mcp.tool(title="제주 버스 + 걷기 안내", annotations=ToolAnnotations(title="제주 버스 + 걷기 안내", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
@@ -353,7 +364,7 @@ def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = 
                     f"📍 내릴 정류장: {a['name']}" + (f" ({a['landmark']})" if a.get('landmark') else "")
                     + (f" (정류장번호 {a['no']})" if a.get('no') else "") +
                     f" — 목적지에서 직선 {a['dist_m']}m\n"
-                    + (f"   이 정류장을 지나는 방향: {' / '.join(a.get('directions') or [])} (타는 방향에 맞는 쪽에서 내리면 돼요)\n" if a.get('directions') else "")
+                    + (f"   이 버스는 {' / '.join(sorted({d.split(' → ')[-1] for d in a.get('directions') or []}))} 방향으로 가요. 반대 방향에서 타면 길 건너편 같은 이름 정류장에서 내리면 돼요\n" if a.get('directions') else "")
                     + (f"   다른 가까운 정류장: {others}\n" if others else "")
                     + live_str + walk_line("내려서 목적지까지", res.get("walk_from_stop")))
 
@@ -361,7 +372,7 @@ def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = 
         out = (f"🚌 {res['start']} → {res['end']} 버스 + 걷기 안내 (걷는 구간: {res.get('purpose')})\n"
                f"⏰ 전체 약 {b['total_min_est']}분 예상 (기다리는 시간 10분 포함, 어림값)\n\n"
                + walk_line("① 정류장까지", res.get("walk_to_stop")) +
-               f"🚍 ② {b['route_no']}번 {_bus_kind(b)}버스 ({b['direction']} 방향) — '{b['board_stop']['name']}'"
+               f"🚍 ② {b['route_no']}번 {_bus_kind(b)}버스 ({_dir_text(b)}) — '{b['board_stop']['name']}'"
                + (f"({b['board_stop']['landmark']})" if b['board_stop'].get('landmark') else "") +
                f"에서 타서 {b['n_stops']}정류장 뒤 '{b['alight_stop']['name']}'"
                + (f"({b['alight_stop']['landmark']})" if b['alight_stop'].get('landmark') else "") +
