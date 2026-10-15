@@ -2,6 +2,7 @@ import os
 import sys
 import requests
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
 mcp = MCPServer("Jeju-SAFE-119", version="1.0.0",
                 instructions="제주 걷기 길 추천 도구입니다. 처음이면 service_intro, 장소 확인은 find_places, 길찾기는 calculate_context_route 를 쓰세요.")
@@ -32,7 +33,7 @@ SERVICE_INTRO = """제주 SAFE-119 소개 (사용자에게 3~5줄로 쉽게 풀�
 """
 
 
-@mcp.tool()
+@mcp.tool(title="제주 SAFE-119 소개", annotations=ToolAnnotations(title="제주 SAFE-119 소개", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 def service_intro() -> str:
     """제주 SAFE-119가 무엇을 할 수 있는지 소개하는 도구입니다.
 
@@ -52,7 +53,7 @@ def service_intro() -> str:
 
 
 # [수정 2026-10-14 #17 / 2026-10-15 #29] 경로를 찾기 전에 출발지·도착지·들를 곳 후보를 먼저 확인하는 도구
-@mcp.tool()
+@mcp.tool(title="장소 후보 찾기", annotations=ToolAnnotations(title="장소 후보 찾기", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
 def find_places(start: str, end: str = "", stops: str = "") -> str:
     """제주 길안내·산책을 시작할 때 '가장 먼저' 부르는 도구입니다. 장소를 어떤 곳으로 찾았는지 후보를 보여줍니다.
 
@@ -99,7 +100,7 @@ def find_places(start: str, end: str = "", stops: str = "") -> str:
 
 
 # [수정 2026-10-14 #6 / 2026-10-15] 도구 설명에 사용 순서를 적음. AI는 이 설명을 읽고 그 순서대로 사용자와 대화함
-@mcp.tool()
+@mcp.tool(title="제주 걷기 길·산책 코스 추천", annotations=ToolAnnotations(title="제주 걷기 길·산책 코스 추천", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
 def calculate_context_route(start: str, end: str = "", purpose: str = "", start_xy: str = "", end_xy: str = "",
                             stops_xy: str = "", stops_name: str = "", minutes: int = 0, variant: int = 0,
                             avoid_roads: str = "", via_xy: str = "", via_name: str = "") -> str:

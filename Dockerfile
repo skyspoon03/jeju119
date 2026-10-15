@@ -16,6 +16,6 @@ RUN pip install --no-cache-dir --user -r requirements.txt
 COPY --chown=user . .
 
 # 키는 여기 적지 말고, 서버 설정 화면의 '환경변수(Secrets)'에 넣으세요
-ENV HOST=0.0.0.0 PORT=7860 MCP_HTTP=1 TMAP_DAILY_LIMIT=900 PYTHONUNBUFFERED=1
+ENV HOST=0.0.0.0 PORT=7860 MCP_HTTP=1 TMAP_DAILY_LIMIT=900 ROUTE_DEBUG_LOG=0 PYTHONUNBUFFERED=1
 EXPOSE 7860
 CMD ["python", "main.py"]

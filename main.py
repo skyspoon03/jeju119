@@ -1644,6 +1644,24 @@ def page_root():
 def page_map():
     return FileResponse(_index_html_path())
 
+# [수정 2026-10-15 #39] Claude 커넥터 목록(디렉터리) 등록에 필요한 안내 페이지: 사용 안내, 개인정보 처리방침
+def _static_page(name):
+    from fastapi.responses import HTMLResponse
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages", name), encoding="utf-8") as f:
+        html = f.read()
+    contact = os.environ.get("SUPPORT_EMAIL", "").strip()
+    html = html.replace("{{CONTACT}}", f'<a href="mailto:{contact}">{contact}</a>' if contact else "(연락처 준비 중)")
+    html = html.replace("{{BASE}}", PUBLIC_BASE_URL or "")
+    return HTMLResponse(html)
+
+@app.get("/guide")
+def page_guide():
+    return _static_page("guide.html")
+
+@app.get("/privacy")
+def page_privacy():
+    return _static_page("privacy.html")
+
 @app.get("/api/config")
 def read_config():
     """지도 페이지가 카카오 지도를 띄울 때 쓰는 JavaScript 키.
@@ -2579,11 +2597,16 @@ def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, r
         return {"name": p.get("name"), "category": p.get("category"), "address": p.get("address"), "lat": p["lat"], "lng": p["lng"]}
 
     try:
+        # [수정 2026-10-15 #39] 공개 서버에서는 사용자가 입력한 장소를 파일에 남기지 않음 (ROUTE_DEBUG_LOG=0)
+        if os.environ.get("ROUTE_DEBUG_LOG", "1") != "1":
+            raise StopIteration
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "route_debug_log.jsonl"), "a", encoding="utf-8") as fp:
             fp.write(json.dumps({"time": t0.strftime("%H:%M"), "mode": mode, "start_input": query.get("start"), "end_input": query.get("end"),
                                  "theme": theme, "candidates": cand_log, "probe": {"source": probe_source, **(probe_info or {})},
                                  "stop_hours_found": [bool(s.get("hours")) for s in stops_info],
                                  "tmap_detail_keys": getattr(_req_state, "hours_keys", [])}, ensure_ascii=False) + "\n")
+    except StopIteration:
+        pass
     except Exception as e:
         print(f"⚠️ 디버그 로그 저장 실패: {e}")
 

@@ -1,0 +1,60 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>제주 SAFE-119 사용 안내</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css"><style>:root{--ink:#23292E;--sub:#5B646B;--line:#E3E6E4;--sea:#0E6E7E;--lamp:#EE7A1A;--bg:#F6F7F5}
+@media (prefers-color-scheme:dark){:root{--ink:#E8ECEE;--sub:#A5AEB4;--line:#33393E;--bg:#171B1E}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 Pretendard,-apple-system,"Malgun Gothic",sans-serif}
+main{max-width:720px;margin:0 auto;padding:40px 20px 64px}h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:32px 0 8px}
+p,li{color:var(--ink)}.sub{color:var(--sub);font-size:14px}code{background:rgba(127,127,127,.15);padding:1px 6px;border-radius:4px}
+a{color:var(--sea)}ul{padding-left:20px}.en{margin-top:40px;padding-top:20px;border-top:1px solid var(--line);color:var(--sub);font-size:14px}</style></head>
+<body><main>
+<h1>제주 SAFE-119 사용 안내</h1>
+<p class="sub">가로등·안전시설·주변 장소로 고른 제주 걷기 길</p>
+
+<h2>무엇을 하나요</h2>
+<p>일반 지도 앱은 빠른 길만 알려주지만, 제주 SAFE-119는 제주 공공데이터로 길을 하나하나 따져 보고 원하는 조건에 맞는 걷기 길을 골라 줍니다.</p>
+<ul>
+<li><b>밝은 길</b>: 제주시·서귀포시 가로등·보안등 위치로 길의 밝기와 어두운 구간을 계산하고, 파출소·편의점·여성안심귀갓길을 더해 100점 만점 안전 점수를 매깁니다.</li>
+<li><b>조건 섞기</b>: "밝은 길 + 카페가 많은 길"처럼 여러 조건을 함께 맞추는 길을 찾습니다.</li>
+<li><b>산책 코스</b>: 출발지로 돌아오는 30분 같은 산책 코스를 만듭니다.</li>
+<li><b>꼭 들를 곳</b>: 들르고 싶은 가게를 지나가는 길을 찾고, 영업시간 정보가 있으면 알려 줍니다.</li>
+<li><b>지도 보기</b>: 결과마다 지도 링크를 드려 경로와 어두운 구간을 카카오 지도에서 볼 수 있습니다.</li>
+</ul>
+
+<h2>Claude에 연결하기</h2>
+<ol>
+<li>claude.ai → <b>Customize → Connectors → + Add → Add custom connector</b></li>
+<li>이름: <code>제주 SAFE-119</code>, URL: <code>{{BASE}}/mcp</code></li>
+<li>인증: <b>No sign in</b> (로그인이나 키가 필요 없습니다)</li>
+</ol>
+
+<h2>이렇게 물어보세요</h2>
+<ul>
+<li>제주시외버스터미널에서 탑동까지 밝은 길로 가고 싶어</li>
+<li>제주시청에서 30분 산책 코스 추천해줘</li>
+<li>동문시장 과일시루 들렀다가 탑동 가는 길 알려줘</li>
+</ul>
+
+<h2>도구</h2>
+<ul>
+<li><code>service_intro</code>: 서비스 소개 (읽기 전용)</li>
+<li><code>find_places</code>: 출발지·도착지·들를 곳 후보 확인 (읽기 전용)</li>
+<li><code>calculate_context_route</code>: 걷기 길·산책 코스 추천 (읽기 전용)</li>
+</ul>
+
+<h2>알아둘 점</h2>
+<ul>
+<li>제주 지역 안의 걷기 길만 안내합니다. 5km가 넘으면 대중교통을 권합니다.</li>
+<li>무료 서버라 한동안 쓰지 않으면 첫 응답이 늦을 수 있습니다.</li>
+<li>안전 점수는 공공데이터 기반의 참고 정보이며, 실제 안전을 보장하지 않습니다.</li>
+</ul>
+
+<h2>데이터 출처</h2>
+<p>공공데이터포털(제주시·서귀포시 가로등·보안등, 제주경찰청 여성안심귀갓길, 제주시 공중화장실, 제주도 야외운동기구), 티맵(SK open API) 보행자 경로·장소 검색, 카카오 로컬 API·카카오 지도.</p>
+
+<h2>문의</h2>
+<p>{{CONTACT}} · <a href="{{BASE}}/privacy">개인정보 처리방침</a> · <a href="{{BASE}}/map">지도 열기</a></p>
+
+<div class="en">
+<b>English summary.</b> Jeju SAFE-119 recommends walking routes in Jeju, Korea, scored with public street-light and safety-facility data. Connect it in Claude as a custom connector at <code>{{BASE}}/mcp</code> with no authentication. All three tools are read-only. Contact: {{CONTACT}}.
+</div>
+</main></body></html>
