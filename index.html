@@ -171,6 +171,22 @@
               font-size: 10px; font-weight: 800; display: grid; place-items: center; }
   .here { width: 16px; height: 16px; border-radius: 50%; background: var(--lamp); border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(238,122,26,.25); pointer-events: none; }
 
+  /* [2026-10-15] 따라 걷기 (내 위치) */
+  .follow-btn { width: 100%; margin: 12px 0 2px; border: 0; border-radius: 12px; padding: 12px; background: var(--ink); color: #fff;
+                font: inherit; font-weight: 700; font-size: 15px; cursor: pointer; }
+  .follow-btn.on { background: var(--lamp); }
+  .me { width: 18px; height: 18px; border-radius: 50%; background: #2F7BF6; border: 3px solid #fff; box-shadow: 0 0 0 7px rgba(47,123,246,.22); pointer-events: none; }
+  #followBar { position: absolute; left: 12px; right: 12px; bottom: 14px; z-index: 20; display: none; background: var(--paper); border-radius: 14px;
+               box-shadow: 0 6px 20px rgba(35,41,46,.25); padding: 12px 14px; font-size: 14px; line-height: 1.45; max-width: 520px; margin: 0 auto; }
+  #followBar.show { display: block; }
+  #followBar .row { display: flex; align-items: center; gap: 10px; }
+  #followBar .main { flex: 1; font-weight: 700; }
+  #followBar .sub { color: var(--sub); font-size: 13px; }
+  #followBar .alert { margin-top: 6px; padding: 7px 10px; border-radius: 10px; background: var(--night); color: #fff; font-weight: 600; display: none; }
+  #followBar .alert.show { display: block; }
+  #followBar .alert.warn { background: var(--lamp); }
+  #followBar button { border: 0; border-radius: 10px; padding: 7px 10px; background: var(--sea-soft); color: var(--sea-deep); font: inherit; font-weight: 700; cursor: pointer; }
+
   /* 지도 위 상자: 무엇을 보여줄지 + 범례를 하나로 */
   #layerBox { position: absolute; top: 12px; right: 12px; z-index: 10; background: var(--paper); border-radius: 12px;
               box-shadow: 0 2px 10px rgba(35,41,46,.18); font-size: 13px; min-width: 190px; }
@@ -296,6 +312,7 @@
           <div class="score"><b class="num" id="sScore">-</b><small>안전 점수</small></div>
         </div>
 
+        <button type="button" class="follow-btn" id="followBtn">📍 내 위치로 따라 걷기</button>
         <div class="strip" id="strip">
           <svg id="stripSvg" viewBox="0 0 360 120" role="img" aria-label="출발부터 도착까지 높낮이와 밝기"></svg>
           <div class="strip-read" id="stripRead">띠 위에 올려 보면 지도에 그 지점이 표시돼요</div>
@@ -362,6 +379,12 @@
   <div id="map"></div>
   <details id="layerBox" open><summary>지도에 보일 것</summary><div id="layerChecks"></div></details>
   <div id="mapErr"></div>
+  <div id="followBar" role="status" aria-live="polite">
+    <div class="row"><div class="main" id="fMain">내 위치를 찾는 중이에요…</div>
+      <button type="button" id="fCenter" title="내 위치로">◎</button><button type="button" id="fStop">끝내기</button></div>
+    <div class="sub" id="fSub"></div>
+    <div class="alert" id="fAlert"></div>
+  </div>
 </div>
 
 <script>
@@ -615,11 +638,122 @@
   $('stripSvg').addEventListener('pointerdown', stripMove);
   $('stripSvg').addEventListener('pointerleave', stripLeave);
 
+  // ── [2026-10-15] 내 위치로 따라 걷기 ─────────────────────────
+  //  휴대폰 GPS로 지금 위치를 경로 위에 놓고: 남은 거리, 곧 나올 어두운 구간·가파른 오르막, 경로 이탈, 도착을 알려 줌
+  //  위치는 이 화면 안에서만 쓰고 서버로 보내지 않음
+  let fw = null;
+  function toXY(lat, lng, lat0) { return [lat * 111195, lng * 111195 * Math.cos(lat0 * Math.PI / 180)]; }
+  function projectOnRoute(lat, lng) {
+    const st = stripState; if (!st) return null;
+    const c = st.coords, lat0 = c[0][0], p = toXY(lat, lng, lat0);
+    let best = { off: Infinity, along: 0 };
+    for (let i = 1; i < c.length; i++) {
+      const a = toXY(c[i - 1][0], c[i - 1][1], lat0), b = toXY(c[i][0], c[i][1], lat0);
+      const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1;
+      let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2; t = Math.max(0, Math.min(1, t));
+      const qx = a[0] + t * dx, qy = a[1] + t * dy, off = Math.hypot(p[0] - qx, p[1] - qy);
+      // 한 바퀴 코스처럼 길이 겹치면, 앞서 있던 위치에서 너무 멀리 건너뛰지 않는 쪽을 고름
+      const along = st.cum[i - 1] + t * Math.sqrt(L2);
+      const jump = fw && fw.along != null ? Math.max(0, Math.abs(along - fw.along) - 150) * 0.05 : 0;
+      if (off + jump < best.off + (best.jump || 0)) best = { off, along, jump };
+    }
+    return best;
+  }
+  function upcomingClimb(from) {
+    const prof = stripState && stripState.prof; if (!prof || prof.length < 3) return null;
+    for (let i = 1; i < prof.length; i++) {
+      const [d0, z0] = prof[i - 1], [d1, z1] = prof[i];
+      if (d1 <= from) continue; if (d0 > from + 200) break;
+      const g = (z1 - z0) / Math.max(d1 - d0, 1) * 100;
+      if (g >= 8) return { at: Math.max(0, d0 - from), pct: Math.round(g) };
+    }
+    return null;
+  }
+  function fwSay(id, text, kind) {
+    const el = $('fAlert');
+    if (!text) { el.className = 'alert'; fw.alertId = null; return; }
+    el.textContent = text; el.className = 'alert show' + (kind === 'warn' ? ' warn' : '');
+    if (fw.alertId !== id) { fw.alertId = id; if (navigator.vibrate) navigator.vibrate(kind === 'warn' ? [120, 80, 120] : 200); }
+  }
+  function fwOnPos(pos) {
+    if (!fw) return;
+    const { latitude: lat, longitude: lng, accuracy } = pos.coords, here = ll(lat, lng);
+    if (!fw.me) {
+      fw.me = new kakao.maps.CustomOverlay({ content: '<div class="me"></div>', zIndex: 3000 });
+      fw.acc = new kakao.maps.Circle({ strokeWeight: 0, fillColor: '#2F7BF6', fillOpacity: .12 });
+    }
+    fw.me.setPosition(here); fw.me.setMap(map);
+    fw.acc.setPosition(here); fw.acc.setRadius(Math.min(accuracy || 30, 200)); fw.acc.setMap(map);
+    if (fw.auto) map.panTo(here);
+    const pr = projectOnRoute(lat, lng); if (!pr) return;
+    const st = stripState, total = st.cum[st.cum.length - 1];
+    const sure = (accuracy || 999) < 80;
+    if (pr.off > 300 && fw.along == null) {
+      $('fMain').textContent = `경로에서 ${fmtM(pr.off)} 떨어져 있어요`;
+      $('fSub').textContent = '출발점 쪽으로 가면 안내를 시작해요';
+      fwSay(null); return;
+    }
+    if (fw.along == null || pr.along > fw.along - 40) fw.along = pr.along;   // GPS가 흔들려도 뒤로 크게 튀지 않게
+    const left = Math.max(0, total - fw.along);
+    if (left < 30 && pr.off < 60) {
+      $('fMain').textContent = '도착했어요! 🎉'; $('fSub').textContent = '안내를 끝낼게요';
+      fwSay('arrive', '수고했어요. 조심히 들어가세요!', 'info'); setTimeout(stopFollow, 6000); return;
+    }
+    $('fMain').textContent = `남은 거리 ${fmtM(left)} · 약 ${Math.max(1, Math.round(left / 67))}분`;
+    $('fSub').textContent = `출발 후 ${fmtM(fw.along)} 지점` + (accuracy ? ` · 위치 정확도 약 ${Math.round(accuracy)}m` : '');
+    const c = $('stripCursor');
+    if (c) { const vx = st.x(fw.along); c.setAttribute('x1', vx); c.setAttribute('x2', vx); c.setAttribute('visibility', 'visible'); }
+    // 알림 고르기: 경로 이탈 > 지금 어두운 구간 > 곧 어두운 구간 > 곧 오르막
+    if (sure && pr.off > 50) return fwSay('off', `⚠️ 경로에서 ${fmtM(pr.off)} 벗어났어요. 지도의 파란 선 쪽으로 돌아가 주세요`, 'warn');
+    const inDark = st.dark.find(s => fw.along >= s.start_m && fw.along <= s.end_m);
+    if (inDark) return fwSay('in' + inDark.start_m, `🌙 지금 가로등이 적은 구간이에요 (${fmtM(inDark.end_m - fw.along)} 남음). 주변을 잘 살피며 걸어요`, 'info');
+    const nextDark = st.dark.find(s => s.start_m > fw.along && s.start_m - fw.along <= 150);
+    if (nextDark) return fwSay('next' + nextDark.start_m, `🌙 ${fmtM(nextDark.start_m - fw.along)} 뒤 가로등이 적은 구간 (${fmtM(nextDark.end_m - nextDark.start_m)})`, 'info');
+    const climb = upcomingClimb(fw.along);
+    if (climb) return fwSay('climb' + Math.round((fw.along + climb.at) / 50), `⛰️ ${fmtM(climb.at)} 뒤 가파른 오르막 (약 ${climb.pct}%)`, 'info');
+    fwSay(null);
+  }
+  function fwOnErr(err) {
+    if (!fw) return;
+    const why = err.code === 1 ? '위치 사용을 허락해 주세요 (브라우저 주소창 왼쪽 자물쇠 → 위치 → 허용)'
+              : err.code === 3 ? '위치를 찾는 데 시간이 오래 걸려요. 하늘이 보이는 곳에서 다시 시도해 주세요'
+              : '위치를 찾지 못했어요. 휴대폰의 위치(GPS)가 켜져 있는지 확인해 주세요';
+    $('fMain').textContent = '내 위치를 쓸 수 없어요'; $('fSub').textContent = why;
+    if (err.code === 1) setTimeout(stopFollow, 8000);
+  }
+  async function startFollow() {
+    if (!stripState || !map) return;
+    if (!navigator.geolocation) { showMsg('error', '이 브라우저는 위치 기능을 지원하지 않아요.'); return; }
+    fw = { along: null, auto: true, alertId: null };
+    $('followBar').classList.add('show'); $('fMain').textContent = '내 위치를 찾는 중이에요…'; $('fSub').textContent = '';
+    $('followBtn').classList.add('on'); $('followBtn').textContent = '📍 따라 걷는 중 (끝내기)';
+    fw.watch = navigator.geolocation.watchPosition(fwOnPos, fwOnErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+    try { if (navigator.wakeLock) fw.wake = await navigator.wakeLock.request('screen'); } catch (e) {}   // 걷는 동안 화면 꺼짐 방지
+    fw.drag = () => { if (fw) fw.auto = false; };
+    kakao.maps.event.addListener(map, 'dragstart', fw.drag);
+    if (window.innerWidth < 760) window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function stopFollow() {
+    if (!fw) return;
+    if (fw.watch != null) navigator.geolocation.clearWatch(fw.watch);
+    if (fw.me) fw.me.setMap(null); if (fw.acc) fw.acc.setMap(null);
+    if (fw.wake) fw.wake.release().catch(() => {});
+    if (fw.drag) kakao.maps.event.removeListener(map, 'dragstart', fw.drag);
+    fw = null;
+    $('followBar').classList.remove('show'); $('fAlert').className = 'alert';
+    $('followBtn').classList.remove('on'); $('followBtn').textContent = '📍 내 위치로 따라 걷기';
+    stripLeave();
+  }
+  $('followBtn').onclick = () => fw ? stopFollow() : startFollow();
+  $('fStop').onclick = stopFollow;
+  $('fCenter').onclick = () => { if (fw && fw.me) { fw.auto = true; map.panTo(fw.me.getPosition()); map.setLevel(Math.min(map.getLevel(), 3)); } };
+
   // ── 결과 그리기 ─────────────────────────────────────────────
   function placePopup(p) {
     return `<b>${esc(p.name)}</b>${p.category ? '<br><small>' + esc(p.category) + '</small>' : ''}${p.address ? '<br><small>' + esc(p.address) + '</small>' : ''}`;
   }
   function render(d) {
+    if (fw) stopFollow();
     Object.values(layers).forEach(l => l.clear()); if (popup) popup.setMap(null); stripLeave();
     document.body.classList.add('has-result');
     document.body.classList.remove('show-intro'); $('helpBtn').textContent = '처음이세요?';
