@@ -2360,6 +2360,18 @@ WANT_WORDS = {
 SEA_WORDS = ("해수욕장", "해변", "포구", "해안", "등대", "바다", "항구")
 
 
+def _resolve_area(q):
+    """'애월', '함덕' 같은 동네 이름 → 그 동네 가운데 (가게 이름이 아니라 읍·면·동 주소로 먼저 찾음)"""
+    q = q.replace("제주도", "").strip()
+    tries = [q] if re.search(r"(읍|면|동|리)$", q) else [q + "읍", q + "면", q + "동", q + "리"]
+    for t in tries:
+        hit = _kakao_address_lookup(t)
+        if hit:
+            hit["name"] = t
+            return hit
+    return search_kakao_place(q if "제주" in q else f"제주 {q}")
+
+
 def _want_kind(want):
     w = str(want or "")
     for k, words in WANT_WORDS.items():
@@ -2444,7 +2456,7 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
         sxy = _parse_xy(start_xy) if start_xy else None
         area_q = re.sub(r"\s*(쪽|근처|주변|부근|일대|방면|에서)$", "", str(area or "").strip())
         calls = [lambda: ({"name": start, "lat": sxy[0], "lng": sxy[1]} if sxy else search_kakao_place(start))]
-        if area_q: calls.append(lambda: search_kakao_place(area_q if "제주" in area_q else f"제주 {area_q}"))
+        if area_q: calls.append(lambda: _resolve_area(area_q))
         found = _parallel(calls)
         s_info = found[0]
         if not s_info:
@@ -2471,11 +2483,15 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
             words = {"바다": ("해수욕장", "해변", "포구"), "관광지": ("관광명소", "오름", "공원")}.get(kind, (str(want),))
             res = _parallel([(lambda w=w: _kakao_keyword_wide(w, c_lat, c_lng, radius_m=min(20000, rad))) for w in words])
             seen = []
-            for p in sorted([p for lst in res for p in lst],
-                            key=lambda p: haversine_distance(c_lat, c_lng, p["lat"], p["lng"])):
+            def _rank(p):     # 바다는 해수욕장·해변을 포구보다 먼저 (포구는 1.6배 멀게 침)
+                d = haversine_distance(c_lat, c_lng, p["lat"], p["lng"])
+                txt = (p.get("full_category") or "") + (p.get("name") or "")
+                return d * (1.0 if (kind != "바다" or any(w in txt for w in ("해수욕장", "해변"))) else 1.6)
+            for p in sorted([p for lst in res for p in lst], key=_rank):
                 txt = (p.get("full_category") or "") + (p.get("name") or "")
                 if kind == "바다" and not any(w in txt for w in SEA_WORDS): continue
-                if kind == "바다" and any(w in txt for w in ("횟집", "식당", "카페", "펜션", "호텔", "주차장", "수산")): continue
+                if kind == "바다" and any(w in txt for w in ("횟집", "식당", "카페", "펜션", "호텔", "주차장", "수산", "부두",
+                                                              "항만", "터미널", "선착장", "여객", "물류", "공사")): continue
                 if any(haversine_distance(p["lat"], p["lng"], q["lat"], q["lng"]) < 400 for q in seen): continue
                 seen.append(p)
                 if len(seen) >= 4: break
