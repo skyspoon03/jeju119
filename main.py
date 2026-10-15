@@ -2482,7 +2482,7 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
             else:
                 note = "별점이 아니라 '가게가 얼마나 모여 있는지'로 고른 곳이에요. 가게마다 맛·평은 직접 확인해 보세요."
         else:
-            rad = radius_m or (15000 if kind == "바다" else 8000)
+            rad = radius_m or ((15000 if kind == "바다" else 8000) if not area_q else 5000)
             words = {"바다": ("해수욕장", "해변", "포구"), "관광지": ("관광명소", "오름", "공원")}.get(kind, (str(want),))
             res = _parallel([(lambda w=w: _kakao_keyword_wide(w, c_lat, c_lng, radius_m=min(20000, rad))) for w in words])
             seen = []
@@ -2496,7 +2496,8 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                 if kind == "바다" and not (any(w in cat for w in ("해수욕장", "해변")) or
                                           ("관광,명소" in cat and any(w in (p.get("name") or "") for w in SEA_WORDS))): continue
                 if kind == "바다" and any(w in txt for w in ("횟집", "식당", "카페", "펜션", "호텔", "주차장", "수산", "부두",
-                                                              "항만", "터미널", "선착장", "여객", "물류", "공사")): continue
+                                                              "항만", "터미널", "선착장", "여객", "물류", "공사",
+                                                              "상황실", "샤워", "화장실", "탈의", "안내소", "센터")): continue
                 if any(haversine_distance(p["lat"], p["lng"], q["lat"], q["lng"]) < 400 for q in seen): continue
                 seen.append(p)
                 if len(seen) >= 4: break
