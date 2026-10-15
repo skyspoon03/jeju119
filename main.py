@@ -2439,7 +2439,10 @@ def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3):
         kinds = Counter(p.get("category") for p in mem if p.get("category"))
         road = roads.most_common(1)[0][0] if roads else None
         mem.sort(key=lambda p: haversine_distance(lat, lng, p["lat"], p["lng"]))
-        out.append({"name": f"{road} 일대" if road else f"{mem[0]['name']} 주변", "road": road,
+        nm = f"{road} 일대" if road else f"{mem[0]['name']} 주변"
+        if any(o["name"].startswith(nm) for o in out):      # 같은 길 이름이 또 나오면 근처 가게 이름으로 구분
+            nm = f"{nm} ({mem[0]['name']} 근처)"
+        out.append({"name": nm, "road": road,
                     "lat": lat, "lng": lng, "count_200m": len(mem),
                     "kinds": [f"{k}({v})" for k, v in kinds.most_common(3)],
                     "examples": [p["name"] for p in mem[:4]]})
@@ -2489,7 +2492,9 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                 return d * (1.0 if (kind != "바다" or any(w in txt for w in ("해수욕장", "해변"))) else 1.6)
             for p in sorted([p for lst in res for p in lst], key=_rank):
                 txt = (p.get("full_category") or "") + (p.get("name") or "")
-                if kind == "바다" and not any(w in txt for w in SEA_WORDS): continue
+                cat = p.get("full_category") or ""
+                if kind == "바다" and not (any(w in cat for w in ("해수욕장", "해변")) or
+                                          ("관광,명소" in cat and any(w in (p.get("name") or "") for w in SEA_WORDS))): continue
                 if kind == "바다" and any(w in txt for w in ("횟집", "식당", "카페", "펜션", "호텔", "주차장", "수산", "부두",
                                                               "항만", "터미널", "선착장", "여객", "물류", "공사")): continue
                 if any(haversine_distance(p["lat"], p["lng"], q["lat"], q["lng"]) < 400 for q in seen): continue

@@ -17,7 +17,7 @@ BASE = "https://apis.data.go.kr/1613000/BusRouteInfoInqireService"
 CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bus_cache.json")
 CACHE_DAYS = 3
 BUS_SPEED_KMH = 20.0          # 정류장 정차 포함 평균 속도(대략)
-NEAR_STOP_M = (500, 900)      # 출발지·목적지에서 이 거리 안의 정류장을 찾아봄 (없으면 더 넓게)
+NEAR_STOP_M = (500, 900, 1300)      # 출발지·목적지에서 이 거리 안의 정류장을 찾아봄 (없으면 더 넓게)
 
 _http = requests.Session()
 _http.mount("https://", HTTPAdapter(pool_connections=4, pool_maxsize=16))
