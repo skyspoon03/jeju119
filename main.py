@@ -1312,6 +1312,7 @@ _req_state = threading.local()          # 요청마다 따로 쓰는 임시 규�
 #  (예전엔 하나 끝나면 다음 것을 보내서, 들를 곳이 있으면 결과까지 20~30초 걸렸음)
 #  요청마다 따로 쓰는 정보(_req_state)도 일하는 쪽에 그대로 넘겨 줌
 PARALLEL_WORKERS = int(os.environ.get("PARALLEL_WORKERS", "8"))
+POI_WORKERS = int(os.environ.get("POI_WORKERS", "24"))
 def _mark(step):
     """단계별로 걸린 시간 기록 (결과의 timing 항목 — 어디서 느린지 확인용)"""
     lst = getattr(_req_state, "timing", None)
@@ -1782,7 +1783,8 @@ def build_poi_pool(polylines, theme, radius_m=150, sample_m=200.0):
             seen.add(key)
             nodes.append((lat, lng))
     pool, lower = {}, False
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    # [수정 2026-10-15 #40] 해외 서버에서 카카오까지 오가는 시간이 길어서, 한 번에 보내는 요청 수를 늘림 (POI_WORKERS)
+    with ThreadPoolExecutor(max_workers=POI_WORKERS) as ex:
         futs = [ex.submit(fetch_kakao_poi_worker, lat, lng, radius_m, rule) for lat, lng in nodes for rule in rules]
         for f in as_completed(futs):
             pois, over, ok = f.result()
