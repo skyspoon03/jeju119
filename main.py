@@ -842,6 +842,7 @@ _tmap_state = threading.local()
 
 # [수정 2026-10-15 #34] 티맵 무료 한도(하루 1,000건)를 넘기지 않게 하루 호출 수를 셈 (TMAP_DAILY_LIMIT)
 _tmap_quota = {"day": None, "count": 0}
+_TMAP_SLOTS = threading.BoundedSemaphore(int(os.environ.get("TMAP_CONCURRENCY", "8")))
 _tmap_quota_lock = threading.Lock()
 def _tmap_quota_ok():
     if TMAP_DAILY_LIMIT <= 0: return True
@@ -869,7 +870,8 @@ def fetch_tmap_pedestrian_route_advanced(s_lat, s_lng, e_lat, e_lng, search_opti
         _tmap_state.last_error = "오늘 사용할 수 있는 티맵 길찾기 횟수를 모두 썼어요. 내일 다시 시도해 주세요."
         return None, 0, 0, [], []
     try:
-        res = requests.post(url, headers=headers, data=payload, timeout=7).json()
+        with _TMAP_SLOTS:      # 한 번에 너무 많이 보내지 않게 (동시에 최대 TMAP_CONCURRENCY개)
+            res = requests.post(url, headers=headers, data=payload, timeout=7).json()
         if "features" not in res:
             # [수정 2026-10-14 #3] Tmap이 알려준 실제 실패 이유를 저장 (예: 거리 초과, 키 오류)
             err = res.get("error") if isinstance(res, dict) else None
@@ -1305,6 +1307,21 @@ def multi_theme_detail(best, base, themes):
 #    (예: '빵집' 검색 → 대부분 '제과,베이커리' → 베이커리를 빵집으로 인정 / '꽃집식당' 같은 소수는 제외)
 # ---------------------------------------------------------------------------
 _req_state = threading.local()          # 요청마다 따로 쓰는 임시 규칙 (동시에 여러 요청이 와도 섞이지 않게)
+
+# [수정 2026-10-15 #40] 속도 개선: 서로 상관없는 티맵·카카오 요청을 한꺼번에 보냄
+#  (예전엔 하나 끝나면 다음 것을 보내서, 들를 곳이 있으면 결과까지 20~30초 걸렸음)
+#  요청마다 따로 쓰는 정보(_req_state)도 일하는 쪽에 그대로 넘겨 줌
+PARALLEL_WORKERS = int(os.environ.get("PARALLEL_WORKERS", "8"))
+def _parallel(calls, workers=None):
+    """calls = [함수, …] → 결과를 같은 순서로 돌려줌"""
+    calls = list(calls)
+    if len(calls) <= 1: return [c() for c in calls]
+    st = dict(_req_state.__dict__)
+    def run(fn):
+        _req_state.__dict__.update(st)
+        return fn()
+    with ThreadPoolExecutor(max_workers=min(len(calls), workers or PARALLEL_WORKERS)) as ex:
+        return list(ex.map(run, calls))
 PROBE_RADIUS_M = 5000                   # '이 근처에 이런 장소가 있긴 한가?'를 확인할 범위
 DOMINANT_SHARE = 0.4                    # 검색 결과의 40% 이상이 같은 업종이면 그 업종을 인정
 
@@ -1851,9 +1868,8 @@ def _route_points(points, search_option=0):
 
     if haversine_distance(s[0], s[1], e[0], e[1]) >= 30 or not vias:
         return call(s, e, vias)
-    p1 = call(s, vias[-1], vias[:-1])
+    p1, p2 = _parallel([lambda: call(s, vias[-1], vias[:-1]), lambda: call(vias[-1], e, [])])
     if not p1[0]: return p1
-    p2 = call(vias[-1], e, [])
     if not p2[0]: return p2
     roads = p1[3] + [r for r in p2[3] if r not in p1[3]]
     return p1[0] + p2[0][1:], p1[1] + p2[1], p1[2] + p2[2], roads, p1[4] + p2[4]
@@ -2109,8 +2125,12 @@ def _diff_text(diff):
 def _evaluate(cands, theme):
     """후보 경로들을 같은 기준으로 평가 (가로등·어두운 구간·안전시설·테마 장소)"""
     polys = [c["poly"] for c in cands]
-    poi_pool, pool_lower = build_poi_pool(polys, theme)
-    safety_pool = poi_pool if theme == "안심" else build_poi_pool(polys, "안심")[0]
+    if theme == "안심":
+        poi_pool, pool_lower = build_poi_pool(polys, theme)
+        safety_pool = poi_pool
+    else:
+        (poi_pool, pool_lower), (safety_pool, _) = _parallel([lambda: build_poi_pool(polys, theme),
+                                                              lambda: build_poi_pool(polys, "안심")])
     out = []
     for c in cands:
         poly, dist = c["poly"], c["dist"]
@@ -2161,8 +2181,9 @@ def _resolve_stops(via_xy, via_name, stops, near):
             p = _parse_xy(xy)
             if p: out.append({"name": (names[i] if i < len(names) and names[i] else f"들를 곳 {i + 1}"), "lat": p[0], "lng": p[1]})
     elif stops:
-        for nm in [x.strip() for x in str(stops).split(",") if x.strip()]:
-            c = search_place_candidates(nm, limit=5)
+        names = [x.strip() for x in str(stops).split(",") if x.strip()][:4]
+        found = _parallel([(lambda q=nm: search_place_candidates(q, limit=5)) for nm in names])
+        for nm, c in zip(names, found):
             if c:
                 # [수정 2026-10-15 #35] 이름이 정확히 맞는 곳을 먼저 고르고, 이름이 비슷한 곳끼리만 가까운 곳을 고름
                 #  (예: '제주중앙중학교' → 더 가까운 '제주중앙여자중학교'가 아니라 이름이 똑같은 곳)
@@ -2203,14 +2224,19 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     avoid = [a.strip() for a in str(avoid_roads or "").replace("|", ",").split(",") if a.strip()]
 
     sxy, exy = (_parse_xy(start_xy) if start_xy else None), (_parse_xy(end_xy) if end_xy else None)
-    s_info = {"name": start, "lat": sxy[0], "lng": sxy[1]} if sxy else search_kakao_place(start)
+    need_end = bool(end) and not exy and end.strip() != start.strip() and loop_minutes is None
+    if not sxy and need_end:      # 출발지·도착지를 동시에 찾음
+        s_found, e_found = _parallel([lambda: search_kakao_place(start), lambda: search_kakao_place(end)])
+    else:
+        s_found, e_found = (None if sxy else search_kakao_place(start)), None
+    s_info = {"name": start, "lat": sxy[0], "lng": sxy[1]} if sxy else s_found
     if not s_info:
         return {"success": False, "error": f"출발지 '{start}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
     is_loop = loop_minutes is not None or not end or (end.strip() == start.strip() and not exy)
     if is_loop:
         e_info = dict(s_info)
     else:
-        e_info = {"name": end, "lat": exy[0], "lng": exy[1]} if exy else search_kakao_place(end)
+        e_info = {"name": end, "lat": exy[0], "lng": exy[1]} if exy else (e_found or search_kakao_place(end))
         if not e_info:
             return {"success": False, "error": f"도착지 '{end}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
     outside = [f"{label} '{info['name']}'" for label, info in (("출발지", s_info), ("도착지", e_info)) if info.get("out_of_jeju")]
@@ -2238,7 +2264,15 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                           themes=themes)
 
     # ── 일반 길안내 (출발 → 도착) ──
-    short = _route(s_info, e_info, search_option=30)
+    pre_runs = {}
+    if stop_list:      # 들를 곳이 있으면 최단 경로와 '들를 곳 경유' 기본 3가지를 한꺼번에 받음
+        pts = [S] + [(p["lat"], p["lng"]) for p in stop_list] + [E]
+        opts3 = (0, 4, 30)
+        got = _parallel([lambda: _route(s_info, e_info, search_option=30)] +
+                        [(lambda o=o: _route_points(pts, search_option=o)) for o in opts3])
+        short, pre_runs = got[0], dict(zip(opts3, got[1:]))
+    else:
+        short = _route(s_info, e_info, search_option=30)
     p_short, d_short, t_short_sec, r_short, steps_short = short
     if not p_short:
         why = getattr(_tmap_state, "last_error", None) or "알 수 없는 원인"
@@ -2260,7 +2294,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         pts = [S] + [(p["lat"], p["lng"]) for p in stop_list] + [E]
         base_runs = {}
         for opt, nm in ((0, "들를곳경유(추천)"), (4, "들를곳경유(큰길)"), (30, "들를곳경유(최단)")):
-            r = _route_points(pts, search_option=opt)
+            r = pre_runs[opt]
             if r[0]:
                 raw.append(_cand(nm, r, forced=True)); base_runs[opt] = r
         if len(raw) == 1:
@@ -2287,27 +2321,28 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                         wps += [(w[0], w[1], "비켜가기") for w in _pick_detour_waypoints(leg)[:2]]
                 for (wl, wg, kind) in wps:
                     jobs.append((f"들를곳경유+구간{li + 1}{kind}", pts[:li + 1] + [(wl, wg)] + pts[li + 1:]))
-            with ThreadPoolExecutor(max_workers=6) as ex:
-                for nm, r in zip([j[0] for j in jobs], ex.map(lambda j: _route_points(j[1], search_option=0), jobs)):
+            got = _parallel([(lambda j=j: _route_points(j[1], search_option=0)) for j in jobs])
+            for nm, r in zip([j[0] for j in jobs], got):
                     if r[0] and r[1] <= min(d_ref * 1.3, d_ref + 1200.0):
                         raw.append(_cand(nm, r, forced=True))
     elif themes != ["빠른길"] or avoid:
-        raw.append(_cand("추천(0)", _route(s_info, e_info, search_option=0)))
-        raw.append(_cand("대로(4)", _route(s_info, e_info, search_option=4)))
+        todo = [("추천(0)", 0, ""), ("대로(4)", 4, "")]
         if "안심" in themes:
             if safe_path_coords:
                 closest = min(safe_path_coords, key=lambda c: haversine_distance(mid[0], mid[1], c[0], c[1]))
                 if haversine_distance(mid[0], mid[1], closest[0], closest[1]) <= 500.0:
-                    raw.append(_cand("안심귀갓길경유", _route(s_info, e_info, 0, f"{closest[1]},{closest[0]}")))
+                    todo.append(("안심귀갓길경유", 0, f"{closest[1]},{closest[0]}"))
             for i, (wl, wg) in enumerate(_pick_bright_waypoints(p_short), 1):
-                raw.append(_cand(f"밝은곳경유{i}", _route(s_info, e_info, 0, f"{wg},{wl}")))
+                todo.append((f"밝은곳경유{i}", 0, f"{wg},{wl}"))
         if any(t in ("새로운길", "빠른길", "평지") for t in themes):
             for i, (wl, wg) in enumerate(_pick_detour_waypoints(p_short), 1):
-                raw.append(_cand(f"비켜가기{i}", _route(s_info, e_info, 0, f"{wg},{wl}")))
+                todo.append((f"비켜가기{i}", 0, f"{wg},{wl}"))
         if is_place_theme(theme):
             wps = _pick_theme_waypoints(p_short, theme)
             for i, combo in enumerate([[w] for w in wps] + ([wps] if len(wps) == 2 else []), 1):
-                raw.append(_cand(f"테마경유{i}", _route(s_info, e_info, 0, "_".join(f"{p['lng']},{p['lat']}" for p in combo))))
+                todo.append((f"테마경유{i}", 0, "_".join(f"{p['lng']},{p['lat']}" for p in combo)))
+        got = _parallel([(lambda t=t: _route(s_info, e_info, t[1], t[2])) for t in todo])
+        raw += [_cand(t[0], r) for t, r in zip(todo, got)]
 
     # 후보 걸러내기 (Tmap 실패·거리 초과·중복)
     cand_log, kept = [], []
@@ -2445,8 +2480,8 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
 
 def _stops_with_hours(stop_list):
     out, keys_log = [], []
-    for p in stop_list:
-        hours, keys = tmap_poi_hours(p["name"], p["lat"], p["lng"])
+    got = _parallel([(lambda q=p: tmap_poi_hours(q["name"], q["lat"], q["lng"])) for p in stop_list])
+    for p, (hours, keys) in zip(stop_list, got):
         keys_log.append(keys)
         out.append({"name": p["name"], "lat": p["lat"], "lng": p["lng"], "address": p.get("address"), "hours": hours,
                     "query": p.get("query"), "exact": p.get("exact", True)})
