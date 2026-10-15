@@ -1648,7 +1648,7 @@ def calculate_safety_score(dist_m, lamp_count, safety_pois, safe_path_list, dark
 # 경로를 계산할 때마다 지도에 그릴 정보(선 좌표, 어두운 구간, 시설 위치 등)를 잠깐 저장해 두고
 # /map?id=... 페이지가 /api/route/{id} 로 불러가서 그림. 서버를 끄면 사라짐 (최근 300개까지 보관)
 # ---------------------------------------------------------------------------
-from collections import OrderedDict
+from collections import OrderedDict, Counter
 import uuid
 from fastapi import Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -2341,6 +2341,158 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
 @app.get("/api/bus/status")
 def bus_status():
     return bus.status()
+
+
+# ---------------------------------------------------------------------------
+# [수정 2026-10-15 #42] 애매한 목적지 대응 — "제주대에서 주변 바다", "애월 쪽 맛집", "숙소 근처 먹을 데"
+#  - 바다·관광지: 가까운 순 후보
+#  - 음식점·카페: 가게 하나가 아니라 '음식점이 몰려 있는 거리'를 찾아 줌 (별점 없이, 모여 있는 정도로 판단)
+#  - 후보마다 걸어갈지 버스를 탈지(가능하면 버스 번호까지) 같이 알려 줌
+#  - 카카오 검색 결과는 이 요청 안에서만 쓰고 저장하지 않음
+# ---------------------------------------------------------------------------
+SUGGEST_WALK_M = 2500          # 이보다 가까우면 '걸어서', 멀면 버스 안내
+WANT_WORDS = {
+    "바다": ("바다", "해변", "해수욕장", "바닷가", "해안", "포구", "물놀이"),
+    "음식점": ("맛집", "음식점", "식당", "밥", "먹을", "먹자", "저녁", "점심", "아침", "밥집", "횟집", "고기"),
+    "카페": ("카페", "커피", "디저트", "빵"),
+    "관광지": ("관광지", "볼거리", "구경", "가볼", "놀러", "명소", "오름", "공원"),
+}
+SEA_WORDS = ("해수욕장", "해변", "포구", "해안", "등대", "바다", "항구")
+
+
+def _want_kind(want):
+    w = str(want or "")
+    for k, words in WANT_WORDS.items():
+        if any(x in w for x in words): return k
+    return "기타"
+
+
+def _road_of(addr):
+    """도로명 주소에서 길 이름만 (예: '제주시 애월읍 애월해안로 272' → '애월해안로')"""
+    toks = str(addr or "").split()
+    for i, t in enumerate(toks):
+        if re.search(r"(로|길)$", t) and not re.match(r"^\d", t):
+            nxt = toks[i + 1] if i + 1 < len(toks) else ""
+            return t + (" " + nxt if re.match(r"^\d+[번]?길$", nxt) else "")
+    return None
+
+
+def _how_to_get(s_lat, s_lng, lat, lng):
+    d = haversine_distance(s_lat, s_lng, lat, lng)
+    if d <= SUGGEST_WALK_M:
+        return {"mode": "walk", "dist_m": int(d), "text": f"걸어서 약 {max(1, int(d * 1.25 / 67))}분"}
+    out = {"mode": "bus", "dist_m": int(d), "text": f"직선 {d / 1000:.1f}km — 버스 추천"}
+    if bus.BUS.get("ready"):
+        opts = bus.plan(s_lat, s_lng, lat, lng, max_options=1)
+        if opts:
+            o = opts[0]
+            out["text"] = f"{o['route']['no']}번 버스로 약 {int(round(o['cost']))}분 (걷기 포함)"
+            out["bus_no"] = o["route"]["no"]
+        else:
+            out["text"] = f"직선 {d / 1000:.1f}km — 한 번에 가는 버스 없음(갈아타야 할 수 있음)"
+    return out
+
+
+def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3):
+    """반경 안을 촘촘히 훑어서 음식점(카페)이 가장 많이 모인 곳 k군데"""
+    step, r = 420.0, 300
+    pts = []
+    n = int(radius_m // step)
+    for i in range(-n, n + 1):
+        for j in range(-n, n + 1):
+            if math.hypot(i * step, j * step) <= radius_m + 1:
+                pts.append(_offset_point(c_lat, c_lng, 0, i * step)[0:1] + _offset_point(c_lat, c_lng, 90, j * step)[1:2])
+    rule = {"type": "category", "code": code}
+    got = _parallel([(lambda p=p: fetch_kakao_poi_worker(p[0], p[1], r, rule)) for p in pts], workers=POI_WORKERS)
+    places = {}
+    for pois, _, ok in got:
+        for p in pois:
+            places.setdefault(p["id"], p)
+    items = [p for p in places.values() if haversine_distance(c_lat, c_lng, p["lat"], p["lng"]) <= radius_m + 300]
+    if len(items) < 5: return [], len(items)
+    xy = np.array([to_meters(p["lat"], p["lng"]) for p in items])
+    tree = cKDTree(xy)
+    counts = np.array([len(x) for x in tree.query_ball_point(xy, r=150)])
+    order = np.argsort(-counts)
+    picked = []
+    for i in order:
+        if counts[i] < 5 or len(picked) >= k: break
+        if all(np.hypot(*(xy[i] - xy[j])) >= 500 for j in picked):
+            picked.append(i)
+    out = []
+    for i in picked:
+        mem = [items[m] for m in tree.query_ball_point(xy[i], r=200)]
+        lat = float(np.mean([p["lat"] for p in mem])); lng = float(np.mean([p["lng"] for p in mem]))
+        roads = Counter(r for r in (_road_of(p.get("address")) for p in mem) if r)
+        kinds = Counter(p.get("category") for p in mem if p.get("category"))
+        road = roads.most_common(1)[0][0] if roads else None
+        mem.sort(key=lambda p: haversine_distance(lat, lng, p["lat"], p["lng"]))
+        out.append({"name": f"{road} 일대" if road else f"{mem[0]['name']} 주변", "road": road,
+                    "lat": lat, "lng": lng, "count_200m": len(mem),
+                    "kinds": [f"{k}({v})" for k, v in kinds.most_common(3)],
+                    "examples": [p["name"] for p in mem[:4]]})
+    return out, len(items)
+
+
+@app.get("/api/suggest")
+def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(None), start_xy: str = Query(None),
+            radius_m: int = Query(None)):
+    """애매한 목적지 → 후보 몇 곳 (가는 방법 포함)"""
+    _KAKAO_CACHE.clear()
+    try:
+        t0 = datetime.now()
+        sxy = _parse_xy(start_xy) if start_xy else None
+        area_q = re.sub(r"\s*(쪽|근처|주변|부근|일대|방면|에서)$", "", str(area or "").strip())
+        calls = [lambda: ({"name": start, "lat": sxy[0], "lng": sxy[1]} if sxy else search_kakao_place(start))]
+        if area_q: calls.append(lambda: search_kakao_place(area_q if "제주" in area_q else f"제주 {area_q}"))
+        found = _parallel(calls)
+        s_info = found[0]
+        if not s_info:
+            return {"success": False, "error": f"출발지 '{start}'의 위치를 찾지 못했어요."}
+        c_info = found[1] if area_q else s_info
+        if area_q and not c_info:
+            return {"success": False, "error": f"'{area}' 지역을 찾지 못했어요. 동네 이름을 다시 알려 주세요."}
+        kind = _want_kind(want)
+        c_lat, c_lng = c_info["lat"], c_info["lng"]
+        cands, note = [], None
+
+        if kind in ("음식점", "카페"):
+            R = radius_m or (1200 if not area_q else 2000)     # 숙소·출발지 주변이면 걸어갈 만한 1.2km
+            streets, total = _food_streets(c_lat, c_lng, R, code=("FD6" if kind == "음식점" else "CE7"))
+            for s in streets:
+                cands.append({**s, "type": f"{kind} 거리",
+                              "why": f"반경 200m 안에 {kind} {s['count_200m']}곳이 모여 있어요 ({', '.join(s['kinds'])})"})
+            if not cands:
+                note = f"이 근처(반경 {R / 1000:.1f}km)에는 {kind}이 몰려 있는 거리가 없어요 (전체 {total}곳)."
+            else:
+                note = "별점이 아니라 '가게가 얼마나 모여 있는지'로 고른 곳이에요. 가게마다 맛·평은 직접 확인해 보세요."
+        else:
+            rad = radius_m or (15000 if kind == "바다" else 8000)
+            words = {"바다": ("해수욕장", "해변", "포구"), "관광지": ("관광명소", "오름", "공원")}.get(kind, (str(want),))
+            res = _parallel([(lambda w=w: _kakao_keyword_wide(w, c_lat, c_lng, radius_m=min(20000, rad))) for w in words])
+            seen = []
+            for p in sorted([p for lst in res for p in lst],
+                            key=lambda p: haversine_distance(c_lat, c_lng, p["lat"], p["lng"])):
+                txt = (p.get("full_category") or "") + (p.get("name") or "")
+                if kind == "바다" and not any(w in txt for w in SEA_WORDS): continue
+                if kind == "바다" and any(w in txt for w in ("횟집", "식당", "카페", "펜션", "호텔", "주차장", "수산")): continue
+                if any(haversine_distance(p["lat"], p["lng"], q["lat"], q["lng"]) < 400 for q in seen): continue
+                seen.append(p)
+                if len(seen) >= 4: break
+            for p in seen:
+                cands.append({"name": p["name"], "type": p.get("category"), "address": p.get("address"),
+                              "lat": p["lat"], "lng": p["lng"]})
+            if not cands:
+                note = f"근처에서 '{want}'에 맞는 곳을 찾지 못했어요."
+        for c in cands:
+            c["xy"] = f"{c['lat']:.6f},{c['lng']:.6f}"
+            c["how"] = _how_to_get(s_info["lat"], s_info["lng"], c["lat"], c["lng"])
+        return {"success": bool(cands), "kind": kind, "want": want, "start": s_info["name"],
+                "start_xy": f"{s_info['lat']:.6f},{s_info['lng']:.6f}", "area": (c_info["name"] if area_q else None),
+                "candidates": cands, "note": note, "error": (note if not cands else None),
+                "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
+    finally:
+        _KAKAO_CACHE.clear()
 
 
 def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_name, stops,

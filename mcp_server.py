@@ -5,7 +5,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 mcp = MCPServer("Jeju-SAFE-119", version="1.0.0",
-                instructions="제주 걷기 길 추천 도구입니다. 처음이면 service_intro, 장소 확인은 find_places, 길찾기는 calculate_context_route, 걷기엔 멀거나 버스를 탈 때는 plan_bus_trip 을 쓰세요.")
+                instructions="제주 걷기 길 추천 도구입니다. 처음이면 service_intro, 장소 확인은 find_places, 길찾기는 calculate_context_route, 걷기엔 멀거나 버스를 탈 때는 plan_bus_trip, 목적지가 애매하면(주변 바다, 애월 쪽 맛집, 숙소 근처 먹을 데) suggest_places 를 쓰세요.")
 FASTAPI_BASE_URL = os.environ.get("FASTAPI_BASE_URL", "http://127.0.0.1:8000")   # 서버에 올릴 땐 환경변수로 바꿀 수 있음
 
 THEME_LIST = ("빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 옷가게가 많은 길 / 음식점이 많은 길 / "
@@ -25,7 +25,8 @@ SERVICE_INTRO = """제주 SAFE-119 소개 (사용자에게 3~5줄로 쉽게 풀�
 4. 산책 코스 — 출발지로 돌아오는 30분 같은 산책 코스를 만들고, '다른 코스'로 방향을 바꿀 수 있습니다.
 5. 꼭 들를 곳 — "동문시장에서 과일시루 사고 탑동 가기"처럼 들를 가게를 넣은 길을 찾고, 영업시간 정보가 있으면 알려 줍니다.
 6. 버스 + 걷기 — 걷기엔 먼 곳은 탈 정류장까지 걷는 길 → 버스 번호 → 내릴 정류장 → 목적지까지 걷는 길을 한 번에 안내합니다. "○○번 타고 노형 가요"처럼 버스 번호만 말해도 어디서 내리면 되는지 알려 줍니다.
-7. 지도 페이지 — 결과마다 지도 링크를 주고, 지도의 '걷는 길 한 줄' 띠에서 어두운 구간과 오르막을 한눈에 볼 수 있습니다.
+7. 목적지 추천 — "제주대에서 주변 바다", "애월 쪽 맛집", "숙소 근처 먹을 데"처럼 대충 말해도 후보를 골라 주고, 음식점은 가게가 몰려 있는 '음식점 거리'를 찾아 줍니다.
+8. 지도 페이지 — 결과마다 지도 링크를 주고, 지도의 '걷는 길 한 줄' 띠에서 어두운 구간과 오르막을 한눈에 볼 수 있습니다.
 
 시작 방법 예시 (하나를 골라 권하세요):
 - "제주시외버스터미널에서 탑동광장까지 밝고 평평한 길로 가고 싶어"
@@ -377,6 +378,54 @@ def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = 
         return "⚠ 서버 응답 지연: 버스 안내가 2분 안에 끝나지 않았습니다."
     except Exception as e:
         return f"⚠ 버스 안내 호출 실패: {e}"
+
+
+# [수정 2026-10-15 #42] 애매한 목적지 대응
+@mcp.tool(title="제주 목적지 추천 (바다·음식점 거리 등)", annotations=ToolAnnotations(title="제주 목적지 추천 (바다·음식점 거리 등)", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
+def suggest_places(start: str, want: str, area: str = "", start_xy: str = "") -> str:
+    """목적지를 정확히 말하지 않았을 때 후보를 찾아 주는 도구입니다. find_places 대신 이걸 먼저 부르세요.
+
+    이럴 때:
+    - "제주대에서 주변 바다 가고 싶어" → start="제주대학교", want="바다"
+    - "애월 쪽 맛집 경로 알려줘" → start=(출발지, 모르면 물어보기), want="맛집", area="애월"
+    - "숙소 근처 먹을 데 있어?", "호텔 주변 음식점 거리" (관광객) → start=숙소 이름, want="음식점" (area 비우기 → 걸어갈 만한 1.2km 안)
+    - "근처 카페 거리", "가볼 만한 곳" → want="카페" / "관광지"
+
+    음식점·카페는 가게 하나가 아니라 '가게가 몰려 있는 거리'를 알려 줍니다 (별점은 쓰지 않음 — 그렇다고 솔직하게 말하세요).
+
+    결과를 받은 뒤:
+    1. 후보 2~4곳을 한 줄씩 (이름, 왜 골랐는지, 가는 방법) 짧게 보여 주고 "어디로 갈까요?"라고 한 번만 물으세요.
+       사용자가 "아무 데나", "가까운 데"라고 했으면 묻지 말고 첫 번째 후보로 바로 진행하세요.
+    2. 고르면: 가는 방법이 '걸어서'면 calculate_context_route (end=후보 이름, end_xy=후보 xy, start_xy=결과의 start_xy),
+       '버스'면 plan_bus_trip (같은 값). 음식점 거리면 purpose 에 "음식점이 많은 길"을 권해도 좋아요.
+       음식점 거리에 도착해서 둘러보고 싶다면 calculate_context_route 로 그 거리 출발 20~30분 산책(purpose="음식점이 많은 길")도 제안하세요.
+
+    Args:
+        start: 출발지 (숙소, 학교 등)
+        want: 원하는 것 (예: "바다", "맛집", "음식점", "카페", "관광지", 또는 그 외 장소 종류)
+        area: 사용자가 말한 동네 (예: "애월", "함덕"). 없으면 비워 두세요 → 출발지 주변에서 찾음
+        start_xy: 확인된 출발지 좌표 (있으면)
+    """
+    try:
+        params = {"start": start, "want": want}
+        if area: params["area"] = area
+        if start_xy: params["start_xy"] = start_xy
+        res = requests.get(f"{FASTAPI_BASE_URL}/api/suggest", params=params, timeout=90).json()
+        if not res.get("success"):
+            return f"🔎 {res.get('error') or '후보를 찾지 못했어요.'}"
+        head = f"🔎 {res['start']}에서 '{res['want']}'" + (f" ({res['area']} 쪽)" if res.get("area") else "") + " 후보 (start_xy=" + res["start_xy"] + ")\n"
+        lines = []
+        for i, c in enumerate(res["candidates"], 1):
+            line = f"{i}. {c['name']} [{c.get('type') or ''}] — {c['how']['text']} (xy={c['xy']})"
+            if c.get("why"): line += f"\n   {c['why']}"
+            if c.get("examples"): line += f"\n   예: {', '.join(c['examples'])}"
+            if c.get("address"): line += f"\n   주소: {c['address']}"
+            lines.append(line)
+        return head + "\n".join(lines) + (f"\n\nℹ️ {res['note']}" if res.get("note") else "")
+    except requests.exceptions.Timeout:
+        return "⚠ 서버 응답 지연: 후보 찾기가 너무 오래 걸렸어요."
+    except Exception as e:
+        return f"⚠ 목적지 추천 호출 실패: {e}"
 
 if __name__ == "__main__":
     # 내 PC의 Claude 앱: stdio (기본). 따로 띄우고 싶으면 MCP_TRANSPORT=streamable-http, MCP_PORT=8001
