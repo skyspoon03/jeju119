@@ -40,3 +40,4 @@ cleanup.ps1
 
 # 출처를 확인하지 못했고 코드에서 쓰지 않는 파일
 List.xls
+bus_cache.json

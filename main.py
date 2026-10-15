@@ -3,6 +3,7 @@ import math
 import sys
 import re
 import requests
+import bus
 from requests.adapters import HTTPAdapter
 # [수정 2026-10-15 #40] 카카오·티맵 연결을 매번 새로 만들지 않고 다시 씀 (해외 서버에서 특히 빨라짐)
 _HTTP = requests.Session()
@@ -799,6 +800,7 @@ async def lifespan(app: FastAPI):
         sys.exit(1)
     init_spatial_databases()
     load_dem()
+    bus.load(background=True)        # 버스 노선은 뒤에서 받음 (서버는 바로 켜짐)
     if _MCP_APP is not None:          # PlayMCP용 /mcp 를 같이 열었으면 MCP 세션 관리자도 함께 켬
         async with _MCP_SERVER.session_manager.run():
             print(f"📌 [MCP] {PUBLIC_BASE_URL or ''}/mcp 주소로 MCP(Streamable HTTP)를 열었어요")
@@ -1697,7 +1699,7 @@ def read_config():
 
 @app.api_route("/api/status", methods=["GET", "HEAD"])
 def read_status():
-    return {"status": "ok", "engine": "Jeju SAFE-119 Ready", "elevation": DEM is not None}
+    return {"status": "ok", "engine": "Jeju SAFE-119 Ready", "elevation": DEM is not None, "bus": bus.status().get("ready", False)}
 
 @app.get("/api/route/{rid}")
 def get_saved_route(rid: str):
@@ -2225,6 +2227,120 @@ def navigate(request: Request, start: str = Query(...), end: str = Query(None), 
         _KAKAO_CACHE.clear()
 
 
+# ---------------------------------------------------------------------------
+# [수정 2026-10-15 #41] 버스 + 걷기 안내
+#  - 걷기엔 먼 곳: 출발지 근처 정류장까지 걷기 → 버스(환승 없이) → 내릴 정류장에서 목적지까지 걷기
+#  - "○○번 타고 노형 가요": 그 번호 버스 정류장 중 목적지에서 가장 가까운 곳 + 거기서 목적지까지 걷는 길
+#  - 걷는 구간은 고른 경로 종류(밝은 길·평지 길 등)로 찾음
+# ---------------------------------------------------------------------------
+def _walk_leg(request, a, b, purpose):
+    """a, b = {'name','lat','lng'} → 걷는 구간 요약 (가까우면 계산 생략)"""
+    d = haversine_distance(a["lat"], a["lng"], b["lat"], b["lng"])
+    if d < 60:
+        return {"from": a["name"], "to": b["name"], "distance_m": int(d), "time_min": 1, "skipped": True,
+                "note": "바로 앞이에요"}
+    r = _navigate_impl(request, a["name"], b["name"], purpose or "밝은 길",
+                       f"{a['lat']:.6f},{a['lng']:.6f}", f"{b['lat']:.6f},{b['lng']:.6f}",
+                       None, None, None, None, 0, None, 0)
+    if not r.get("success"):
+        return {"from": a["name"], "to": b["name"], "distance_m": int(d * 1.3), "time_min": max(1, int(d * 1.3 / 67)),
+                "error": r.get("error")}
+    rec, st = r.get("recommended_route", {}), r.get("spatial_stats", {})
+    return {"from": a["name"], "to": b["name"], "distance_m": rec.get("distance_m"), "time_min": rec.get("time_min"),
+            "roads": rec.get("main_roads"), "safety_score": st.get("safety_total_score"),
+            "dark_sections": len(rec.get("dark_sections") or []), "reason": r.get("selection_reason"),
+            "elevation": (r.get("elevation") or {}).get("summary") if isinstance(r.get("elevation"), dict) else None,
+            "map_url": r.get("map_url")}
+
+
+def _bus_option_brief(o):
+    return {"route_no": o["route"]["no"], "route_id": o["route"]["id"], "route_type": o["route"].get("type"),
+            "direction": f"{o['route'].get('start')} → {o['route'].get('end')}",
+            "board_stop": {"name": o["board"]["name"], "no": o["board"].get("no"), "lat": o["board"]["lat"], "lng": o["board"]["lng"]},
+            "alight_stop": {"name": o["alight"]["name"], "no": o["alight"].get("no"), "lat": o["alight"]["lat"], "lng": o["alight"]["lng"]},
+            "n_stops": o["n_stops"], "ride_m": o["ride_m"], "ride_min": o["ride_min"],
+            "walk_to_stop_m": o["walk1_m"], "walk_from_stop_m": o["walk2_m"],
+            "total_min_est": int(round(o["cost"]))}
+
+
+def _bus_live(route_id):
+    info = bus.route_live_info(route_id)
+    def hhmm(v):
+        v = str(v or "").zfill(4)
+        return f"{v[:2]}:{v[2:]}" if v.strip("0") else None
+    return {"first": hhmm(info.get("startvehicletime")), "last": hhmm(info.get("endvehicletime")),
+            "interval_min": info.get("intervaltime"), "interval_sat_min": info.get("intervalsattime"),
+            "interval_sun_min": info.get("intervalsuntime")} if info else {}
+
+
+@app.get("/api/bus")
+def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), route_no: str = Query(None),
+             purpose: str = Query(None), start_xy: str = Query(None), end_xy: str = Query(None)):
+    """출발지 → 버스 → 목적지 안내. start 가 없으면 '그 번호 버스에서 어디서 내리면 되는지'만 안내"""
+    _KAKAO_CACHE.clear()
+    try:
+        t0 = datetime.now()
+        if not bus.BUS.get("ready"):
+            st = bus.status()
+            return {"success": False, "bus_unavailable": True,
+                    "error": ("버스 노선 자료를 아직 불러오는 중이에요. 1~2분 뒤 다시 시도해 주세요." if st.get("loading")
+                              else st.get("error") or "버스 안내 기능이 꺼져 있어요.")}
+        exy, sxy = (_parse_xy(end_xy) if end_xy else None), (_parse_xy(start_xy) if start_xy else None)
+        calls = [lambda: ({"name": end, "lat": exy[0], "lng": exy[1]} if exy else search_kakao_place(end))]
+        if start: calls.append(lambda: ({"name": start, "lat": sxy[0], "lng": sxy[1]} if sxy else search_kakao_place(start)))
+        found = _parallel(calls)
+        e_info, s_info = found[0], (found[1] if start else None)
+        if not e_info:
+            return {"success": False, "error": f"목적지 '{end}'의 위치를 찾지 못했어요."}
+        if start and not s_info:
+            return {"success": False, "error": f"출발지 '{start}'의 위치를 찾지 못했어요."}
+        if route_no and route_no.replace("번", "").strip() not in {n.replace("번", "") for n in bus.route_numbers()}:
+            return {"success": False, "error": f"제주 버스 노선에서 '{route_no}'번을 찾지 못했어요. 번호를 다시 확인해 주세요."}
+
+        # ① 출발지 없이 '○○번 타고 가요' → 내릴 정류장만
+        if not s_info:
+            near = bus.stops_of_route_near(route_no, e_info["lat"], e_info["lng"]) if route_no else []
+            if not near:
+                return {"success": False, "need_start": True,
+                        "error": "어느 버스를 타는지(번호)나 출발지를 알려 주세요."}
+            top = near[0]
+            stop = {"name": f"{top['name']} 정류장", "lat": top["lat"], "lng": top["lng"]}
+            walk = _walk_leg(request, stop, {"name": e_info["name"], "lat": e_info["lat"], "lng": e_info["lng"]}, purpose)
+            return {"success": True, "mode": "alight_only", "route_no": route_no, "end": e_info["name"],
+                    "alight_stop": {"name": top["name"], "no": top.get("no"), "dist_m": top["dist_m"],
+                                    "directions": top.get("directions", [])},
+                    "other_stops": [{"name": s["name"], "dist_m": s["dist_m"]} for s in near[1:]],
+                    "walk_from_stop": walk, "live": _bus_live(top["route"]["id"]),
+                    "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
+
+        # ② 출발지 → 버스 → 목적지
+        opts = bus.plan(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"], route_no=route_no)
+        if not opts:
+            msg = (f"{route_no}번 버스로 갈아타지 않고 가는 방법을 찾지 못했어요." if route_no else
+                   "출발지와 목적지 근처(약 900m 안)를 함께 지나는 버스를 찾지 못했어요. 갈아타야 하는 거리일 수 있어요.")
+            return {"success": False, "no_direct_bus": True, "error": msg}
+        best = opts[0]
+        legs = _parallel([
+            lambda: _walk_leg(request, {"name": s_info["name"], "lat": s_info["lat"], "lng": s_info["lng"]},
+                              {"name": f"{best['board']['name']} 정류장", "lat": best["board"]["lat"], "lng": best["board"]["lng"]}, purpose),
+            lambda: _walk_leg(request, {"name": f"{best['alight']['name']} 정류장", "lat": best["alight"]["lat"], "lng": best["alight"]["lng"]},
+                              {"name": e_info["name"], "lat": e_info["lat"], "lng": e_info["lng"]}, purpose),
+            lambda: _bus_live(best["route"]["id"])])
+        return {"success": True, "mode": "bus", "start": s_info["name"], "end": e_info["name"],
+                "purpose": purpose or "밝은 길", "best": _bus_option_brief(best), "live": legs[2],
+                "walk_to_stop": legs[0], "walk_from_stop": legs[1],
+                "other_options": [_bus_option_brief(o) for o in opts[1:]],
+                "note": "버스 타는 시간은 거리로 어림한 값이에요 (실제 도착 시간은 버스 정보 앱으로 확인).",
+                "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
+    finally:
+        _KAKAO_CACHE.clear()
+
+
+@app.get("/api/bus/status")
+def bus_status():
+    return bus.status()
+
+
 def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_name, stops,
                    loop_minutes, variant, avoid_roads, include_map):
     t0 = datetime.now()
@@ -2294,7 +2410,8 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         why = getattr(_tmap_state, "last_error", None) or "알 수 없는 원인"
         return {"success": False, "error": f"Tmap 보행자 경로를 받지 못했습니다 (원인: {why})"}
     if d_short > WALK_MAX_M:
-        return {"success": False, "too_far": True,
+        return {"success": False, "too_far": True, "bus_ready": bool(bus.BUS.get("ready")),
+                "start_xy": f"{S[0]:.6f},{S[1]:.6f}", "end_xy": f"{E[0]:.6f},{E[1]:.6f}",
                 "error": (f"{s_info['name']}에서 {e_info['name']}까지는 걸어서 {d_short/1000:.1f}km, 약 {int(math.ceil(t_short_sec/60))}분 걸립니다. "
                           f"걷기엔 너무 멀어서({WALK_MAX_M/1000:.0f}km 초과) 도보 경로를 추천하지 않습니다. 버스 등 대중교통 이용을 권합니다.")}
     notice = (f"걷기엔 먼 편입니다 ({d_short/1000:.1f}km, 약 {int(math.ceil(t_short_sec/60))}분). 버스 이용도 고려해 보세요."

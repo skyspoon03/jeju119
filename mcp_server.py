@@ -5,7 +5,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 mcp = MCPServer("Jeju-SAFE-119", version="1.0.0",
-                instructions="제주 걷기 길 추천 도구입니다. 처음이면 service_intro, 장소 확인은 find_places, 길찾기는 calculate_context_route 를 쓰세요.")
+                instructions="제주 걷기 길 추천 도구입니다. 처음이면 service_intro, 장소 확인은 find_places, 길찾기는 calculate_context_route, 걷기엔 멀거나 버스를 탈 때는 plan_bus_trip 을 쓰세요.")
 FASTAPI_BASE_URL = os.environ.get("FASTAPI_BASE_URL", "http://127.0.0.1:8000")   # 서버에 올릴 땐 환경변수로 바꿀 수 있음
 
 THEME_LIST = ("빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 옷가게가 많은 길 / 음식점이 많은 길 / "
@@ -24,7 +24,8 @@ SERVICE_INTRO = """제주 SAFE-119 소개 (사용자에게 3~5줄로 쉽게 풀�
 3. 조건 섞기 — "밝은 길 + 평지 길"처럼 여러 조건을 함께 고르면 둘 다 가장 잘 맞추는 길을 찾습니다. 카페·음식점·관광지·바닷가가 많은 길, 직접 말한 장소(예: 약국)가 많은 길도 됩니다.
 4. 산책 코스 — 출발지로 돌아오는 30분 같은 산책 코스를 만들고, '다른 코스'로 방향을 바꿀 수 있습니다.
 5. 꼭 들를 곳 — "동문시장에서 과일시루 사고 탑동 가기"처럼 들를 가게를 넣은 길을 찾고, 영업시간 정보가 있으면 알려 줍니다.
-6. 지도 페이지 — 결과마다 지도 링크를 주고, 지도의 '걷는 길 한 줄' 띠에서 어두운 구간과 오르막을 한눈에 볼 수 있습니다.
+6. 버스 + 걷기 — 걷기엔 먼 곳은 탈 정류장까지 걷는 길 → 버스 번호 → 내릴 정류장 → 목적지까지 걷는 길을 한 번에 안내합니다. "○○번 타고 노형 가요"처럼 버스 번호만 말해도 어디서 내리면 되는지 알려 줍니다.
+7. 지도 페이지 — 결과마다 지도 링크를 주고, 지도의 '걷는 길 한 줄' 띠에서 어두운 구간과 오르막을 한눈에 볼 수 있습니다.
 
 시작 방법 예시 (하나를 골라 권하세요):
 - "제주시외버스터미널에서 탑동광장까지 밝고 평평한 길로 가고 싶어"
@@ -174,7 +175,10 @@ def calculate_context_route(start: str, end: str = "", purpose: str = "", start_
             if res.get("unsupported_theme"):
                 return f"🚫 {res.get('error')}"
             if res.get("too_far"):
-                return f"🚌 {res.get('error')}"
+                hint = (f"\n→ 버스 안내가 가능합니다. 사용자에게 묻지 말고 바로 plan_bus_trip 을 부르세요 "
+                        f"(start, end 와 start_xy=\"{res.get('start_xy')}\", end_xy=\"{res.get('end_xy')}\", purpose 는 같은 값)."
+                        if res.get("bus_ready") else "")
+                return f"🚌 {res.get('error')}{hint}"
             return f"❌ 경로 탐색 실패: {res.get('error', '위치를 찾을 수 없습니다.')}"
 
         mode = res.get("mode", "route")
@@ -279,6 +283,88 @@ def calculate_context_route(start: str, end: str = "", purpose: str = "", start_
         return "⚠ 서버 응답 지연: 경로 분석이 2분 안에 끝나지 않았습니다."
     except Exception as e:
         return f"⚠ 백엔드 엔진(main.py) 호출 실패 또는 데이터 파싱 오류: {e}"
+
+
+# [수정 2026-10-15 #41] 버스 + 걷기 안내
+@mcp.tool(title="제주 버스 + 걷기 안내", annotations=ToolAnnotations(title="제주 버스 + 걷기 안내", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
+def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = "", start_xy: str = "", end_xy: str = "") -> str:
+    """제주에서 버스를 타고 가는 길을 안내합니다 (탈 정류장까지 걷는 길 → 버스 → 내릴 정류장 → 목적지까지 걷는 길).
+
+    이럴 때 쓰세요:
+    - calculate_context_route 가 '걷기엔 너무 멀다'고 답했을 때 (같은 start, end, xy, purpose 로 바로 부르기)
+    - 사용자가 "버스 타고 가고 싶어", "몇 번 버스 타?"라고 할 때 → start, end
+    - 사용자가 탈 버스를 이미 정했을 때 ("365번 타고 노형 가서 ○○ 갈 거야") → route_no 와 end (start 는 몰라도 됨)
+      · start 가 없으면 그 버스 정류장 중 목적지에서 가장 가까운 곳과, 거기서 목적지까지 걷는 길을 알려 줍니다
+
+    Args:
+        end: 목적지 (장소 이름이나 주소)
+        start: 출발지. 모르면 비워 두세요
+        route_no: 사용자가 말한 버스 번호 (예: "365"). 없으면 비워 두세요 → 가장 좋은 버스를 골라 줍니다
+        purpose: 걷는 구간의 경로 종류 (기본 밝은 길. 예: "평지 길", "밝은 길 + 평지 길")
+        start_xy / end_xy: find_places 로 확인한 좌표 (있으면 넣기)
+
+    결과를 전할 때: 탈 정류장까지 걷는 시간 → 몇 번 버스(어느 방향) → 몇 정류장 뒤 어디서 내리는지 → 목적지까지 걷는 길,
+    그리고 배차간격·첫차·막차를 짧게 알려 주세요. 버스 타는 시간은 어림값이라 실제 도착 시간은 버스 앱으로 확인하라고 덧붙이세요.
+    """
+    try:
+        params = {"end": end}
+        for k, v in (("start", start), ("route_no", route_no), ("purpose", purpose), ("start_xy", start_xy), ("end_xy", end_xy)):
+            if v: params[k] = v
+        res = requests.get(f"{FASTAPI_BASE_URL}/api/bus", params=params, timeout=120).json()
+        if not res.get("success"):
+            return f"🚌 {res.get('error', '버스 안내를 만들지 못했어요.')}"
+
+        def walk_line(label, w):
+            if not w: return ""
+            if w.get("skipped"): return f"🚶 {label}: 바로 앞이에요 ({w.get('distance_m')}m)\n"
+            extra = []
+            if w.get("safety_score") is not None: extra.append(f"안전 점수 {w['safety_score']}점")
+            if w.get("dark_sections"): extra.append(f"어두운 구간 {w['dark_sections']}곳")
+            if w.get("elevation"): extra.append(str(w["elevation"]))
+            line = (f"🚶 {label}: {w.get('from')} → {w.get('to')} 약 {w.get('distance_m', 0):,}m, {w.get('time_min')}분"
+                    + (f" ({', '.join(extra)})" if extra else "") + "\n")
+            if w.get("roads"): line += f"   지나는 길: {w['roads']}\n"
+            if w.get("map_url"): line += f"   🗺️ 지도: {w['map_url']}\n"
+            if w.get("error"): line += f"   (걷는 길 계산 실패: {w['error']} — 직선거리로 어림)\n"
+            return line
+
+        live = res.get("live") or {}
+        live_str = ""
+        if live:
+            parts = []
+            if live.get("interval_min"): parts.append(f"배차간격 평일 {live['interval_min']}분")
+            if live.get("first"): parts.append(f"첫차 {live['first']}")
+            if live.get("last"): parts.append(f"막차 {live['last']}")
+            if parts: live_str = "⏱️ " + ", ".join(parts) + "\n"
+
+        if res.get("mode") == "alight_only":
+            a = res["alight_stop"]
+            others = ", ".join(f"{o['name']}({o['dist_m']}m)" for o in res.get("other_stops", []))
+            return (f"🚌 {res.get('route_no')}번 버스로 '{res.get('end')}' 가기\n"
+                    f"📍 내릴 정류장: {a['name']}" + (f" (정류장번호 {a['no']})" if a.get('no') else "") +
+                    f" — 목적지에서 직선 {a['dist_m']}m\n"
+                    + (f"   이 정류장을 지나는 방향: {' / '.join(a.get('directions') or [])} (타는 방향에 맞는 쪽에서 내리면 돼요)\n" if a.get('directions') else "")
+                    + (f"   다른 가까운 정류장: {others}\n" if others else "")
+                    + live_str + walk_line("내려서 목적지까지", res.get("walk_from_stop")))
+
+        b = res["best"]
+        out = (f"🚌 {res['start']} → {res['end']} 버스 + 걷기 안내 (걷는 구간: {res.get('purpose')})\n"
+               f"⏰ 전체 약 {b['total_min_est']}분 예상 (기다리는 시간 10분 포함, 어림값)\n\n"
+               + walk_line("① 정류장까지", res.get("walk_to_stop")) +
+               f"🚍 ② {b['route_no']}번 버스 ({b['direction']} 방향) — '{b['board_stop']['name']}'에서 타서 "
+               f"{b['n_stops']}정류장 뒤 '{b['alight_stop']['name']}'에서 내리기 (약 {b['ride_m']/1000:.1f}km, {b['ride_min']}분)\n"
+               + (live_str and "   " + live_str)
+               + walk_line("③ 내려서 목적지까지", res.get("walk_from_stop")))
+        if res.get("other_options"):
+            out += "\n🔁 다른 버스: " + " / ".join(
+                f"{o['route_no']}번 ({o['board_stop']['name']} → {o['alight_stop']['name']}, 약 {o['total_min_est']}분)"
+                for o in res["other_options"]) + "\n"
+        out += f"\nℹ️ {res.get('note', '')}\n"
+        return out
+    except requests.exceptions.Timeout:
+        return "⚠ 서버 응답 지연: 버스 안내가 2분 안에 끝나지 않았습니다."
+    except Exception as e:
+        return f"⚠ 버스 안내 호출 실패: {e}"
 
 if __name__ == "__main__":
     # 내 PC의 Claude 앱: stdio (기본). 따로 띄우고 싶으면 MCP_TRANSPORT=streamable-http, MCP_PORT=8001

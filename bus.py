@@ -1,0 +1,270 @@
+# -*- coding: utf-8 -*-
+"""
+[2026-10-15 #41] 제주 버스 노선 자료 (국토교통부 TAGO 버스노선정보 오픈API)
+
+  - 서버가 켜질 때 제주 전체 노선과 '노선마다 지나가는 정류소(순서·좌표)'를 한 번 받아서 기억해 둠
+    (받은 자료는 bus_cache.json 에 저장해 두고 3일 동안 다시 씀 → 하루 호출 한도 10,000번을 아낌)
+  - 이용허락범위 제한 없음 (공공데이터포털) 이라 저장해서 써도 됨
+  - 키: 환경변수 TAGO_API_KEY (공공데이터포털 '일반 인증키')
+"""
+import os, json, math, time, threading
+import numpy as np
+import requests
+from requests.adapters import HTTPAdapter
+from scipy.spatial import cKDTree
+
+BASE = "https://apis.data.go.kr/1613000/BusRouteInfoInqireService"
+CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bus_cache.json")
+CACHE_DAYS = 3
+BUS_SPEED_KMH = 20.0          # 정류장 정차 포함 평균 속도(대략)
+NEAR_STOP_M = (500, 900)      # 출발지·목적지에서 이 거리 안의 정류장을 찾아봄 (없으면 더 넓게)
+
+_http = requests.Session()
+_http.mount("https://", HTTPAdapter(pool_connections=4, pool_maxsize=16))
+_lock = threading.Lock()
+BUS = {"ready": False, "error": None, "loading": False}
+
+
+def _key():
+    return os.environ.get("TAGO_API_KEY", "").strip()
+
+
+def _items(js):
+    """TAGO 응답에서 목록 꺼내기 (1건이면 dict, 없으면 '' 로 오는 경우도 처리)"""
+    body = (js.get("response") or {}).get("body") or {}
+    items = body.get("items") or {}
+    it = items.get("item") if isinstance(items, dict) else None
+    if it is None: return [], int(body.get("totalCount") or 0)
+    return (it if isinstance(it, list) else [it]), int(body.get("totalCount") or 0)
+
+
+def _get(op, **params):
+    params.update(serviceKey=_key(), _type="json")
+    r = _http.get(f"{BASE}/{op}", params=params, timeout=15)
+    try:
+        js = r.json()
+    except ValueError:
+        raise RuntimeError(f"TAGO 응답을 읽지 못했어요 ({r.status_code}): {r.text[:150]}")
+    head = (js.get("response") or {}).get("header") or {}
+    if head and str(head.get("resultCode")) not in ("00", "0"):
+        raise RuntimeError(f"TAGO 오류 {head.get('resultCode')}: {head.get('resultMsg')}")
+    return js
+
+
+def _get_all(op, **params):
+    out, page = [], 1
+    while True:
+        items, total = _items(_get(op, numOfRows=1000, pageNo=page, **params))
+        out += items
+        if not items or len(out) >= total: return out
+        page += 1
+
+
+def _jeju_city_code():
+    try:
+        for c in _get_all("getCtyCodeList"):
+            if "제주" in str(c.get("cityname", "")):
+                return int(c["citycode"])
+    except Exception:
+        pass
+    return 39
+
+
+def _download():
+    city = _jeju_city_code()
+    routes = {}
+    try:
+        for r in _get_all("getRouteNoList", cityCode=city):
+            routes[r["routeid"]] = r
+    except Exception:
+        pass
+    if not routes:      # 번호 없이 전체 목록이 안 오면, 숫자 한 글자씩으로 찾아서 합침
+        for d in "0123456789":
+            try:
+                for r in _get_all("getRouteNoList", cityCode=city, routeNo=d):
+                    routes[r["routeid"]] = r
+            except Exception:
+                continue
+    if not routes:
+        raise RuntimeError("제주 버스 노선 목록을 받지 못했어요")
+
+    def stops_of(rid):
+        try:
+            return rid, _get_all("getRouteAcctoThrghSttnList", cityCode=city, routeId=rid)
+        except Exception:
+            return rid, []
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        got = dict(ex.map(stops_of, list(routes)))
+    data = {"city": city, "saved": time.time(), "routes": []}
+    for rid, r in routes.items():
+        seq = []
+        for s in got.get(rid, []):
+            try:
+                seq.append({"id": str(s.get("nodeid")), "name": str(s.get("nodenm") or "").strip(),
+                            "no": str(s.get("nodeno") or ""), "ord": int(s.get("nodeord") or 0),
+                            "lat": float(s.get("gpslati")), "lng": float(s.get("gpslong")),
+                            "ud": str(s.get("updowncd") if s.get("updowncd") is not None else "")})
+            except (TypeError, ValueError):
+                continue
+        seq.sort(key=lambda s: s["ord"])
+        if len(seq) >= 2:
+            data["routes"].append({"id": rid, "no": str(r.get("routeno") or "").strip(), "type": r.get("routetp"),
+                                   "start": r.get("startnodenm"), "end": r.get("endnodenm"), "stops": seq})
+    return data
+
+
+def _build(data):
+    stops, routes = {}, []
+    for r in data["routes"]:
+        for s in r["stops"]:
+            stops.setdefault(s["id"], {"id": s["id"], "name": s["name"], "no": s["no"], "lat": s["lat"], "lng": s["lng"]})
+        routes.append(r)
+    ids = list(stops)
+    lat0 = 33.38
+    xy = np.array([[stops[i]["lat"] * 111195.0, stops[i]["lng"] * 111195.0 * math.cos(math.radians(lat0))] for i in ids])
+    # 정류장 → (노선 번호(인덱스), 그 노선에서의 순서 위치) 목록
+    at = {}
+    for ri, r in enumerate(routes):
+        for pos, s in enumerate(r["stops"]):
+            at.setdefault(s["id"], []).append((ri, pos))
+    BUS.update(ready=True, error=None, city=data["city"], saved=data["saved"], routes=routes, stops=stops,
+               ids=ids, tree=cKDTree(xy), at=at, lat0=lat0)
+    print(f"🚌 [버스] 제주 버스 노선 {len(routes)}개, 정류장 {len(stops)}곳 불러옴 (TAGO)")
+
+
+def load(background=True):
+    """서버 시작 때 부름. 키가 없으면 버스 기능만 꺼짐"""
+    if not _key():
+        BUS.update(ready=False, error="TAGO_API_KEY 가 없어서 버스 안내 기능은 꺼져 있어요")
+        print(f"ℹ️ [버스] {BUS['error']}")
+        return
+
+    def work():
+        with _lock:
+            if BUS.get("loading"): return
+            BUS["loading"] = True
+        try:
+            data = None
+            if os.path.exists(CACHE_FILE):
+                try:
+                    with open(CACHE_FILE, encoding="utf-8") as f:
+                        data = json.load(f)
+                    if time.time() - data.get("saved", 0) > CACHE_DAYS * 86400 or not data.get("routes"):
+                        data = None
+                except Exception:
+                    data = None
+            if data is None:
+                print("🚌 [버스] TAGO 에서 제주 버스 노선을 받는 중...")
+                data = _download()
+                try:
+                    with open(CACHE_FILE, "w", encoding="utf-8") as f:
+                        json.dump(data, f, ensure_ascii=False)
+                except OSError:
+                    pass
+            _build(data)
+        except Exception as e:
+            BUS.update(ready=False, error=f"버스 노선을 불러오지 못했어요: {e}")
+            print(f"⚠️ [버스] {BUS['error']}")
+        finally:
+            BUS["loading"] = False
+    if background:
+        threading.Thread(target=work, daemon=True).start()
+    else:
+        work()
+
+
+def status():
+    if BUS.get("ready"):
+        return {"ready": True, "routes": len(BUS["routes"]), "stops": len(BUS["stops"]),
+                "saved": time.strftime("%Y-%m-%d %H:%M", time.localtime(BUS["saved"]))}
+    return {"ready": False, "loading": bool(BUS.get("loading")), "error": BUS.get("error")}
+
+
+# ── 계산 ──
+def _dist(a_lat, a_lng, b_lat, b_lng):
+    dy = (a_lat - b_lat) * 111195.0
+    dx = (a_lng - b_lng) * 111195.0 * math.cos(math.radians((a_lat + b_lat) / 2))
+    return math.hypot(dx, dy)
+
+
+def _near(lat, lng, radius):
+    p = [lat * 111195.0, lng * 111195.0 * math.cos(math.radians(BUS["lat0"]))]
+    out = []
+    for i in BUS["tree"].query_ball_point(p, r=radius):
+        s = BUS["stops"][BUS["ids"][i]]
+        out.append((s["id"], _dist(lat, lng, s["lat"], s["lng"])))
+    return sorted(out, key=lambda x: x[1])
+
+
+def _ride_m(route, a, b):
+    st = route["stops"]
+    return sum(_dist(st[i]["lat"], st[i]["lng"], st[i + 1]["lat"], st[i + 1]["lng"]) for i in range(a, b)) * 1.15
+
+
+def _norm_no(x):
+    return str(x or "").replace("번", "").replace(" ", "").strip()
+
+
+def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
+    """출발지 → (걸어서) 탈 정류장 → 버스 → 내릴 정류장 → (걸어서) 목적지. 환승 없는 경우만.
+    route_no 를 주면 그 번호 버스만 봄. 반환: 좋은 순서대로 안을 최대 max_options개"""
+    if not BUS.get("ready"): return []
+    want = _norm_no(route_no) if route_no else None
+    best = {}
+    for radius in NEAR_STOP_M:
+        near_s, near_e = _near(s_lat, s_lng, radius), _near(e_lat, e_lng, radius)
+        if not near_s or not near_e: continue
+        e_walk = dict(near_e)
+        for sid, w1 in near_s:
+            for ri, pa in BUS["at"].get(sid, []):
+                r = BUS["routes"][ri]
+                if want and _norm_no(r["no"]) != want: continue
+                for pb, s2 in enumerate(r["stops"][pa + 1:], pa + 1):
+                    w2 = e_walk.get(s2["id"])
+                    if w2 is None: continue
+                    ride = _ride_m(r, pa, pb)
+                    # 걷는 시간(분속 67m) + 타고 가는 시간 + 기다림(대략 10분)
+                    cost = (w1 + w2) / 67.0 + ride / (BUS_SPEED_KMH * 1000 / 60) + 10.0
+                    key = r["no"]
+                    if key not in best or cost < best[key]["cost"]:
+                        best[key] = {"cost": cost, "route": r, "board": r["stops"][pa], "alight": s2,
+                                     "n_stops": pb - pa, "walk1_m": int(w1), "walk2_m": int(w2), "ride_m": int(ride)}
+        if best: break
+    opts = sorted(best.values(), key=lambda o: o["cost"])[:max_options]
+    for o in opts:
+        o["ride_min"] = max(1, int(round(o["ride_m"] / (BUS_SPEED_KMH * 1000 / 60))))
+    return opts
+
+
+def stops_of_route_near(route_no, lat, lng, k=3):
+    """'○○번 타고 노형 가요' → 그 번호 버스 정류장 중 목적지에서 가까운 곳
+    (같은 이름 정류장은 길 건너편 방향까지 하나로 묶고, 지나는 방향을 모두 적음)"""
+    if not BUS.get("ready"): return []
+    want = _norm_no(route_no)
+    by_name = {}
+    for r in BUS["routes"]:
+        if _norm_no(r["no"]) != want: continue
+        for s in r["stops"]:
+            d = int(_dist(lat, lng, s["lat"], s["lng"]))
+            cur = by_name.get(s["name"])
+            dirn = f"{r.get('start')} → {r.get('end')}"
+            if cur is None or d < cur["dist_m"]:
+                by_name[s["name"]] = {**s, "route": r, "dist_m": d,
+                                      "directions": sorted(set((cur or {}).get("directions", [])) | {dirn})}
+            else:
+                cur["directions"] = sorted(set(cur["directions"]) | {dirn})
+    return sorted(by_name.values(), key=lambda s: s["dist_m"])[:k]
+
+
+def route_numbers():
+    return sorted({r["no"] for r in BUS.get("routes", [])}) if BUS.get("ready") else []
+
+
+def route_live_info(route_id):
+    """노선의 첫차·막차·배차간격 (그때그때 TAGO 에 물어봄)"""
+    try:
+        items, _ = _items(_get("getRouteInfoIem", cityCode=BUS.get("city", 39), routeId=route_id))
+        return items[0] if items else {}
+    except Exception:
+        return {}

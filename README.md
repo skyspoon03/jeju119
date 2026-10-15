@@ -46,6 +46,7 @@ short_description: 가로등·안전시설·높낮이로 고른 제주 걷기 �
 | `PUBLIC_BASE_URL` | 서버 주소 (예: `https://jeju119.example.com`) — 지도 링크에 쓰여요 |
 | `MCP_HTTP` | `1` (PlayMCP용 `/mcp` 열기) |
 | `TMAP_DAILY_LIMIT` | `900` (티맵 무료 한도 보호) |
+| `TAGO_API_KEY` | 국토교통부 TAGO 버스노선정보 '일반 인증키' (버스 + 걷기 안내용, 없으면 그 기능만 꺼짐) |
 
 올린 뒤에는 카카오 개발자 사이트 → 플랫폼 → Web → **사이트 도메인**에 서버 주소를 추가해야 지도가 떠요.
 
