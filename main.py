@@ -3,6 +3,10 @@ import math
 import sys
 import re
 import requests
+from requests.adapters import HTTPAdapter
+# [수정 2026-10-15 #40] 카카오·티맵 연결을 매번 새로 만들지 않고 다시 씀 (해외 서버에서 특히 빨라짐)
+_HTTP = requests.Session()
+_HTTP.mount("https://", HTTPAdapter(pool_connections=8, pool_maxsize=64))
 import urllib.parse
 import pandas as pd
 import numpy as np
@@ -281,7 +285,7 @@ def clean_kakao_address_candidates(raw_text):
 
 def _kakao_search(url, headers, query):
     try:
-        res = requests.get(url, headers=headers, params={"query": query, "size": 15}, timeout=5)
+        res = _HTTP.get(url, headers=headers, params={"query": query, "size": 15}, timeout=5)
         return res.json().get('documents', []) if res.status_code == 200 else []
     except Exception:
         return []
@@ -871,7 +875,7 @@ def fetch_tmap_pedestrian_route_advanced(s_lat, s_lng, e_lat, e_lng, search_opti
         return None, 0, 0, [], []
     try:
         with _TMAP_SLOTS:      # 한 번에 너무 많이 보내지 않게 (동시에 최대 TMAP_CONCURRENCY개)
-            res = requests.post(url, headers=headers, data=payload, timeout=7).json()
+            res = _HTTP.post(url, headers=headers, data=payload, timeout=7).json()
         if "features" not in res:
             # [수정 2026-10-14 #3] Tmap이 알려준 실제 실패 이유를 저장 (예: 거리 초과, 키 오류)
             err = res.get("error") if isinstance(res, dict) else None
@@ -978,7 +982,7 @@ def _kakao_address_lookup(query):
     tries = [base] if base.startswith("제주") else [f"제주특별자치도 제주시 {base}", f"제주특별자치도 서귀포시 {base}", f"제주 {base}", base]
     for q in tries:
         try:
-            res = requests.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": q}, timeout=3).json()
+            res = _HTTP.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": q}, timeout=3).json()
         except Exception:
             continue
         for doc in res.get('documents') or []:
@@ -991,7 +995,7 @@ def _kakao_address_lookup(query):
 def _kakao_keyword_lookup(query):
     url = "https://dapi.kakao.com/v2/local/search/keyword.json"
     try:
-        res = requests.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": f"제주 {query}"}, timeout=3).json()
+        res = _HTTP.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": f"제주 {query}"}, timeout=3).json()
     except Exception:
         return None, None
     docs = res.get('documents') or []
@@ -1019,7 +1023,7 @@ def search_place_candidates(query: str, limit: int = 4):
         if hit: add(hit["name"], hit["name"], "주소", hit["lat"], hit["lng"])
     try:
         url = "https://dapi.kakao.com/v2/local/search/keyword.json"
-        res = requests.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": f"제주 {query}", "size": 10}, timeout=3).json()
+        res = _HTTP.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": f"제주 {query}", "size": 10}, timeout=3).json()
         for d in res.get('documents') or []:
             add(d.get('place_name'), d.get('road_address_name') or d.get('address_name'),
                 (d.get('category_name') or '').split('>')[-1].strip(), float(d['y']), float(d['x']))
@@ -1358,7 +1362,7 @@ def _tmap_poi_search(word, lat, lng, radius_km=1, count=200):
               "radius": int(max(1, min(33, radius_km))), "count": count,
               "reqCoordType": "WGS84GEO", "resCoordType": "WGS84GEO"}
     try:
-        res = requests.get(url, headers={"appKey": TMAP_API_KEY}, params=params, timeout=4)
+        res = _HTTP.get(url, headers={"appKey": TMAP_API_KEY}, params=params, timeout=4)
         if res.status_code == 204:          # 결과 없음
             return [], True
         if res.status_code != 200:
@@ -1387,7 +1391,7 @@ def _kakao_keyword_wide(word, lat, lng, radius_m=PROBE_RADIUS_M):
     out = []
     for page in (1, 2, 3):
         try:
-            res = requests.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"},
+            res = _HTTP.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"},
                                params={"query": word, "x": str(lng), "y": str(lat), "radius": radius_m, "size": 15,
                                        "page": page, "sort": "distance"}, timeout=3)
             if res.status_code != 200: break
@@ -1482,7 +1486,7 @@ def fetch_kakao_poi_worker(lat, lng, radius_m, rule):
         docs, is_end = [], True
         for page in (1, 2, 3):
             params["page"] = page
-            res = requests.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params=params, timeout=3)
+            res = _HTTP.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params=params, timeout=3)
             if res.status_code != 200:
                 if page == 1: return ([], False, False)
                 break
@@ -1942,7 +1946,7 @@ def tmap_poi_hours(name, lat, lng):
         items = [p for p in items if p.get("poi_id")]
         if not items: return None, []
         items.sort(key=lambda p: haversine_distance(lat, lng, p["lat"], p["lng"]))
-        res = requests.get(f"https://apis.openapi.sk.com/tmap/pois/{items[0]['poi_id']}",
+        res = _HTTP.get(f"https://apis.openapi.sk.com/tmap/pois/{items[0]['poi_id']}",
                            headers={"appKey": TMAP_API_KEY}, params={"version": 1, "resCoordType": "WGS84GEO"}, timeout=4)
         if res.status_code != 200: return None, []
         info = (res.json() or {}).get("poiDetailInfo") or {}
