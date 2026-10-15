@@ -2137,6 +2137,7 @@ def _evaluate(cands, theme):
     else:
         (poi_pool, pool_lower), (safety_pool, _) = _parallel([lambda: build_poi_pool(polys, theme),
                                                               lambda: build_poi_pool(polys, "안심")])
+    _mark("후보 평가-주변 장소 모으기")
     out = []
     for c in cands:
         poly, dist = c["poly"], c["dist"]
