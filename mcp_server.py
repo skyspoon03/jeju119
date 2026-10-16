@@ -243,7 +243,7 @@ def calculate_context_route(start: str, end: str = "", purpose: str = "", start_
             # 여러 조건을 섞었으면 '장소' 조건만 이름으로 씀 (예: '카페가 많은 길 + 평지 길' → '카페')
             parts = [x.strip() for x in str(theme).split('+')]
             part = next((x for x in parts if '많은 길' in x or '바닷가' in x), parts[0])
-            label = part.replace('이 많은 길', '').replace('가 많은 길', '').replace(' 길', '')
+            label = part.replace('이(가) 많은 길', '').replace('이 많은 길', '').replace('가 많은 길', '').replace(' 길', '')
             places_block = f"\n🏪 길 주변 {label} 장소 ({rec.get('active_poi_count_total', 0)}곳, 일부만 표시):\n{sample_str}\n"
             src = res.get("place_source")
             if src:

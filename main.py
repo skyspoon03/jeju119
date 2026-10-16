@@ -1172,17 +1172,21 @@ def _strip_theme_words(purpose):
     p = re.sub(r'(이|가)?많은$', '', p)
     return p
 
+def _has_batchim(word):
+    """마지막 글자에 받침이 있나 (한글·숫자·영어 끝 글자까지 처리, 예: GS25 → '오' → 받침 없음)"""
+    ch = str(word or '').strip()[-1:] or ''
+    if '가' <= ch <= '힣': return (ord(ch) - 0xAC00) % 28 != 0
+    if ch.isdigit(): return ch in "013678"          # 영·일·삼·육·칠·팔 = 받침 있음
+    if ch.isalpha(): return ch.lower() in "lmnr"    # 엘·엠·엔·알
+    return None
+
 def _josa_iga(word):
-    ch = word[-1] if word else ''
-    if '가' <= ch <= '힣':
-        return '이' if (ord(ch) - 0xAC00) % 28 else '가'
-    return '이(가)'
+    b = _has_batchim(word)
+    return '이(가)' if b is None else ('이' if b else '가')
 
 def _josa_eulreul(word):
-    ch = word[-1] if word else ''
-    if '가' <= ch <= '힣':
-        return '을' if (ord(ch) - 0xAC00) % 28 else '를'
-    return '을(를)'
+    b = _has_batchim(word)
+    return '을(를)' if b is None else ('을' if b else '를')
 
 def resolve_theme(purpose):
     """반환: (내부 테마 키, 화면 표시 이름, 오류 dict 또는 None)"""
