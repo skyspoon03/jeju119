@@ -2389,6 +2389,35 @@ def _road_of(addr):
     return None
 
 
+LANDMARK_CODES = (("PO3", 1.0), ("SC4", 1.1), ("AT4", 1.0), ("HP8", 1.3))   # 공공기관, 학교, 관광명소, 병원
+LANDMARK_SKIP = ("주차장", "화장실", "ATM", "정류장", "출장소", "분소", "민원", "무인", "자동화기기", "충전소", "창고")
+
+
+def _landmarks_near(lat, lng, radius=300):
+    """사람들이 아는 기준점(시청·학교·법원·사거리 등)을 가까운 순으로"""
+    url_c = "https://dapi.kakao.com/v2/local/search/category.json"
+    url_k = "https://dapi.kakao.com/v2/local/search/keyword.json"
+    hdr = {"Authorization": f"KakaoAK {KAKAO_API_KEY}"}
+    def cat(code, w):
+        try:
+            docs = _HTTP.get(url_c, headers=hdr, params={"category_group_code": code, "x": lng, "y": lat, "radius": radius,
+                                                        "sort": "distance", "size": 5}, timeout=3).json().get("documents", [])
+        except Exception:
+            return []
+        return [(int(d.get("distance") or 9999) * w, d.get("place_name")) for d in docs]
+    def cross():
+        try:
+            docs = _HTTP.get(url_k, headers=hdr, params={"query": "사거리", "x": lng, "y": lat, "radius": radius,
+                                                        "sort": "distance", "size": 5}, timeout=3).json().get("documents", [])
+        except Exception:
+            return []
+        return [(int(d.get("distance") or 9999) * 0.9, d.get("place_name")) for d in docs
+                if any(w in (d.get("category_name") or "") + (d.get("place_name") or "") for w in ("교차로", "사거리", "로터리", "오거리"))]
+    got = _parallel([(lambda c=c, w=w: cat(c, w)) for c, w in LANDMARK_CODES] + [cross])
+    out = sorted((x for lst in got for x in lst if x[1] and not any(k in x[1] for k in LANDMARK_SKIP)), key=lambda x: x[0])
+    return [nm for _, nm in out]
+
+
 def _how_to_get(s_lat, s_lng, lat, lng):
     d = haversine_distance(s_lat, s_lng, lat, lng)
     if d <= SUGGEST_WALK_M:
@@ -2431,18 +2460,29 @@ def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3):
         if counts[i] < 5 or len(picked) >= k: break
         if all(np.hypot(*(xy[i] - xy[j])) >= 500 for j in picked):
             picked.append(i)
-    out = []
-    for i in picked:
+    out, used = [], set()
+    marks = _parallel([(lambda j=i: _landmarks_near(*[float(v) for v in
+                         (np.mean([p["lat"] for p in [items[m] for m in tree.query_ball_point(xy[j], r=200)]]),
+                          np.mean([p["lng"] for p in [items[m] for m in tree.query_ball_point(xy[j], r=200)]]))]))
+                       for i in picked])
+    for i, mk in zip(picked, marks):
         mem = [items[m] for m in tree.query_ball_point(xy[i], r=200)]
         lat = float(np.mean([p["lat"] for p in mem])); lng = float(np.mean([p["lng"] for p in mem]))
         roads = Counter(r for r in (_road_of(p.get("address")) for p in mem) if r)
         kinds = Counter(p.get("category") for p in mem if p.get("category"))
         road = roads.most_common(1)[0][0] if roads else None
         mem.sort(key=lambda p: haversine_distance(lat, lng, p["lat"], p["lng"]))
-        nm = f"{road} 일대" if road else f"{mem[0]['name']} 주변"
-        if any(o["name"].startswith(nm) for o in out):      # 같은 길 이름이 또 나오면 근처 가게 이름으로 구분
-            nm = f"{nm} ({mem[0]['name']} 근처)"
-        out.append({"name": nm, "road": road,
+        # [수정 2026-10-16] 이름은 '가까운 기준점' 위주로 (예: '제주시청 근처'). 도로명은 길어서 헷갈림
+        #  (제주 '중앙로'는 원도심에서 법원 쪽까지 이어져서, 시청 뒤 골목도 '중앙로 일대'로 나왔었음)
+        land = next((m for m in mk if m not in used), None)
+        if land:
+            used.add(land)
+            nm = f"{land} 근처"
+        else:
+            nm = f"{road} 일대" if road else f"{mem[0]['name']} 주변"
+            if any(o["name"].startswith(nm) for o in out):      # 같은 길 이름이 또 나오면 근처 가게 이름으로 구분
+                nm = f"{nm} ({mem[0]['name']} 근처)"
+        out.append({"name": nm, "road": road, "landmark": land,
                     "lat": lat, "lng": lng, "count_200m": len(mem),
                     "kinds": [f"{k}({v})" for k, v in kinds.most_common(3)],
                     "examples": [p["name"] for p in mem[:4]]})
@@ -2476,7 +2516,8 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
             streets, total = _food_streets(c_lat, c_lng, R, code=("FD6" if kind == "음식점" else "CE7"))
             for s in streets:
                 cands.append({**s, "type": f"{kind} 거리",
-                              "why": f"반경 200m 안에 {kind} {s['count_200m']}곳이 모여 있어요 ({', '.join(s['kinds'])})"})
+                              "why": f"반경 200m 안에 {kind} {s['count_200m']}곳이 모여 있어요 ({', '.join(s['kinds'])})"
+                                     + (f" · 주소상 {s['road']}" if s.get("landmark") and s.get("road") else "")})
             if not cands:
                 note = f"이 근처(반경 {R / 1000:.1f}km)에는 {kind}이 몰려 있는 거리가 없어요 (전체 {total}곳)."
             else:
