@@ -2239,7 +2239,7 @@ def _walk_leg(request, a, b, purpose):
     if d < 60:
         return {"from": a["name"], "to": b["name"], "distance_m": int(d), "time_min": 1, "skipped": True,
                 "note": "바로 앞이에요"}
-    r = _navigate_impl(request, a["name"], b["name"], purpose or "밝은 길",
+    r = _navigate_impl(request, a["name"], b["name"], purpose or "빠른 길",
                        f"{a['lat']:.6f},{a['lng']:.6f}", f"{b['lat']:.6f},{b['lng']:.6f}",
                        None, None, None, None, 0, None, 0)
     if not r.get("success"):
@@ -2329,7 +2329,7 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
                               {"name": e_info["name"], "lat": e_info["lat"], "lng": e_info["lng"]}, purpose),
             lambda: _bus_live(best["route"]["id"])])
         return {"success": True, "mode": "bus", "start": s_info["name"], "end": e_info["name"],
-                "purpose": purpose or "밝은 길", "best": _bus_option_brief(best), "live": legs[2],
+                "purpose": purpose or "빠른 길", "purpose_chosen": bool(purpose), "best": _bus_option_brief(best), "live": legs[2],
                 "walk_to_stop": legs[0], "walk_from_stop": legs[1],
                 "other_options": [_bus_option_brief(o) for o in opts[1:]],
                 "note": "버스 타는 시간은 거리로 어림한 값이에요 (실제 도착 시간은 버스 정보 앱으로 확인).",

@@ -98,7 +98,10 @@ def find_places(start: str, end: str = "", stops: str = "") -> str:
     else: parts.append("도착지: 없음 → 출발지로 돌아오는 산책 코스로 안내하면 됩니다.")
     for i, st in enumerate(res.get("stops", []) or [], 1):
         parts.append(block(f"들를 곳 {i}", st))
-    return "\n\n".join(parts) + "\n\n→ 1번 후보로 진행할지 경로 종류(와 산책 시간)를 함께 한 번에 가볍게 물어보세요."
+    return ("\n\n".join(parts) + "\n\n→ 1번 후보로 진행할지와 함께, 경로 종류를 아래 목록 그대로 보여 주고 고르게 하세요 (산책이면 시간도):\n"
+            "   " + THEME_LIST + "\n   (여러 개 함께 골라도 돼요. 예: 밝은 길 + 카페가 많은 길)\n"
+            "⚠️ 사용자가 고르기 전에는 calculate_context_route 를 부르지 마세요. 밤이라서 밝은 길, 가까워서 빠른 길처럼 "
+            "AI가 마음대로 정하지 마세요. 사용자가 처음부터 경로 종류를 말했다면 묻지 않아도 됩니다.")
 
 
 # [수정 2026-10-14 #6 / 2026-10-15] 도구 설명에 사용 순서를 적음. AI는 이 설명을 읽고 그 순서대로 사용자와 대화함
@@ -112,6 +115,8 @@ def calculate_context_route(start: str, end: str = "", purpose: str = "", start_
     사용 순서:
     1. 먼저 find_places 로 장소 후보를 확인하고, 위치 확인과 경로 종류를 한 메시지로 물어보세요.
        선택지: 빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 옷가게가 많은 길 / 음식점이 많은 길 / 관광지가 많은 길 / 카페가 많은 길 / 그 외(직접 말하기)
+    ⚠️ purpose(경로 종류)는 사용자가 직접 말하거나 고른 것만 넣으세요. 시간대(밤)·거리·상황을 보고 AI가 마음대로
+       '밝은 길', '빠른 길'로 정하지 마세요. 아직 안 골랐다면 선택지 목록을 보여 주고 먼저 물어보세요.
     2. 이 도구를 부르는 방법:
        - 일반 길안내: start, end, purpose 와 확인된 start_xy / end_xy
        - 산책(같은 곳으로 돌아오기, "30분 산책", "한 바퀴"): end 는 비우고 minutes 에 걸을 시간(분, 기본 30)을 넣으세요
@@ -318,7 +323,8 @@ def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = 
         end: 목적지 (장소 이름이나 주소)
         start: 출발지. 모르면 비워 두세요
         route_no: 사용자가 말한 버스 번호 (예: "365"). 없으면 비워 두세요 → 가장 좋은 버스를 골라 줍니다
-        purpose: 걷는 구간의 경로 종류 (기본 밝은 길. 예: "평지 길", "밝은 길 + 평지 길")
+        purpose: 걷는 구간의 경로 종류 — 사용자가 고른 것만 (예: "평지 길", "카페가 많은 길"). 사용자가 안 골랐으면 비워 두세요
+                 (그러면 걷는 구간은 가장 빠른 길로 안내하고, 결과에서 다른 경로 종류도 고를 수 있다고 알려 주세요)
         start_xy / end_xy: find_places 로 확인한 좌표 (있으면 넣기)
 
     결과를 전할 때: 탈 정류장까지 걷는 시간 → 몇 번 버스(어느 방향) → 몇 정류장 뒤 어디서 내리는지 → 목적지까지 걷는 길,
@@ -384,6 +390,9 @@ def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = 
                 f"{o['route_no']}번{('(' + _bus_kind(o).strip() + ')') if _bus_kind(o) else ''} ({o['board_stop']['name']} → {o['alight_stop']['name']}, 약 {o['total_min_est']}분)"
                 for o in res["other_options"]) + "\n"
         out += f"\nℹ️ {res.get('note', '')}\n"
+        if not res.get("purpose_chosen"):
+            out += ("\n💬 걷는 구간은 가장 빠른 길로 안내했어요. 사용자에게 걷는 구간을 다른 종류로 바꿀 수 있다고 알려 주세요: "
+                    + THEME_LIST + "\n")
         return out
     except requests.exceptions.Timeout:
         return "⚠ 서버 응답 지연: 버스 안내가 2분 안에 끝나지 않았습니다."
