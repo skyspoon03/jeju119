@@ -1100,14 +1100,16 @@ THEME_POI_RULES = {
     "새로운길": [],
     # [수정 2026-10-15 #30] 평지 길: 주변 장소가 아니라 '오르막이 얼마나 적은지'로 고름 (수치표고모델 필요)
     "평지": [],
+    # [수정 2026-10-16] 언덕 길: 평지 길의 반대 — 오르막이 많은 길 (운동하고 싶을 때)
+    "언덕": [],
 }
-POI_LESS_THEMES = {"빠른길", "안심", "새로운길", "평지"}     # 길 주변 장소 목록을 보여주지 않는 테마
+POI_LESS_THEMES = {"빠른길", "안심", "새로운길", "평지", "언덕"}     # 길 주변 장소 목록을 보여주지 않는 테마
 
 # 사용자가 고르는 선택지 이름 → 내부 테마 이름
 THEME_DISPLAY = {
     "빠른길": "빠른 길", "안심": "밝은 길", "옷가게": "옷가게가 많은 길",
     "음식점": "음식점이 많은 길", "관광지": "관광지가 많은 길", "카페": "카페가 많은 길",
-    "바닷가": "바닷가 길", "새로운길": "새로운 길", "평지": "평지 길",
+    "바닷가": "바닷가 길", "새로운길": "새로운 길", "평지": "평지 길", "언덕": "언덕 길",
 }
 THEME_ALIASES = {
     "빠른길": "빠른길", "최단": "빠른길", "최단경로": "빠른길",
@@ -1121,6 +1123,8 @@ THEME_ALIASES = {
     "처음가는길": "새로운길", "새로운": "새로운길",
     "평지": "평지", "평지길": "평지", "평탄": "평지", "평탄한": "평지", "완만한": "평지", "편한": "평지", "편한길": "평지",
     "힘들지않은": "평지", "오르막없는": "평지", "오르막적은": "평지", "언덕없는": "평지", "경사없는": "평지",
+    "언덕": "언덕", "언덕길": "언덕", "오르막": "언덕", "오르막길": "언덕", "오르막많은": "언덕", "운동": "언덕", "운동길": "언덕",
+    "경사있는": "언덕", "가파른": "언덕", "평지아닌": "언덕", "평지가아닌": "언덕", "평지말고": "언덕", "등산": "언덕",
 }
 
 def normalize_theme(purpose):
@@ -1182,16 +1186,18 @@ def resolve_theme(purpose):
     theme = normalize_theme(purpose)
     w0 = _strip_theme_words(purpose)
     # [수정 2026-10-15 #30] 오르막·평지 관련 말은 높낮이 데이터(DEM)가 있을 때만 받음
-    if theme == "평지" or any(k in w0 for k in SLOPE_WORDS):
+    if theme in ("평지", "언덕") or any(k in w0 for k in SLOPE_WORDS):
         if DEM is None:
             return None, None, {"success": False, "unsupported_theme": True,
                                 "error": f"'{purpose}'은(는) 아직 지원하지 않습니다. 높낮이(경사) 데이터가 아직 연결되지 않았어요. "
-                                         f"대신 고를 수 있는 경로: {', '.join(v for k, v in THEME_DISPLAY.items() if k != '평지')}, 그 외"}
+                                         f"대신 고를 수 있는 경로: {', '.join(v for k, v in THEME_DISPLAY.items() if k not in ('평지', '언덕'))}, 그 외"}
+        # '평지가 아닌 길', '평지 말고', '오르막 많은', '운동' → 언덕 길 / '오르막 없는', '평지' → 평지 길
+        if theme == "언덕" or (any(k in w0 for k in ("평지", "평탄", "완만")) and any(n in w0 for n in ("아닌", "말고", "싫", "빼", "말구"))) \
+                or any(k in w0 for k in ("많", "있는", "운동", "가파", "등산", "힘든")):
+            return "언덕", THEME_DISPLAY["언덕"], None
         if theme == "평지" or any(k in w0 for k in ("평지", "평탄", "완만")) or any(n in w0 for n in ("없", "적", "덜", "안", "싫", "피", "낮", "말고")):
             return "평지", THEME_DISPLAY["평지"], None
-        return None, None, {"success": False, "unsupported_theme": True,
-                            "error": f"'{purpose}'처럼 오르막이 많은 길(운동용)은 아직 고를 수 없어요. "
-                                     f"대신 '평지 길'(오르막이 적은 길)을 고를 수 있고, 어떤 길을 고르든 오르막·내리막 정보를 함께 알려드려요."}
+        return "언덕", THEME_DISPLAY["언덕"], None
     if theme:
         return theme, THEME_DISPLAY[theme], None
     if any(k in w0 for k in ("바다", "해안", "해변", "바닷")):      # '바다가 보이는 길', '해안 따라' 등
@@ -1253,6 +1259,8 @@ def resolve_themes(purpose):
     if len(themes) > MULTI_THEME_MAX:
         return [], None, {"success": False, "need_theme": True,
                           "error": f"경로 종류는 한 번에 {MULTI_THEME_MAX}개까지 고를 수 있어요. 가장 중요한 것만 골라 주세요."}
+    if "평지" in themes and "언덕" in themes:
+        return [], None, {"success": False, "need_theme": True, "error": "평지 길과 언덕 길은 반대라서 함께 고를 수 없어요. 하나만 골라 주세요."}
     places = [n for t, n in zip(themes, names) if is_place_theme(t)]
     if len(places) > 1:
         return [], None, {"success": False, "need_theme": True,
@@ -1271,6 +1279,7 @@ def theme_value(c, t, ctx):
     if t == "빠른길": return -c["distance_m"]
     if t == "안심": return c["score"]
     if t == "평지": return -flat_effort(c, ctx.get("d_ref", 0)) if c.get("slope") else None
+    if t == "언덕": return hill_gain(c, ctx.get("d_ref", 0)) if c.get("slope") else None
     if t == "새로운길": return -c.get("overlap", 1.0)
     d_ref = ctx.get("d_ref") or c["distance_m"]
     detour = max(0.0, (c["distance_m"] - d_ref) / max(d_ref, 1.0) * 100.0)
@@ -1294,7 +1303,7 @@ def multi_theme_detail(best, base, themes):
     for t in themes:
         if t == "안심":
             out.append(f"안전 점수 {best['score']}점" + (f"(최단 경로 {base['score']}점)" if base is not best else ""))
-        elif t == "평지":
+        elif t in ("평지", "언덕"):
             bs, ss = best.get("slope"), base.get("slope")
             if bs: out.append(f"오르막 총 {bs['ascent_m']:.0f}m" + (f"(최단 경로 {ss['ascent_m']:.0f}m)" if ss and base is not best else ""))
         elif t == "새로운길":
@@ -2118,6 +2127,13 @@ def flat_effort(c, d_ref):
     return (c["distance_m"] + SLOPE_RULE["flat_climb_weight"] * s.get("ascent_m", 0.0)
             + SLOPE_RULE["flat_steep_weight"] * (s.get("steep_up_m", 0) + s.get("steep_down_m", 0) * 0.5))
 
+def hill_gain(c, d_ref):
+    """[2026-10-16] 언덕 길: 오르막이 많을수록 좋음 (가파른 구간은 더 쳐줌). 너무 돌아가면 조금 깎음"""
+    sl = c.get("slope") or {}
+    extra = max(0.0, c["distance_m"] - d_ref)
+    return sl.get("ascent_m", 0.0) + 0.3 * sl.get("steep_up_m", 0) - 0.02 * extra
+
+
 def contour_bearing(lat, lng, radius_m):
     """출발지 주변에서 '높이가 거의 안 바뀌는 방향'(등고선 방향). 평지 산책 코스 방향을 잡을 때 씀"""
     if DEM is None: return None
@@ -2672,7 +2688,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                     continue
                 wps = []
                 if "안심" in themes: wps += [(w[0], w[1], "밝은곳") for w in _pick_bright_waypoints(leg)[:1]]
-                if any(t in ("새로운길", "빠른길", "평지") for t in themes):
+                if any(t in ("새로운길", "빠른길", "평지", "언덕") for t in themes):
                     wps += [(w[0], w[1], "비켜가기") for w in _pick_detour_waypoints(leg)[:2]]
                 if is_place_theme(theme):
                     tw = _pick_theme_waypoints(leg, theme)[:1]
@@ -2694,7 +2710,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                     todo.append(("안심귀갓길경유", 0, f"{closest[1]},{closest[0]}"))
             for i, (wl, wg) in enumerate(_pick_bright_waypoints(p_short), 1):
                 todo.append((f"밝은곳경유{i}", 0, f"{wg},{wl}"))
-        if any(t in ("새로운길", "빠른길", "평지") for t in themes):
+        if any(t in ("새로운길", "빠른길", "평지", "언덕") for t in themes):
             for i, (wl, wg) in enumerate(_pick_detour_waypoints(p_short), 1):
                 todo.append((f"비켜가기{i}", 0, f"{wg},{wl}"))
         if is_place_theme(theme):
@@ -2743,6 +2759,9 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     elif theme == "평지":
         with_slope = [c for c in allowed if c.get("slope")]
         best = min(with_slope, key=lambda c: flat_effort(c, d_short)) if with_slope else base
+    elif theme == "언덕":
+        with_slope = [c for c in allowed if c.get("slope")]
+        best = max(with_slope, key=lambda c: hill_gain(c, d_short)) if with_slope else base
     elif theme == "새로운길":
         fresh = [c for c in allowed if c is not base and c["overlap"] <= NEW_ROAD_MAX_OVERLAP]
         best = min(fresh, key=lambda c: (c["overlap"], -c["score"])) if fresh else (
@@ -2765,6 +2784,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         elif theme == "안심": reason += f" 들를 곳을 지나는 길 중 안전 점수가 가장 높은 길이에요 ({best['score']}점)."
         elif theme == "새로운길": reason += f" 그중 최단 경로와 겹치는 구간이 가장 적은 길이에요 ({int(best['overlap'] * 100)}%)."
         elif theme == "평지" and best.get("slope"): reason += f" 그중 오르막이 가장 적은 길이에요 (오르막 총 {best['slope']['ascent_m']:.0f}m)."
+        elif theme == "언덕" and best.get("slope"): reason += f" 그중 오르막이 가장 많은 길이에요 (오르막 총 {best['slope']['ascent_m']:.0f}m)."
         elif is_place_theme(theme):
             tw = theme.split(":", 1)[-1]
             reason += f" 그중 길 주변에 {tw}{_josa_iga(tw)} 가장 많은 길이에요 ({len(best['pois'])}곳)."
@@ -2789,6 +2809,18 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         if bs and net_up >= 15:
             reason += (f" 도착지가 출발지보다 약 {net_up:.0f}m 높아서 오르막을 완전히 피할 수는 없어요. "
                        f"그중 가장 덜 가파른 길이에요 (가장 가파른 곳 {bs['max_up_pct']:.0f}%).")
+    elif theme == "언덕":
+        bs, ss = best.get("slope"), base.get("slope")
+        if not bs:
+            reason = "이 지역은 높이 자료가 없어 오르막을 비교하지 못했어요. 가장 빠른 길로 안내합니다."
+        elif has_alt and ss:
+            reason = (f"최단 경로보다 오르막이 {bs['ascent_m'] - ss['ascent_m']:.0f}m 많은 길이에요 "
+                      f"(최단 경로 오르막 {ss['ascent_m']:.0f}m → 이 길 {bs['ascent_m']:.0f}m, 가장 가파른 곳 {bs['max_up_pct']:.0f}%, {_diff_text(diff)}).")
+        else:
+            reason = (f"다른 길 {len(evals) - 1}개와 비교했지만, 지금 길이 오르막이 가장 많아요 (오르막 총 {bs['ascent_m']:.0f}m)."
+                      if len(evals) > 1 else f"오르막 총 {bs['ascent_m']:.0f}m인 길이에요.")
+        if bs and bs["ascent_m"] < 15:
+            reason += " 이 근처는 땅이 평평한 편이라 오르막이 많은 길이 별로 없어요."
     elif theme == "빠른길":
         reason = "가장 빠른 길을 선택했습니다." if not has_alt else f"피하고 싶은 도로를 빼고 가장 빠른 길입니다 ({_diff_text(diff)})."
     elif theme == "안심":
@@ -2926,10 +2958,12 @@ def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_mi
         s = c.get("slope") or {}
         return s.get("ascent_m", 0.0) + 0.3 * s.get("steep_up_m", 0) + 5.0
     min_climb = min(_climb(c) for c in allowed)
+    max_climb = max(_climb(c) for c in allowed)
     def _theme_s(c, t, fit):
         if t in ("안심", "새로운길"): return c["score"]
         if t == "빠른길": return fit * 100
         if t == "평지": return 100.0 * min_climb / _climb(c) if c.get("slope") else 0.0
+        if t == "언덕": return 100.0 * _climb(c) / max_climb if c.get("slope") else 0.0
         return c["pois_per_km"] / max_pk * 100
     for c in allowed:
         c["retrace"] = round(_retrace_ratio(c["polyline"]), 3)
@@ -2948,7 +2982,7 @@ def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_mi
         parts = []
         for t in themes:
             if t == "안심": parts.append(f"안전 점수 {best['score']}점")
-            elif t == "평지" and best.get("slope"): parts.append(f"오르막 총 {best['slope']['ascent_m']:.0f}m")
+            elif t in ("평지", "언덕") and best.get("slope"): parts.append(f"오르막 총 {best['slope']['ascent_m']:.0f}m")
             elif is_place_theme(t): parts.append(f"길 주변 {t.split(':', 1)[-1]} {len(best['pois'])}곳")
         tail = f" 비교한 코스 {len(allowed)}개 중 {theme_name} 조건을 함께 가장 잘 맞추는 코스예요" + (f" ({', '.join(parts)})." if parts else ".")
     elif theme == "안심":
@@ -2956,6 +2990,9 @@ def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_mi
     elif theme == "평지":
         tail = (f" 비교한 코스 {len(allowed)}개 중 오르막이 가장 적어요 (오르막 총 {best['slope']['ascent_m']:.0f}m)." if best.get("slope")
                 else " 이 지역은 높이 자료가 없어 오르막을 비교하지 못했어요.")
+    elif theme == "언덕":
+        tail = (f" 비교한 코스 {len(allowed)}개 중 오르막이 가장 많아요 (오르막 총 {best['slope']['ascent_m']:.0f}m, 가장 가파른 곳 {best['slope']['max_up_pct']:.0f}%)."
+                if best.get("slope") else " 이 지역은 높이 자료가 없어 오르막을 비교하지 못했어요.")
     elif theme == "바닷가":
         tail = (f" 길 주변에 해변·포구 같은 바닷가 장소가 {len(best['pois'])}곳 있어요." if best["pois"]
                 else " 근처에 바닷가 장소가 없어서, 비교한 코스 중 가장 걷기 좋은 코스를 골랐어요.")

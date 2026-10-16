@@ -259,6 +259,7 @@
             <button type="button" class="chip" data-theme="빠른 길">빠른 길</button>
             <button type="button" class="chip" data-theme="밝은 길" aria-pressed="true">밝은 길</button>
             <button type="button" class="chip" data-theme="평지 길">평지 길</button>
+            <button type="button" class="chip" data-theme="언덕 길" title="오르막이 많은 길 (운동할 때)">언덕 길</button>
             <button type="button" class="chip" data-theme="새로운 길">새로운 길</button>
             <button type="button" class="chip" data-theme="바닷가 길">바닷가 길</button>
             <button type="button" class="chip" data-theme="카페가 많은 길">카페 많은 길</button>
@@ -531,6 +532,8 @@
       next = next.filter(x => x === t || !PLACE_THEMES.has(x));
       if (next.length < before) hint = '(장소가 많은 길은 하나만 고를 수 있어요)';
     }
+    const OPP = { '평지 길': '언덕 길', '언덕 길': '평지 길' };   // 반대라서 함께 못 고름
+    if (!picked.includes(t) && OPP[t] && next.includes(OPP[t])) { next = next.filter(x => x !== OPP[t]); hint = '(평지 길과 언덕 길은 함께 고를 수 없어요)'; }
     if (next.length > 3) { next = next.slice(-3); hint = '(최대 3개까지)'; }
     $('themeHint').textContent = hint;
     setThemes(next);
