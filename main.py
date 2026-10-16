@@ -932,6 +932,10 @@ def find_dark_sections(polyline):
     if not light_tree or not polyline or len(polyline) < 2: return []
     nodes = resample_polyline_at_intervals(polyline, interval_m=20.0)
     per_window = int(DARK_WINDOW_M // 20)
+    # [수정 2026-10-16] 위치(출발 후 몇 m)는 점 개수×20m 가 아니라 실제 누적 거리로 (경로 길이보다 커지던 문제)
+    cum = [0.0]
+    for a, b in zip(nodes, nodes[1:]):
+        cum.append(cum[-1] + haversine_distance(a[0], a[1], b[0], b[1]))
     sections = []
     for i in range(0, len(nodes), per_window):
         chunk = nodes[i:i + per_window + 1]
@@ -940,7 +944,7 @@ def find_dark_sections(polyline):
         for lat, lng in chunk:
             idx.update(light_tree.query_ball_point(to_meters(lat, lng), r=30))
         if len(idx) < DARK_MIN_LAMPS:
-            start_m, end_m = int(i * 20), int(min((i + per_window) * 20, (len(nodes) - 1) * 20))
+            start_m, end_m = int(cum[i]), int(cum[min(i + per_window, len(nodes) - 1)])
             if sections and sections[-1]["end_m"] >= start_m:      # 붙어 있는 구간은 하나로 합침
                 sections[-1]["end_m"] = end_m
                 sections[-1]["lamps"] += len(idx)
@@ -1478,7 +1482,8 @@ def fetch_kakao_poi_worker(lat, lng, radius_m, rule):
     if rule.get("type") == "tmap":
         return _tmap_poi_worker(lat, lng, radius_m, rule)
 
-    rule_id = (rule.get("type"), rule.get("code") or rule.get("query"))
+    # [수정 2026-10-16] 같은 카테고리라도 이름표(label)·조건이 다르면 따로 저장 (편의점 길 + 안전 점수가 섞여 편의점이 파출소로 세지던 문제)
+    rule_id = (rule.get("type"), rule.get("code") or rule.get("query"), rule.get("label"), tuple(rule.get("require") or ()))
     cache_key = (round(lat, 4), round(lng, 4), rule_id, radius_m)
     if cache_key in _KAKAO_CACHE: return _KAKAO_CACHE[cache_key]
 
