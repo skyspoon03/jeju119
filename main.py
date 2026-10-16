@@ -2389,31 +2389,39 @@ def _road_of(addr):
     return None
 
 
-LANDMARK_CODES = (("PO3", 1.0), ("SC4", 1.1), ("AT4", 1.0), ("HP8", 1.3))   # 공공기관, 학교, 관광명소, 병원
-LANDMARK_SKIP = ("주차장", "화장실", "ATM", "정류장", "출장소", "분소", "민원", "무인", "자동화기기", "충전소", "창고")
+# [수정 2026-10-16] 거리 이름에 쓸 '누구나 아는 기준점'만 고름 (치과·통신사 대리점 같은 가게 이름은 빼기)
+LANDMARK_RULES = (   # (카카오 분류 코드, 거리 가중치, 이름에 이 말이 있어야 함)
+    ("PO3", 0.8, ("시청", "도청", "청사", "법원", "주민센터", "우체국", "경찰서", "소방서", "도서관", "교육청", "검찰", "세무서",
+                  "보건소", "문화예술회관", "체육관", "행정복지센터", "읍사무소", "면사무소")),
+    ("SC4", 1.0, ("초등학교", "중학교", "고등학교", "대학교")),
+    ("AT4", 1.0, ()),
+    ("MT1", 1.1, ("이마트", "롯데마트", "홈플러스", "하나로마트", "메가마트", "탐라도서관")),
+)
+LANDMARK_SKIP = ("주차장", "화장실", "ATM", "정류장", "출장소", "분소", "민원", "무인", "자동화기기", "충전소", "창고", "후문", "정문")
 
 
-def _landmarks_near(lat, lng, radius=300):
-    """사람들이 아는 기준점(시청·학교·법원·사거리 등)을 가까운 순으로"""
+def _landmarks_near(lat, lng, radius=350):
+    """사람들이 아는 기준점(시청·학교·법원·사거리·큰 마트 등)을 가까운 순으로"""
     url_c = "https://dapi.kakao.com/v2/local/search/category.json"
     url_k = "https://dapi.kakao.com/v2/local/search/keyword.json"
     hdr = {"Authorization": f"KakaoAK {KAKAO_API_KEY}"}
-    def cat(code, w):
+    def cat(code, w, must):
         try:
             docs = _HTTP.get(url_c, headers=hdr, params={"category_group_code": code, "x": lng, "y": lat, "radius": radius,
-                                                        "sort": "distance", "size": 5}, timeout=3).json().get("documents", [])
+                                                        "sort": "distance", "size": 15}, timeout=3).json().get("documents", [])
         except Exception:
             return []
-        return [(int(d.get("distance") or 9999) * w, d.get("place_name")) for d in docs]
-    def cross():
+        return [(int(d.get("distance") or 9999) * w, d.get("place_name")) for d in docs
+                if not must or any(m in (d.get("place_name") or "") for m in must)]
+    def cross():      # 이름이 아니라 '분류'가 교차로인 것만 (예: '광양사거리')
         try:
             docs = _HTTP.get(url_k, headers=hdr, params={"query": "사거리", "x": lng, "y": lat, "radius": radius,
-                                                        "sort": "distance", "size": 5}, timeout=3).json().get("documents", [])
+                                                        "sort": "distance", "size": 10}, timeout=3).json().get("documents", [])
         except Exception:
             return []
         return [(int(d.get("distance") or 9999) * 0.9, d.get("place_name")) for d in docs
-                if any(w in (d.get("category_name") or "") + (d.get("place_name") or "") for w in ("교차로", "사거리", "로터리", "오거리"))]
-    got = _parallel([(lambda c=c, w=w: cat(c, w)) for c, w in LANDMARK_CODES] + [cross])
+                if "교차로" in (d.get("category_name") or "")]
+    got = _parallel([(lambda c=c, w=w, m=m: cat(c, w, m)) for c, w, m in LANDMARK_RULES] + [cross])
     out = sorted((x for lst in got for x in lst if x[1] and not any(k in x[1] for k in LANDMARK_SKIP)), key=lambda x: x[0])
     return [nm for _, nm in out]
 
