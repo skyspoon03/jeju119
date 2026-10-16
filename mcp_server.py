@@ -403,7 +403,7 @@ def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = 
 
 # [수정 2026-10-15 #42] 애매한 목적지 대응
 @mcp.tool(title="제주 목적지 추천 (바다·음식점 거리 등)", annotations=ToolAnnotations(title="제주 목적지 추천 (바다·음식점 거리 등)", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
-def suggest_places(start: str, want: str, area: str = "", start_xy: str = "") -> str:
+def suggest_places(start: str, want: str, area: str = "", start_xy: str = "", end: str = "", end_xy: str = "", count: int = 4) -> str:
     """목적지를 정확히 말하지 않았을 때 후보를 찾아 주는 도구입니다. find_places 대신 이걸 먼저 부르세요.
 
     이럴 때:
@@ -411,6 +411,9 @@ def suggest_places(start: str, want: str, area: str = "", start_xy: str = "") ->
     - "애월 쪽 맛집 경로 알려줘" → start=(출발지, 모르면 물어보기), want="맛집", area="애월"
     - "숙소 근처 먹을 데 있어?", "호텔 주변 음식점 거리" (관광객) → start=숙소 이름, want="음식점" (area 비우기 → 걸어갈 만한 1.2km 안)
     - "근처 카페 거리", "가볼 만한 곳" → want="카페" / "관광지"
+    - "가는 길에 공원 여러 곳 들렀다 가고 싶어" → want="공원", end/end_xy=도착지, count=원하는 개수(기본 4)
+      → 가는 길에서 덜 돌아가는 순으로 나옵니다. 사용자가 고른 곳(또는 '많이'면 2~3곳)을
+        calculate_context_route 의 stops_xy / stops_name 에 넣어 한 번에 길을 찾으세요
 
     음식점·카페는 가게 하나가 아니라 '가게가 몰려 있는 거리'를 알려 줍니다 (별점은 쓰지 않음 — 그렇다고 솔직하게 말하세요).
 
@@ -426,9 +429,14 @@ def suggest_places(start: str, want: str, area: str = "", start_xy: str = "") ->
         want: 원하는 것 (예: "바다", "맛집", "음식점", "카페", "관광지", 또는 그 외 장소 종류)
         area: 사용자가 말한 동네 (예: "애월", "함덕"). 없으면 비워 두세요 → 출발지 주변에서 찾음
         start_xy: 확인된 출발지 좌표 (있으면)
+        end / end_xy: 도착지 (가는 길에 들를 곳을 찾을 때만)
+        count: 후보 개수 (1~8)
     """
     try:
         params = {"start": start, "want": want}
+        if end: params["end"] = end
+        if end_xy: params["end_xy"] = end_xy
+        if count: params["k"] = count
         if area: params["area"] = area
         if start_xy: params["start_xy"] = start_xy
         res = requests.get(f"{FASTAPI_BASE_URL}/api/suggest", params=params, timeout=90).json()
@@ -441,6 +449,7 @@ def suggest_places(start: str, want: str, area: str = "", start_xy: str = "") ->
             if c.get("why"): line += f"\n   {c['why']}"
             if c.get("examples"): line += f"\n   예: {', '.join(c['examples'])}"
             if c.get("address"): line += f"\n   주소: {c['address']}"
+            if c.get("detour_m") is not None: line += f"\n   들렀다 가면 약 {c['detour_m']:,}m 더 걸어요"
             lines.append(line)
         return head + "\n".join(lines) + (f"\n\nℹ️ {res['note']}" if res.get("note") else "")
     except requests.exceptions.Timeout:

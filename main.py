@@ -2541,7 +2541,7 @@ def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3):
 
 @app.get("/api/suggest")
 def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(None), start_xy: str = Query(None),
-            radius_m: int = Query(None)):
+            radius_m: int = Query(None), end: str = Query(None), end_xy: str = Query(None), k: int = Query(4)):
     """애매한 목적지 → 후보 몇 곳 (가는 방법 포함)"""
     _KAKAO_CACHE.clear()
     try:
@@ -2574,11 +2574,23 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                 note = "별점이 아니라 '가게가 얼마나 모여 있는지'로 고른 곳이에요. 가게마다 맛·평은 직접 확인해 보세요."
         else:
             rad = radius_m or ((15000 if kind == "바다" else 8000) if not area_q else 5000)
-            words = {"바다": ("해수욕장", "해변", "포구"), "관광지": ("관광명소", "오름", "공원")}.get(kind, (str(want),))
+            # [수정 2026-10-16] '공원', '오름', '박물관'처럼 종류를 콕 집으면 그 말로만 찾고, 분류(카테고리)에 그 말이 있는 곳만
+            exact = next((w for w in ("공원", "오름", "박물관", "미술관", "도서관", "놀이터", "숲", "올레") if w in str(want)), None)
+            words = ((exact,) if exact else
+                     {"바다": ("해수욕장", "해변", "포구"), "관광지": ("관광명소", "오름", "공원")}.get(kind, (str(want),)))
+            # 도착지를 주면 '가는 길에 들를 만한 곳' (돌아가는 거리가 적은 순)
+            exy2 = _parse_xy(end_xy) if end_xy else None
+            if exy2:
+                c_lat, c_lng = (s_info["lat"] + exy2[0]) / 2, (s_info["lng"] + exy2[1]) / 2
+                rad = int(haversine_distance(s_info["lat"], s_info["lng"], exy2[0], exy2[1]) / 2 + 600)
             res = _parallel([(lambda w=w: _kakao_keyword_wide(w, c_lat, c_lng, radius_m=min(20000, rad))) for w in words])
             seen = []
+            def _detour(p):
+                return (haversine_distance(s_info["lat"], s_info["lng"], p["lat"], p["lng"]) +
+                        haversine_distance(p["lat"], p["lng"], exy2[0], exy2[1]) -
+                        haversine_distance(s_info["lat"], s_info["lng"], exy2[0], exy2[1]))
             def _rank(p):     # 바다는 해수욕장·해변을 포구보다 먼저 (포구는 1.6배 멀게 침)
-                d = haversine_distance(c_lat, c_lng, p["lat"], p["lng"])
+                d = _detour(p) if exy2 else haversine_distance(c_lat, c_lng, p["lat"], p["lng"])
                 txt = (p.get("full_category") or "") + (p.get("name") or "")
                 return d * (1.0 if (kind != "바다" or any(w in txt for w in ("해수욕장", "해변"))) else 1.6)
             for p in sorted([p for lst in res for p in lst], key=_rank):
@@ -2589,12 +2601,17 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                 if kind == "바다" and any(w in txt for w in ("횟집", "식당", "카페", "펜션", "호텔", "주차장", "수산", "부두",
                                                               "항만", "터미널", "선착장", "여객", "물류", "공사",
                                                               "상황실", "샤워", "화장실", "탈의", "안내소", "센터")): continue
-                if any(haversine_distance(p["lat"], p["lng"], q["lat"], q["lng"]) < 400 for q in seen): continue
+                if exact and exact not in cat and not (exact in (p.get("name") or "") and "관광,명소" in cat): continue
+                if kind != "바다" and any(w in cat for w in ("음식점", "카페", "편의점", "주차장", "부동산", "숙박", "학원", "병원", "약국")): continue
+                if exy2 and _detour(p) > 900: continue
+                if any(haversine_distance(p["lat"], p["lng"], q["lat"], q["lng"]) < 300 for q in seen): continue
                 seen.append(p)
-                if len(seen) >= 4: break
+                if len(seen) >= max(1, min(int(k or 4), 8)): break
             for p in seen:
                 cands.append({"name": p["name"], "type": p.get("category"), "address": p.get("address"),
-                              "lat": p["lat"], "lng": p["lng"]})
+                              "lat": p["lat"], "lng": p["lng"], **({"detour_m": int(_detour(p) * 1.3)} if exy2 else {})})
+            if exy2 and cands:      # 가는 길 순서대로 (출발지에서 가까운 것부터)
+                cands.sort(key=lambda c: haversine_distance(s_info["lat"], s_info["lng"], c["lat"], c["lng"]))
             if not cands:
                 note = f"근처에서 '{want}'에 맞는 곳을 찾지 못했어요."
         for c in cands:
