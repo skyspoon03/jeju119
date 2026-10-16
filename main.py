@@ -1937,6 +1937,27 @@ def _order_stops(start, stops, end):
         if d < best_d: best, best_d = list(perm), d
     return best
 
+def _pick_uphill_waypoints(p_short, k=2):
+    """언덕 길용: 최단 경로 옆 300~600m 지점 중 땅이 가장 높은 곳 (그쪽으로 올라갔다 오는 길을 만들어 봄)"""
+    dense = resample_polyline_at_intervals(p_short, 20.0)
+    if len(dense) < 10 or DEM is None: return []
+    pts = []
+    for f in (0.3, 0.5, 0.7):
+        i = int(len(dense) * f)
+        a, b = dense[max(i - 3, 0)], dense[min(i + 3, len(dense) - 1)]
+        br = _bearing(a, b)
+        for off in (300.0, -300.0, 600.0, -600.0):
+            pts.append(_offset_point(dense[i][0], dense[i][1], br + 90, off))
+    z = elevations([p[0] for p in pts], [p[1] for p in pts])
+    base = float(np.nanmax(elevations([p[0] for p in dense], [p[1] for p in dense])))
+    good = sorted([(zz, p) for zz, p in zip(z, pts) if not np.isnan(zz) and zz > base + 5], key=lambda x: -x[0])
+    out = []
+    for zz, p in good:
+        if all(haversine_distance(p[0], p[1], q[0], q[1]) > 250 for q in out): out.append(p)
+        if len(out) >= k: break
+    return out
+
+
 def _pick_detour_waypoints(p_short):
     """새로운 길용: 최단 경로에서 옆으로 250~400m 비켜난 지점들 (그쪽 골목으로 돌아가는 길을 만들어 봄)"""
     dense = resample_polyline_at_intervals(p_short, 20.0)
@@ -2665,6 +2686,8 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     _mark("테마 준비")
 
     MAX_DIST_LIMIT = min(d_short * 1.25, d_short + 1000.0)
+    if "언덕" in themes:      # 언덕 길은 오르막을 찾아 조금 더 돌아가도 됨
+        MAX_DIST_LIMIT = min(d_short * 1.5, d_short + 1500.0)
     raw = [_cand("최단", short, is_shortest=True)]
     if stop_list:
         pts = [S] + [(p["lat"], p["lng"]) for p in stop_list] + [E]
@@ -2713,6 +2736,9 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         if any(t in ("새로운길", "빠른길", "평지", "언덕") for t in themes):
             for i, (wl, wg) in enumerate(_pick_detour_waypoints(p_short), 1):
                 todo.append((f"비켜가기{i}", 0, f"{wg},{wl}"))
+        if "언덕" in themes:
+            for i, (wl, wg) in enumerate(_pick_uphill_waypoints(p_short), 1):
+                todo.append((f"높은곳경유{i}", 0, f"{wg},{wl}"))
         if is_place_theme(theme):
             wps = _pick_theme_waypoints(p_short, theme)
             for i, combo in enumerate([[w] for w in wps] + ([wps] if len(wps) == 2 else []), 1):

@@ -235,7 +235,7 @@ def calculate_context_route(start: str, end: str = "", purpose: str = "", start_
 
         # ── 길 주변 장소 ──
         places_block = ""
-        if theme_key not in ("빠른길", "안심", "새로운길", "평지"):
+        if theme_key not in ("빠른길", "안심", "새로운길", "평지", "언덕"):
             sample = rec.get("active_places_sample", [])
             sample_str = "\n".join([f"   • {p['name']} ({p.get('category', '')}) - {p.get('address', '')}" for p in sample]) if sample else "   (길 주변에 해당 장소 없음)"
             # 여러 조건을 섞었으면 '장소' 조건만 이름으로 씀 (예: '카페가 많은 길 + 평지 길' → '카페')
