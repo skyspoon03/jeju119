@@ -5,7 +5,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 mcp = MCPServer("Jeju-SAFE-119", version="1.0.0",
-                instructions="제주 걷기 길 추천 도구입니다. 처음이면 service_intro, 장소 확인은 find_places, 길찾기는 calculate_context_route, 걷기엔 멀거나 버스를 탈 때는 plan_bus_trip, 목적지가 애매하면(주변 바다, 애월 쪽 맛집, 숙소 근처 먹을 데) suggest_places 를 쓰세요.")
+                instructions="제주안심산책로(제주 SAFE-119) — 제주 걷기 길 추천 도구입니다. 처음이면 service_intro, 장소 확인은 find_places, 길찾기는 calculate_context_route, 걷기엔 멀거나 버스를 탈 때는 plan_bus_trip, 목적지가 애매하면(주변 바다, 애월 쪽 맛집, 숙소 근처 먹을 데) suggest_places 를 쓰세요.")
 FASTAPI_BASE_URL = os.environ.get("FASTAPI_BASE_URL", "http://127.0.0.1:8000")   # 서버에 올릴 땐 환경변수로 바꿀 수 있음
 
 THEME_LIST = ("빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 언덕 길(오르막 많은 운동 길) / 옷가게가 많은 길 / 음식점이 많은 길 / "
@@ -37,7 +37,7 @@ SERVICE_INTRO = """제주 SAFE-119 소개 (사용자에게 3~5줄로 쉽게 풀�
 
 @mcp.tool(title="제주 SAFE-119 소개", annotations=ToolAnnotations(title="제주 SAFE-119 소개", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 def service_intro() -> str:
-    """제주 SAFE-119가 무엇을 할 수 있는지 소개하는 도구입니다.
+    """[제주안심산책로] 제주안심산책로(제주 SAFE-119)가 무엇을 할 수 있는지 소개하는 도구입니다.
 
     이런 때 부르세요:
     - 이 대화에서 사용자가 처음 길안내·산책을 물어볼 때 (find_places 를 부르기 전에 한 번만)
@@ -57,7 +57,7 @@ def service_intro() -> str:
 # [수정 2026-10-14 #17 / 2026-10-15 #29] 경로를 찾기 전에 출발지·도착지·들를 곳 후보를 먼저 확인하는 도구
 @mcp.tool(title="장소 후보 찾기", annotations=ToolAnnotations(title="장소 후보 찾기", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
 def find_places(start: str, end: str = "", stops: str = "") -> str:
-    """제주 길안내·산책을 시작할 때 '가장 먼저' 부르는 도구입니다. 장소를 어떤 곳으로 찾았는지 후보를 보여줍니다.
+    """[제주안심산책로] 제주 길안내·산책을 시작할 때 '가장 먼저' 부르는 제주안심산책로 도구입니다. 장소를 어떤 곳으로 찾았는지 후보를 보여줍니다.
 
     사용 순서:
     0. 이 대화에서 처음 길안내를 하는 거라면, 먼저 service_intro 를 불러 서비스를 짧게 소개하세요 (대화당 한 번).
@@ -109,7 +109,7 @@ def find_places(start: str, end: str = "", stops: str = "") -> str:
 def calculate_context_route(start: str, end: str = "", purpose: str = "", start_xy: str = "", end_xy: str = "",
                             stops_xy: str = "", stops_name: str = "", minutes: int = 0, variant: int = 0,
                             avoid_roads: str = "", via_xy: str = "", via_name: str = "") -> str:
-    """제주 보행 경로(출발 → 도착)와 산책 코스(출발지로 돌아오는 한 바퀴)를 추천하고 설명하는 도구입니다.
+    """[제주안심산책로] 제주 보행 경로(출발 → 도착)와 산책 코스(출발지로 돌아오는 한 바퀴)를 추천하고 설명하는 제주안심산책로 도구입니다.
     Tmap 보행자 도로망과 제주 공공데이터(가로등·보안등, 여성안심귀갓길, 주변 업종)를 분석합니다.
 
     사용 순서:
@@ -314,7 +314,7 @@ def _dir_text(b):
 # [수정 2026-10-15 #41] 버스 + 걷기 안내
 @mcp.tool(title="제주 버스 + 걷기 안내", annotations=ToolAnnotations(title="제주 버스 + 걷기 안내", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
 def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = "", start_xy: str = "", end_xy: str = "") -> str:
-    """제주에서 버스를 타고 가는 길을 안내합니다 (탈 정류장까지 걷는 길 → 버스 → 내릴 정류장 → 목적지까지 걷는 길).
+    """[제주안심산책로] 제주안심산책로의 버스 + 걷기 안내 도구입니다. 제주에서 버스를 타고 가는 길을 안내합니다 (탈 정류장까지 걷는 길 → 버스 → 내릴 정류장 → 목적지까지 걷는 길).
 
     이럴 때 쓰세요:
     - calculate_context_route 가 '걷기엔 너무 멀다'고 답했을 때 (같은 start, end, xy, purpose 로 바로 부르기)
@@ -406,7 +406,7 @@ def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = 
 # [수정 2026-10-15 #42] 애매한 목적지 대응
 @mcp.tool(title="제주 목적지 추천 (바다·음식점 거리 등)", annotations=ToolAnnotations(title="제주 목적지 추천 (바다·음식점 거리 등)", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
 def suggest_places(start: str, want: str, area: str = "", start_xy: str = "", end: str = "", end_xy: str = "", count: int = 4) -> str:
-    """목적지를 정확히 말하지 않았을 때 후보를 찾아 주는 도구입니다. find_places 대신 이걸 먼저 부르세요.
+    """[제주안심산책로] 목적지를 정확히 말하지 않았을 때 후보를 찾아 주는 제주안심산책로 도구입니다. find_places 대신 이걸 먼저 부르세요.
 
     이럴 때:
     - "제주대에서 주변 바다 가고 싶어" → start="제주대학교", want="바다"
