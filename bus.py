@@ -92,10 +92,20 @@ def _download():
         try:
             return rid, _get_all("getRouteAcctoThrghSttnList", cityCode=city, routeId=rid)
         except Exception:
-            return rid, []
+            return rid, None          # 실패 (나중에 다시 시도)
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        got = dict(ex.map(stops_of, list(routes)))
+    # [수정 2026-10-20] 한꺼번에 많이 물으면 TAGO 가 일부를 거절해서 노선이 빠졌음 (988개 → 759개)
+    #  → 실패한 노선만 천천히 두 번 더 물어봄
+    todo, got = list(routes), {}
+    for attempt, workers in enumerate((6, 2, 1)):
+        if not todo: break
+        if attempt: time.sleep(3)
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            for rid, items in ex.map(stops_of, todo):
+                if items is not None: got[rid] = items
+        todo = [rid for rid in todo if rid not in got]
+    BUS["failed_routes"] = len(todo)
+    if todo: print(f"⚠️ [버스] 노선 {len(todo)}개는 정류장 목록을 받지 못했어요")
     data = {"city": city, "saved": time.time(), "routes": []}
     for rid, r in routes.items():
         seq = []
@@ -176,7 +186,7 @@ def load(background=True):
 
 def status():
     if BUS.get("ready"):
-        return {"ready": True, "routes": len(BUS["routes"]), "stops": len(BUS["stops"]),
+        return {"ready": True, "routes": len(BUS["routes"]), "stops": len(BUS["stops"]), "failed": BUS.get("failed_routes", 0),
                 "saved": time.strftime("%Y-%m-%d %H:%M", time.localtime(BUS["saved"]))}
     return {"ready": False, "loading": bool(BUS.get("loading")), "error": BUS.get("error")}
 
