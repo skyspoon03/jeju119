@@ -90,7 +90,8 @@ def _download():
 
     def stops_of(rid):
         try:
-            return rid, _get_all("getRouteAcctoThrghSttnList", cityCode=city, routeId=rid)
+            items = _get_all("getRouteAcctoThrghSttnList", cityCode=city, routeId=rid)
+            return rid, (items if len(items) >= 2 else None)    # 빈 목록도 거절로 보고 다시 물어봄
         except Exception:
             return rid, None          # 실패 (나중에 다시 시도)
     from concurrent.futures import ThreadPoolExecutor
