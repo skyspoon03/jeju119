@@ -131,6 +131,8 @@ def calculate_context_route(start: str, end: str = "", purpose: str = "", start_
        - 여러 조건을 함께 원하면 '+'로 이어서 넣으세요 (최대 3개). 예: "밝고 오르막 없는 길" → purpose="밝은 길 + 평지 길"
          · '장소가 많은 길'(음식점·카페·관광지·옷가게·바닷가·그 외)은 한 번에 하나만 섞을 수 있어요 (예: "평지 길 + 카페가 많은 길" 가능)
        사용자가 '그 외'를 고르면 어떤 장소가 많은 길을 원하는지 물어본 뒤, 그 장소 이름을 purpose에 넣으세요. (예: "약국", "꽃집")
+       - 음식 종류: "뜨끈한 국물 요리", "국밥", "고기", "회", "냉면", "분식"처럼 말하면 그 말을 그대로 purpose 에 넣으세요
+         (예: purpose="국물 요리") → 그 종류 음식점이 많은 길을 고르고, 가는 길에 있는 가게를 길 따라 순서대로 추천합니다
        도구가 '지원하지 않는 조건'이라고 답하면, 그 이유를 그대로 전하고 다른 선택지를 권하세요.
        도구가 '카카오와 티맵 모두에서 나오지 않는다'고 답하면, 묻기 전에 같은 뜻의 다른 말로 1~2번 더 시도해 보세요.
        (예: 빵집→베이커리, 술집→호프, 헬스장→피트니스) 그래도 없으면 솔직하게 알려 주세요.
@@ -239,12 +241,17 @@ def calculate_context_route(start: str, end: str = "", purpose: str = "", start_
         places_block = ""
         if theme_key not in ("빠른길", "안심", "새로운길", "평지", "언덕"):
             sample = rec.get("active_places_sample", [])
-            sample_str = "\n".join([f"   • {p['name']} ({p.get('category', '')}) - {p.get('address', '')}" for p in sample]) if sample else "   (길 주변에 해당 장소 없음)"
+            def _pl(i, p):
+                pos = (f" — 출발 후 {p['along_m']:,}m, 길에서 {p['off_route_m']}m" if p.get("along_m") is not None else "")
+                return f"   {i}. {p['name']} ({p.get('category', '')}){pos} · {p.get('address', '')}"
+            sample_str = "\n".join(_pl(i, p) for i, p in enumerate(sample, 1)) if sample else "   (길 주변에 해당 장소 없음)"
             # 여러 조건을 섞었으면 '장소' 조건만 이름으로 씀 (예: '카페가 많은 길 + 평지 길' → '카페')
             parts = [x.strip() for x in str(theme).split('+')]
             part = next((x for x in parts if '많은 길' in x or '바닷가' in x), parts[0])
             label = part.replace('이(가) 많은 길', '').replace('이 많은 길', '').replace('가 많은 길', '').replace(' 길', '')
-            places_block = f"\n🏪 길 주변 {label} 장소 ({rec.get('active_poi_count_total', 0)}곳, 일부만 표시):\n{sample_str}\n"
+            places_block = (f"\n🏪 가는 길에 있는 {label} 추천 (길 주변 {rec.get('active_poi_count_total', 0)}곳 중 길 따라 고르게 {len(sample)}곳, "
+                            f"지도 링크에 번호 핀으로 표시됨):\n{sample_str}\n"
+                            "   (추천 기준: 길에서 가까운 곳을 구간마다 하나씩. 맛·평점은 반영하지 않음)\n")
             src = res.get("place_source")
             if src:
                 places_block += f"   (장소 정보 출처: {({'kakao': '카카오 장소 검색', 'tmap': '티맵 장소 검색', 'local': '공공데이터 파일'}).get(src, src)})\n"

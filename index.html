@@ -169,6 +169,8 @@
   .pin.stop b { color: var(--ink); }
   .step-pin { width: 18px; height: 18px; border-radius: 50%; background: #fff; color: var(--sea); border: 2px solid var(--sea);
               font-size: 10px; font-weight: 800; display: grid; place-items: center; }
+  .rec-pin { width: 24px; height: 24px; border-radius: 50%; background: var(--lamp); color: #fff; border: 2px solid #fff;
+             box-shadow: 0 2px 6px rgba(35,41,46,.35); font-size: 12px; font-weight: 800; display: grid; place-items: center; cursor: pointer; }
   .here { width: 16px; height: 16px; border-radius: 50%; background: var(--lamp); border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(238,122,26,.25); pointer-events: none; }
 
   /* [2026-10-15] 따라 걷기 (내 위치) */
@@ -330,6 +332,12 @@
       <div class="block" id="stopsSection" style="display:none">
         <h2>들를 곳 (지나가는 순서)</h2>
         <ul class="list" id="stopList"></ul>
+      </div>
+
+      <div class="block" id="recSection" style="display:none">
+        <h2 id="recTitle">가는 길 추천</h2>
+        <ul class="list" id="recList"></ul>
+        <p class="hours" style="margin-top:6px">길 따라 구간마다 길에서 가장 가까운 곳을 골랐어요. 맛·평점은 반영하지 않아요.</p>
       </div>
 
       <div class="block" id="elevSection" style="display:none">
@@ -898,6 +906,18 @@
       layers.safe.add(c);
     });
     (d.theme_places || []).forEach(p => layers.theme.add(dot(p.lat, p.lng, 9, css('--theme'), placePopup(p))));
+    // [2026-10-20] 가는 길 추천 (길 따라 고르게 몇 곳) → 번호 핀 + 목록
+    const recs = d.recommended_places || [], recList = $('recList'); recList.innerHTML = '';
+    $('recSection').style.display = recs.length ? 'block' : 'none';
+    $('recTitle').textContent = `가는 길 추천 (${String(d.theme_name || '').replace(/(이|가|이\(가\)) 많은 길/g, '').split(' + ').find(x => !/길$/.test(x)) || '장소'})`;
+    recs.forEach((p, i) => {
+      const html = placePopup(p) + `<br><small>출발 후 ${fmtM(p.along_m)} · 길에서 ${p.off_route_m}m</small>`;
+      const mk = layers.theme.add(htmlMarker(p.lat, p.lng, `<div class="rec-pin">${i + 1}</div>`, html, 900));
+      const li = document.createElement('li');
+      li.innerHTML = `<span class="n" style="background:var(--lamp);color:#fff">${i + 1}</span><span>${esc(p.name)}<span class="hours">${esc(p.category || '')} · 출발 후 ${fmtM(p.along_m)}, 길에서 ${p.off_route_m}m</span></span>`;
+      li.onclick = () => { zoomTo(mk.pos, 3); mk.openPopup(); };
+      recList.appendChild(li);
+    });
 
     if (isLoop) layers.ends.add(pin(d.start.lat, d.start.lng, '출', css('--sea'), '출발·도착: ' + esc(d.start.name), 1000));
     else {

@@ -1107,7 +1107,37 @@ THEME_POI_RULES = {
     # [수정 2026-10-16] 언덕 길: 평지 길의 반대 — 오르막이 많은 길 (운동하고 싶을 때)
     "언덕": [],
 }
-POI_LESS_THEMES = {"빠른길", "안심", "새로운길", "평지", "언덕"}     # 길 주변 장소 목록을 보여주지 않는 테마
+POI_LESS_THEMES = {"빠른길", "안심", "새로운길", "평지", "언덕"}
+
+# [수정 2026-10-20] 음식 종류로 고르기 — "뜨끈한 국물 요리", "고기 먹고 싶어", "회 먹을 데" 처럼 말해도
+#  음식점 중에서 그 종류만 골라 냄 (카카오 음식점 분류나 가게 이름에 그 말이 있는 곳)
+FOOD_GROUPS = {
+    "국물요리": {"display": "국물 요리집이 많은 길",
+               "triggers": ("국물", "국류", "국밥", "뜨끈", "뜨뜻", "따뜻한국", "따끈", "해장", "찌개", "곰탕", "갈비탕", "감자탕", "설렁탕", "국수", "몸국", "칼국수"),
+               "words": ("해장국", "국밥", "곰탕", "설렁탕", "국수", "칼국수", "갈비탕", "감자탕", "순대국", "순댓국", "육개장", "몸국",
+                         "수제비", "찌개", "전골", "매운탕", "추어탕", "삼계탕", "우동", "쌀국수", "짬뽕", "샤브샤브", "보말", "해물탕")},
+    "고기집": {"display": "고기집이 많은 길",
+             "triggers": ("고기", "흑돼지", "삼겹", "갈비", "구이", "돼지", "소고기", "곱창", "막창"),
+             "words": ("육류,고기", "흑돼지", "삼겹살", "돼지고기", "갈비", "소고기", "곱창", "막창", "고깃집", "고기")},
+    "해산물": {"display": "해산물집이 많은 길",
+             "triggers": ("회먹", "회집", "해산물", "해물", "생선", "횟집", "갈치", "고등어", "전복", "초밥", "스시"),
+             "words": ("해물,생선", "회", "해산물", "횟집", "생선", "갈치", "고등어", "전복", "초밥", "스시", "조개")},
+    "면요리": {"display": "면 요리집이 많은 길",
+             "triggers": ("면요리", "면집", "냉면", "라멘", "파스타", "짜장", "우동"),
+             "words": ("국수", "칼국수", "냉면", "우동", "라멘", "쌀국수", "파스타", "짜장", "짬뽕", "소바")},
+    "분식": {"display": "분식집이 많은 길", "triggers": ("분식", "떡볶이", "김밥"), "words": ("분식", "떡볶이", "김밥", "순대")},
+}
+for _k, _g in FOOD_GROUPS.items():
+    THEME_POI_RULES[_k] = [{"type": "category", "code": "FD6", "require": list(_g["words"]), "require_in_category": False}]
+
+
+def _food_group_of(w0):
+    """말 속에 음식 종류가 있으면 그 묶음 이름 (예: '뜨끈한국류위주의음식점' → '국물요리')"""
+    if w0 in ("회", "회집", "횟집"): return "해산물"
+    for k, g in FOOD_GROUPS.items():
+        if any(t in w0 for t in g["triggers"]):
+            return k
+    return None     # 길 주변 장소 목록을 보여주지 않는 테마
 
 # 사용자가 고르는 선택지 이름 → 내부 테마 이름
 THEME_DISPLAY = {
@@ -1206,6 +1236,9 @@ def resolve_theme(purpose):
         if theme == "평지" or any(k in w0 for k in ("평지", "평탄", "완만")) or any(n in w0 for n in ("없", "적", "덜", "안", "싫", "피", "낮", "말고")):
             return "평지", THEME_DISPLAY["평지"], None
         return "언덕", THEME_DISPLAY["언덕"], None
+    fg = _food_group_of(w0) if theme in (None, "음식점") and not any(k in w0 for k in ("카페", "커피")) else None
+    if fg:
+        return fg, FOOD_GROUPS[fg]["display"], None
     if theme:
         return theme, THEME_DISPLAY[theme], None
     if any(k in w0 for k in ("바다", "해안", "해변", "바닷")):      # '바다가 보이는 길', '해안 따라' 등
@@ -3074,6 +3107,23 @@ def _timing_summary():
     lst = list(getattr(_req_state, "timing", None) or []) + [("끝", datetime.now())]
     return {f"{i}.{b[0]}": round((b[1] - a[1]).total_seconds(), 2) for i, (a, b) in enumerate(zip(lst, lst[1:]), 1)}
 
+def _spread_picks(pois, total_m, k=6):
+    """길 주변 장소 중 '가는 길 내내 고르게' k곳 (출발 쪽에만 몰리지 않게 구간을 나눠 각 구간에서 길에 가장 가까운 곳)"""
+    if not pois: return []
+    k = min(k, len(pois)); total_m = max(total_m, 1)
+    bins = [[] for _ in range(k)]
+    for p in pois:
+        along = p.get("_order", 0) * 20.0
+        bins[min(k - 1, int(along / total_m * k))].append(p)
+    out = [min(b, key=lambda p: p.get("_dist", 0)) for b in bins if b]
+    if len(out) < k:      # 비어 있는 구간이 있으면 남은 것 중 길에 가까운 순으로 채움
+        rest = sorted([p for p in pois if p not in out], key=lambda p: p.get("_dist", 0))
+        out += rest[:k - len(out)]
+    out.sort(key=lambda p: p.get("_order", 0))
+    return [{**{kk: vv for kk, vv in p.items() if not kk.startswith('_')},
+             "along_m": int(p.get("_order", 0) * 20), "off_route_m": int(p.get("_dist", 0))} for p in out]
+
+
 def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, reason, notice, mode,
                   base, has_alt, nearby, probe_source, probe_info, stops_info, include_map, cand_log, loop=None):
     if getattr(_req_state, "substitute_note", None):
@@ -3128,7 +3178,7 @@ def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, r
             "kakao_map_url": kmap_url, "active_poi_count_total": len(best["pois"]),
             "is_poi_lower_bound": best["is_poi_lower_bound"],
             "theme_poi_gain": (len(best["pois"]) - len(base["pois"])) if base else 0,
-            "active_places_sample": [{k: v for k, v in p.items() if not k.startswith('_')} for p in best["pois"][:8]]},
+            "active_places_sample": _spread_picks(best["pois"], best["distance_m"], 6)},
         "comparison_with_shortest": ({
             "shortest_distance_m": base["distance_m"], "shortest_time_min": base["time_min"],
             "distance_increase_rate": round(max(0.0, (best["distance_m"] - base["distance_m"]) / max(base["distance_m"], 1) * 100), 1),
@@ -3149,6 +3199,7 @@ def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, r
             "dark_sections": darks, "safety": {"score": best["score"], **best["sub_scores"]},
             "safety_places": [_place(p) for p in best.get("safety_pois", [])], "safe_paths": best.get("safe_paths", []),
             "theme_places": ([_place(p) for p in best["pois"][:300]] if theme not in POI_LESS_THEMES else []),
+            "recommended_places": (_spread_picks(best["pois"], best["distance_m"], 6) if theme not in POI_LESS_THEMES else []),
             "stops": stops_info, "kakao_map_url": kmap_url, "nearby_suggestion": nearby, "source": probe_source,
             "elevation": ({**slope, "summary": slope_text(slope)} if slope else None),
             "shortest_elevation": ({k: v for k, v in base_slope.items() if k != "profile"} if base_slope else None),
