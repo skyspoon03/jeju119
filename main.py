@@ -2332,6 +2332,28 @@ def _walk_leg(request, a, b, purpose):
             "map_url": r.get("map_url")}
 
 
+def _places_near_end(purpose, alight, e_info, k=6):
+    """[2026-10-20] 버스로 갈 때: 고른 장소 종류(예: 국물 요리집)를 '내린 정류장 ~ 목적지' 근처에서 추천"""
+    if not purpose: return None
+    themes, name, err = resolve_themes(purpose)
+    place = next((t for t in themes if is_place_theme(t)), None) if not err else None
+    if not place: return None
+    rules = get_theme_poi_rules(place)
+    if not rules: return None
+    pts = [(e_info["lat"], e_info["lng"]), (alight["lat"], alight["lng"])]
+    got = _parallel([(lambda p=p, r=r: fetch_kakao_poi_worker(p[0], p[1], 500, r)) for p in pts for r in rules])
+    pool = {}
+    for pois, _, ok in got:
+        for p in pois: pool.setdefault(p["id"], p)
+    items = sorted(pool.values(), key=lambda p: haversine_distance(e_info["lat"], e_info["lng"], p["lat"], p["lng"]))[:k]
+    label = (name or "").split(" + ")
+    label = next((x for x in label if "많은 길" in x), label[0] if label else "")
+    label = re.sub(r"(이|가|이\(가\)) 많은 길$", "", label)
+    return {"label": label, "count": len(pool),
+            "items": [{"name": p["name"], "category": p.get("category"), "address": p.get("address"), "lat": p["lat"], "lng": p["lng"],
+                       "from_end_m": int(haversine_distance(e_info["lat"], e_info["lng"], p["lat"], p["lng"]))} for p in items]}
+
+
 def _bus_option_brief(o):
     return {"route_no": o["route"]["no"], "route_id": o["route"]["id"], "route_type": o["route"].get("type"),
             "direction": f"{o['route'].get('start')} → {o['route'].get('end')}",
@@ -2406,8 +2428,10 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
                               {"name": f"{best['board']['name']} 정류장", "lat": best["board"]["lat"], "lng": best["board"]["lng"]}, purpose),
             lambda: _walk_leg(request, {"name": f"{best['alight']['name']} 정류장", "lat": best["alight"]["lat"], "lng": best["alight"]["lng"]},
                               {"name": e_info["name"], "lat": e_info["lat"], "lng": e_info["lng"]}, purpose),
-            lambda: _bus_live(best["route"]["id"])])
+            lambda: _bus_live(best["route"]["id"]),
+            lambda: _places_near_end(purpose, best["alight"], e_info)])
         return {"success": True, "mode": "bus", "start": s_info["name"], "end": e_info["name"],
+                "places_near_end": legs[3],
                 "purpose": purpose or "빠른 길", "purpose_chosen": bool(purpose), "best": _bus_option_brief(best), "live": legs[2],
                 "walk_to_stop": legs[0], "walk_from_stop": legs[1],
                 "other_options": [_bus_option_brief(o) for o in opts[1:]],

@@ -333,7 +333,7 @@ def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = 
         end: 목적지 (장소 이름이나 주소)
         start: 출발지. 모르면 비워 두세요
         route_no: 사용자가 말한 버스 번호 (예: "365"). 없으면 비워 두세요 → 가장 좋은 버스를 골라 줍니다
-        purpose: 걷는 구간의 경로 종류 — 사용자가 고른 것만 (예: "평지 길", "카페가 많은 길"). 사용자가 안 골랐으면 비워 두세요
+        purpose: (음식 종류·장소를 말했으면 그대로, 예: "국물 요리" → 도착지 근처 그 가게도 추천) 걷는 구간의 경로 종류 — 사용자가 고른 것만 (예: "평지 길", "카페가 많은 길"). 사용자가 안 골랐으면 비워 두세요
                  (그러면 걷는 구간은 가장 빠른 길로 안내하고, 결과에서 다른 경로 종류도 고를 수 있다고 알려 주세요)
         start_xy / end_xy: find_places 로 확인한 좌표 (있으면 넣기)
 
@@ -399,6 +399,14 @@ def plan_bus_trip(end: str, start: str = "", route_no: str = "", purpose: str = 
             out += "\n🔁 다른 버스: " + " / ".join(
                 f"{o['route_no']}번{('(' + _bus_kind(o).strip() + ')') if _bus_kind(o) else ''} ({o['board_stop']['name']} → {o['alight_stop']['name']}, 약 {o['total_min_est']}분)"
                 for o in res["other_options"]) + "\n"
+        pe = res.get("places_near_end") or {}
+        if pe.get("items"):
+            out += (f"\n🍽️ 도착지 근처 {pe['label']} 추천 (내린 정류장~목적지 500m 안 {pe['count']}곳 중 목적지에서 가까운 순):\n"
+                    + "\n".join(f"   {i}. {p['name']} ({p.get('category') or ''}) — 목적지에서 {p['from_end_m']}m · {p.get('address') or ''}"
+                                 for i, p in enumerate(pe["items"], 1))
+                    + "\n   (맛·평점은 반영하지 않음. 들르고 싶은 곳을 고르면 calculate_context_route 로 그 가게를 들렀다 가는 길을 찾으세요)\n")
+        elif pe and not pe.get("items"):
+            out += f"\n🍽️ 도착지 근처(500m 안)에서 {pe.get('label')}을(를) 찾지 못했어요.\n"
         out += f"\nℹ️ {res.get('note', '')}\n"
         if not res.get("purpose_chosen"):
             out += ("\n💬 걷는 구간은 가장 빠른 길로 안내했어요. 사용자에게 걷는 구간을 다른 종류로 바꿀 수 있다고 알려 주세요: "
