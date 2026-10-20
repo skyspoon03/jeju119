@@ -1131,6 +1131,13 @@ for _k, _g in FOOD_GROUPS.items():
     THEME_POI_RULES[_k] = [{"type": "category", "code": "FD6", "require": list(_g["words"]), "require_in_category": False}]
 
 
+def _theme_word(theme):
+    """문장에 넣을 장소 이름 (예: '국물요리' → '국물 요리집', 'custom:약국' → '약국')"""
+    if theme in FOOD_GROUPS:
+        return re.sub(r"(이|가) 많은 길$", "", FOOD_GROUPS[theme]["display"])
+    return theme.split(":", 1)[-1]
+
+
 def _food_group_of(w0):
     """말 속에 음식 종류가 있으면 그 묶음 이름 (예: '뜨끈한국류위주의음식점' → '국물요리')"""
     if w0 in ("회", "회집", "횟집"): return "해산물"
@@ -2852,7 +2859,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     if "안심" in themes and not stop_list:
         floor = base["lamps_per_km"] * 0.8
         allowed = [c for c in allowed if c is base or c["lamps_per_km"] >= floor] or allowed
-    target_word = theme.split(":", 1)[-1]
+    target_word = _theme_word(theme)
 
     def poi_score(c):
         detour = max(0.0, (c["distance_m"] - d_short) / max(d_short, 1.0) * 100.0)
@@ -2895,7 +2902,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         elif theme == "평지" and best.get("slope"): reason += f" 그중 오르막이 가장 적은 길이에요 (오르막 총 {best['slope']['ascent_m']:.0f}m)."
         elif theme == "언덕" and best.get("slope"): reason += f" 그중 오르막이 가장 많은 길이에요 (오르막 총 {best['slope']['ascent_m']:.0f}m)."
         elif is_place_theme(theme):
-            tw = theme.split(":", 1)[-1]
+            tw = _theme_word(theme)
             reason += f" 그중 길 주변에 {tw}{_josa_iga(tw)} 가장 많은 길이에요 ({len(best['pois'])}곳)."
         n_cmp = len([c for c in evals if c.get("forced")])
         if n_cmp > 1:
@@ -3082,7 +3089,7 @@ def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_mi
         c["loop_score"] = round(base_s * 0.5 + fit * 100 * 0.25 + (1 - c["retrace"]) * 100 * 0.25, 1)
     best = max(allowed, key=lambda c: c["loop_score"])
 
-    tw = theme.split(":", 1)[-1]
+    tw = _theme_word(theme)
     head = (f"{minutes}분 산책 코스예요. " +
             (f"들를 곳({', '.join(p['name'] for p in stop_list)})을 지나 " if stop_list else
              f"출발지에서 {_dir_name(best['bearing'])} 방향으로 " if best.get("bearing") is not None else "") +
