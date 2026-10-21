@@ -1,0 +1,126 @@
+"""제주관광빅데이터플랫폼(data.ijto.or.kr) 데이터를 길찾기에 붙이는 모듈 [추가 2026-10-21]
+
+쓰는 파일 (data/tourism/)
+- jeju_admin_dong.geojson : 플랫폼 '법정리 경계'를 행정동 43개로 합친 것 (tools/build_tourism_data.py 로 만듦)
+- region_stats.json       : 플랫폼 자료실 보고서의 행정동별 관광 지표 (관광객 방문, 내비 검색, 야간 도착, 장애인 관광객)
+- spots.json              : 야간관광 분석의 '저녁에 관광객이 많이 가는 곳', 관광약자 분석의 '무장애 관광지'
+
+서버에 따로 설치할 것 없이 표준 파이썬만 씀 (shapely 없이 점이 어느 동네인지 계산)
+"""
+import json
+import os
+
+_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "tourism")
+_DONGS = None      # [(이름, 시, [(minx,miny,maxx,maxy), 링 목록])]
+STATS = {}
+SPOTS = {}
+
+
+def _load():
+    global _DONGS, STATS, SPOTS
+    if _DONGS is not None:
+        return
+    _DONGS = []
+    try:
+        with open(os.path.join(_DIR, "jeju_admin_dong.geojson"), encoding="utf-8") as fp:
+            geo = json.load(fp)
+        for f in geo["features"]:
+            g = f["geometry"]
+            polys = g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]
+            parts = []
+            for poly in polys:
+                xs = [p[0] for p in poly[0]]; ys = [p[1] for p in poly[0]]
+                parts.append(((min(xs), min(ys), max(xs), max(ys)), poly))
+            _DONGS.append((f["properties"]["name"], f["properties"].get("city"), parts))
+        with open(os.path.join(_DIR, "region_stats.json"), encoding="utf-8") as fp:
+            STATS = json.load(fp)
+        with open(os.path.join(_DIR, "spots.json"), encoding="utf-8") as fp:
+            SPOTS = json.load(fp)
+        print(f"✅ 관광 데이터(제주관광빅데이터플랫폼): 행정동 {len(_DONGS)}개, 지표 {len(STATS.get('regions', {}))}곳")
+    except Exception as e:
+        print(f"⚠️ 관광 데이터를 읽지 못함 (이 기능만 꺼짐): {e}")
+
+
+def ready():
+    _load()
+    return bool(_DONGS) and bool(STATS)
+
+
+def _in_ring(x, y, ring):
+    inside = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        xi, yi = ring[i][0], ring[i][1]
+        xj, yj = ring[j][0], ring[j][1]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def region_of(lat, lng):
+    """좌표 → 행정동 이름 (못 찾으면 None)"""
+    _load()
+    try:
+        x, y = float(lng), float(lat)
+    except (TypeError, ValueError):
+        return None
+    for name, _city, parts in _DONGS or []:
+        for (minx, miny, maxx, maxy), poly in parts:
+            if minx <= x <= maxx and miny <= y <= maxy and _in_ring(x, y, poly[0]) \
+                    and not any(_in_ring(x, y, hole) for hole in poly[1:]):
+                return name
+    # 바닷가·항구처럼 경계선 바로 밖(바다 쪽)에 찍힌 점은 1km 안의 가장 가까운 동네로
+    best, best_d = None, 0.01 ** 2
+    for name, _city, parts in _DONGS or []:
+        for (minx, miny, maxx, maxy), poly in parts:
+            if minx - 0.01 <= x <= maxx + 0.01 and miny - 0.01 <= y <= maxy + 0.01:
+                for px, py in poly[0]:
+                    d = (px - x) ** 2 + ((py - y) * 1.2) ** 2
+                    if d < best_d:
+                        best, best_d = name, d
+    return best
+
+
+def region_facts(name):
+    """행정동 하나의 관광 지표를 짧은 문장 조각들로"""
+    _load()
+    r = (STATS.get("regions") or {}).get(name)
+    if not r:
+        return []
+    out = [f"관광객 방문 제주 {r['visitors_rank_all']}위 (2026년 8월 이동통신 {r['visitors_2026_08']:,}명)"]
+    if r.get("nav_rank"):
+        out.append(f"관광객 내비 목적지 검색 {r['nav_rank']}위 (2024년 3분기)")
+    if r.get("night_arrival_rank_18_21"):
+        out.append(f"저녁 6~9시 관광객 도착 {r['night_arrival_rank_18_21']}위 (2024년 여름)")
+    if r.get("disabled_rank"):
+        out.append(f"장애인 관광객 방문 {r['disabled_rank']}위 (2020년 6월)")
+    return out
+
+
+def route_context(points):
+    """경로가 지나가는 동네들(출발·중간·도착 등 좌표 목록)의 관광 지표 요약 → 결과에 붙일 dict"""
+    if not ready():
+        return None
+    names = []
+    for lat, lng in points:
+        n = region_of(lat, lng)
+        if n and n not in names:
+            names.append(n)
+    if not names:
+        return None
+    items = [{"region": n, "facts": region_facts(n)} for n in names[:3]]
+    return {"regions": items,
+            "source": "제주관광빅데이터플랫폼(data.ijto.or.kr) 법정리 경계·방문 패턴 보고서·카드소비 및 내비게이션 분석·야간관광 분석·관광약자 분석"}
+
+
+def spot_list(kind):
+    """'night_walk' 또는 'barrier_free' 장소 목록 (source, note, items)"""
+    _load()
+    return SPOTS.get(kind) or {}
+
+
+def fact(key):
+    """실태조사·F&B 등 한 줄 근거 (예: fact('survey_2025'))"""
+    _load()
+    return STATS.get(key) or {}

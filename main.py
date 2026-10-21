@@ -4,6 +4,7 @@ import sys
 import re
 import requests
 import bus
+import tourism_data      # [추가 2026-10-21] 제주관광빅데이터플랫폼 데이터 (동네별 관광 지표·밤 산책·무장애 장소)
 from requests.adapters import HTTPAdapter
 # [수정 2026-10-15 #40] 카카오·티맵 연결을 매번 새로 만들지 않고 다시 씀 (해외 서버에서 특히 빨라짐)
 _HTTP = requests.Session()
@@ -2462,7 +2463,10 @@ def bus_status():
 # ---------------------------------------------------------------------------
 SUGGEST_WALK_M = 2500          # 이보다 가까우면 '걸어서', 멀면 버스 안내
 WANT_WORDS = {
-    "바다": ("바다", "해변", "해수욕장", "바닷가", "해안", "포구", "물놀이"),
+    # [추가 2026-10-21] 제주관광빅데이터플랫폼 자료로 고르는 후보 (먼저 검사해야 '밤바다'가 '바다'로 빠지지 않음)
+    "밤산책": ("밤 산책", "밤산책", "밤바다", "야경", "야간", "야시장", "밤에 걷", "밤에 산책", "밤 나들이", "밤마실", "저녁 산책"),
+    "무장애": ("무장애", "휠체어", "유모차", "어르신", "노약자", "관광약자", "장애인", "부모님", "배리어프리", "걷기 편한", "편하게 갈"),
+    "바다":("바다", "해변", "해수욕장", "바닷가", "해안", "포구", "물놀이"),
     "음식점": ("맛집", "음식점", "식당", "밥", "먹을", "먹자", "저녁", "점심", "아침", "밥집", "횟집", "고기"),
     "카페": ("카페", "커피", "디저트", "빵"),
     "관광지": ("관광지", "볼거리", "구경", "가볼", "놀러", "명소", "오름", "공원"),
@@ -2485,7 +2489,12 @@ def _resolve_area(q):
 def _want_kind(want):
     w = str(want or "")
     for k, words in WANT_WORDS.items():
-        if any(x in w for x in words): return k
+        if any(x in w for x in words):
+            # "어르신이랑 밥 먹을 곳", "야시장 근처 카페"처럼 먹을 곳·카페를 찾는 말이면 그쪽이 먼저
+            if k in ("밤산책", "무장애"):
+                for k2 in ("음식점", "카페"):
+                    if any(x in w for x in WANT_WORDS[k2]) and "야시장" not in w: return k2
+            return k
     return "기타"
 
 
@@ -2607,6 +2616,70 @@ def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3):
     return out, len(items)
 
 
+_SPOT_XY = {}      # 장소 이름 → 카카오 좌표 (공개된 관광지 이름이라 서버가 켜져 있는 동안 기억해 둠)
+
+
+def _spot_xy(query):
+    if query not in _SPOT_XY:
+        hit = search_kakao_place(query)
+        if not hit or hit.get("out_of_jeju"):
+            return None          # 못 찾으면 기억하지 않음 (잠깐 연결이 끊긴 경우 다음에 다시 찾게)
+        _SPOT_XY[query] = hit
+    return _SPOT_XY[query]
+
+
+def _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=""):
+    """[추가 2026-10-21] 제주관광빅데이터플랫폼 보고서에 나온 장소 중 가까운 곳
+    - 밤산책: 2024년 여름 저녁 6~9시 관광객이 내비로 많이 간 해변·관광지·시장 (야간관광 패턴 분석)
+    - 무장애: 관광약자가 많이 찾는 무장애 관광지 (관광약자 제주관광현황 분석)"""
+    spec = tourism_data.spot_list("night_walk" if kind == "밤산책" else "barrier_free")
+    items = spec.get("items") or []
+    if not items:
+        return [], "관광 데이터 파일을 읽지 못해 이 기능을 쓸 수 없어요."
+    if kind == "밤산책" and want:     # "밤바다" → 해변만, "야시장" → 시장만
+        if any(w in want for w in ("바다", "해변", "해수욕장")):
+            items = [it for it in items if it.get("kind") == "해변"] or items
+        elif any(w in want for w in ("시장", "쇼핑")):
+            items = [it for it in items if "시장" in (it.get("kind") or "")] or items
+    found = _parallel([(lambda it=it: _spot_xy(it["query"])) for it in items])
+    R = radius_m or (25000 if not area_q else 10000)
+    rows = []
+    for it, hit in zip(items, found):
+        if not hit:
+            continue
+        d = haversine_distance(c_lat, c_lng, hit["lat"], hit["lng"])
+        if d <= R:
+            rows.append((d, it, hit))
+    rows.sort(key=lambda x: x[0])
+    cands = []
+    for d, it, hit in rows[:max(1, min(int(k or 4), 8))]:
+        region = tourism_data.region_of(hit["lat"], hit["lng"])
+        if kind == "밤산책":
+            why = (f"2024년 여름 저녁 6~9시 관광객 {'쇼핑' if it.get('rank_group') == '쇼핑' else '관광지'} 도착 {it['rank']}위"
+                   + (f"({it['visits']:,}건)" if it.get("visits") else "") + " — 제주관광공사 야간관광 패턴 분석")
+        else:
+            why = f"무장애 관광지 인기 {it['rank']}위 (비짓제주 #무장애관광) — 제주관광공사 관광약자 분석"
+        facts = tourism_data.region_facts(region)[:2] if region else []
+        if facts:
+            why += f"\n   {region}: " + ", ".join(facts)
+        cands.append({"name": it["name"], "type": it.get("kind") or ("무장애 관광지" if kind == "무장애" else "밤 산책"),
+                      "address": hit.get("address"), "lat": hit["lat"], "lng": hit["lng"], "why": why, "region": region})
+    if not cands:
+        return [], f"출발지에서 {R / 1000:.0f}km 안에는 보고서에 나온 {'밤 산책' if kind == '밤산책' else '무장애'} 장소가 없어요."
+    if kind == "밤산책":
+        note = ("저녁에 관광객이 실제로 많이 간 곳(내비 도착 순위)이라 사람이 있는 편이에요. "
+                "가는 길은 calculate_context_route 에서 '밝은 길'로 고르면 가로등이 많은 길로 안내해요. "
+                f"(출처: {spec.get('source')})")
+    else:
+        s = tourism_data.fact("survey_2025")
+        note = ("휠체어·유모차로 다니기 편한 곳으로 알려진 관광지예요. 길 자체의 턱·계단 정보는 없어서 현장 확인이 필요해요. "
+                "가는 길은 '평지 길'(높이 자료가 있을 때) + '밝은 길', 멀면 plan_bus_trip 의 저상버스 정보를 함께 보세요. "
+                + (f"제주 관광객 {s['with_vulnerable_companion_pct']:g}%가 유아·고령자·장애인과 함께 여행해요(2025 방문관광객 실태조사). "
+                   if s.get("with_vulnerable_companion_pct") else "")
+                + f"(출처: {spec.get('source')})")
+    return cands, note
+
+
 @app.get("/api/suggest")
 def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(None), start_xy: str = Query(None),
             radius_m: int = Query(None), end: str = Query(None), end_xy: str = Query(None), k: int = Query(4)):
@@ -2629,7 +2702,9 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
         c_lat, c_lng = c_info["lat"], c_info["lng"]
         cands, note = [], None
 
-        if kind in ("음식점", "카페"):
+        if kind in ("밤산책", "무장애"):
+            cands, note = _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=str(want))
+        elif kind in ("음식점", "카페"):
             R = radius_m or (1200 if not area_q else 2000)     # 숙소·출발지 주변이면 걸어갈 만한 1.2km
             streets, total = _food_streets(c_lat, c_lng, R, code=("FD6" if kind == "음식점" else "CE7"))
             for s in streets:
@@ -2640,6 +2715,11 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                 note = f"이 근처(반경 {R / 1000:.1f}km)에는 {kind}이 몰려 있는 거리가 없어요 (전체 {total}곳)."
             else:
                 note = "별점이 아니라 '가게가 얼마나 모여 있는지'로 고른 곳이에요. 가게마다 맛·평은 직접 확인해 보세요."
+                fnb = tourism_data.fact("fnb_2025")
+                if kind == "음식점" and fnb.get("takeout_reason_on_way_to_lodging_pct") and not area_q:
+                    note += (f" (숙소 근처 음식점 거리를 먼저 보여 주는 이유: 제주 관광객이 포장 주문을 한 이유 1위가 "
+                             f"'숙소 가는 길에 식당이 있어서'({'~'.join(f'{v:g}' for v in sorted(fnb['takeout_reason_on_way_to_lodging_pct']))}%) — "
+                             f"제주관광빅데이터플랫폼 F&B 소비 분석)")
         else:
             rad = radius_m or ((15000 if kind == "바다" else 8000) if not area_q else 5000)
             # [수정 2026-10-16] '공원', '오름', '박물관'처럼 종류를 콕 집으면 그 말로만 찾고, 분류(카테고리)에 그 말이 있는 곳만
@@ -3188,8 +3268,17 @@ def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, r
     base_slope = base.get("slope") if base else None
     elevation = ({**{k: v for k, v in slope.items() if k != "profile"}, "summary": slope_text(slope),
                   "shortest_ascent_m": (base_slope or {}).get("ascent_m")} if slope else None)
+    # [추가 2026-10-21] 지나가는 동네의 관광 지표 (제주관광빅데이터플랫폼) — 출발·가운데·도착 지점 기준
+    poly = best.get("polyline") or []
+    pts = [(s_info["lat"], s_info["lng"])] + ([tuple(poly[len(poly) // 2][:2])] if poly else []) + [(e_info["lat"], e_info["lng"])]
+    try:
+        tourism_ctx = tourism_data.route_context(pts)
+    except Exception as ex:
+        print(f"⚠️ 관광 데이터 붙이기 실패: {ex}")
+        tourism_ctx = None
     result = {
         "success": True, "mode": mode, "map_url": map_url, "nearby_suggestion": nearby, "place_source": probe_source,
+        "tourism_context": tourism_ctx,
         "request_time": t0.strftime("%H:%M"), "purpose_theme": theme_name, "theme_key": theme,
         "has_alternative_route": has_alt, "selection_reason": reason, "distance_notice": notice,
         "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2),

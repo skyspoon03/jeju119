@@ -1,0 +1,415 @@
+{
+ "about": "제주관광빅데이터플랫폼(data.ijto.or.kr) 자료실 자료에서 옮겨 적은 행정동별 관광 지표. 숫자는 각 보고서 표 그대로.",
+ "sources": {
+  "visitors_2026_08": "제주 관광객 방문 패턴 분석 보고서 2026년 10월호(분석월 2026-08), 이동통신(SKT) 기반 행정동 방문객 p20·p32 — 2일 이상 머물면 중복 집계",
+  "nav_2024q3": "2024년 3분기 제주방문 관광객 카드소비 및 내비게이션 분석(VOL.21, 2024.11) p13 — 티맵 관광객 목적지 검색 건수(주행 완료)",
+  "card_2024q3_mil": "같은 보고서 p3 — 신한카드 기반 관광객 카드소비(백만원)",
+  "disabled_visitors_2020_06": "제주관광 빅데이터 이슈 분석 '관광약자 주요 관광지역 분석'(2020.11, GIS United) p22 — SKT 장애인 관광객 유동인구(2020년 6월)",
+  "night_card_share_18_21_pct": "2024년 여름철 제주 야간관광 패턴 분석(2025.5) p19~22 — 18~21시 카드소비 지역 비중",
+  "night_arrival_rank_18_21": "같은 보고서 p29 — 18~21시 티맵 도착 순위"
+ },
+ "regions": {
+  "용담2동": {
+   "city": "제주시",
+   "visitors_2026_08": 1945413,
+   "visitors_rank_all": 1,
+   "visitors_yoy_pct": 31.1,
+   "nav_2024q3": 139979,
+   "nav_rank": 4,
+   "card_2024q3_mil": 52850,
+   "card_rank": 4,
+   "disabled_visitors_2020_06": 19646,
+   "disabled_rank": 1,
+   "night_card_share_18_21_pct": 5.2,
+   "night_card_rank": 6,
+   "night_arrival_rank_18_21": 2
+  },
+  "애월읍": {
+   "city": "제주시",
+   "visitors_2026_08": 1218353,
+   "visitors_rank_all": 2,
+   "visitors_yoy_pct": -1.4,
+   "nav_2024q3": 196394,
+   "nav_rank": 1,
+   "card_2024q3_mil": 46972,
+   "card_rank": 5,
+   "disabled_visitors_2020_06": 11025,
+   "disabled_rank": 2,
+   "night_card_share_18_21_pct": 6.6,
+   "night_card_rank": 3,
+   "night_arrival_rank_18_21": 1
+  },
+  "조천읍": {
+   "city": "제주시",
+   "visitors_2026_08": 905787,
+   "visitors_rank_all": 4,
+   "visitors_yoy_pct": 10.6,
+   "nav_2024q3": 131497,
+   "nav_rank": 7,
+   "card_2024q3_mil": 37634,
+   "card_rank": 6,
+   "disabled_visitors_2020_06": 8093,
+   "disabled_rank": 5,
+   "night_card_share_18_21_pct": 5.6,
+   "night_card_rank": 5,
+   "night_arrival_rank_18_21": 4
+  },
+  "구좌읍": {
+   "city": "제주시",
+   "visitors_2026_08": 851452,
+   "visitors_rank_all": 5,
+   "visitors_yoy_pct": 4.0,
+   "nav_2024q3": 159594,
+   "nav_rank": 2,
+   "card_2024q3_mil": 27624,
+   "card_rank": 10,
+   "disabled_visitors_2020_06": 6640,
+   "disabled_rank": 8,
+   "night_arrival_rank_18_21": 9
+  },
+  "한림읍": {
+   "city": "제주시",
+   "visitors_2026_08": 826117,
+   "visitors_rank_all": 6,
+   "visitors_yoy_pct": 8.2,
+   "nav_2024q3": 133442,
+   "nav_rank": 6,
+   "card_2024q3_mil": 28931,
+   "card_rank": 9,
+   "disabled_visitors_2020_06": 7051,
+   "disabled_rank": 7,
+   "night_card_share_18_21_pct": 4.5,
+   "night_card_rank": 7,
+   "night_arrival_rank_18_21": 5
+  },
+  "연동": {
+   "city": "제주시",
+   "visitors_2026_08": 598231,
+   "visitors_rank_all": 9,
+   "visitors_yoy_pct": -28.3,
+   "nav_2024q3": 66116,
+   "nav_rank": 11,
+   "card_2024q3_mil": 54749,
+   "card_rank": 3,
+   "disabled_visitors_2020_06": 9020,
+   "disabled_rank": 3,
+   "night_card_share_18_21_pct": 6.3,
+   "night_card_rank": 4,
+   "night_arrival_rank_18_21": 10
+  },
+  "노형동": {
+   "city": "제주시",
+   "visitors_2026_08": 547713,
+   "visitors_rank_all": 10,
+   "visitors_yoy_pct": 3.9,
+   "nav_2024q3": 77395,
+   "nav_rank": 9,
+   "card_2024q3_mil": 127461,
+   "card_rank": 1,
+   "disabled_visitors_2020_06": 6133,
+   "disabled_rank": 9,
+   "night_card_share_18_21_pct": 16.7,
+   "night_card_rank": 1,
+   "night_arrival_rank_18_21": 7
+  },
+  "도두동": {
+   "city": "제주시",
+   "visitors_2026_08": 413895,
+   "visitors_rank_all": 13,
+   "visitors_yoy_pct": -1.4,
+   "nav_2024q3": 52432,
+   "nav_rank": 13
+  },
+  "한경면": {
+   "city": "제주시",
+   "visitors_2026_08": 365305,
+   "visitors_rank_all": 17,
+   "visitors_yoy_pct": -0.9,
+   "nav_2024q3": 47019,
+   "nav_rank": 15
+  },
+  "건입동": {
+   "city": "제주시",
+   "visitors_2026_08": 357351,
+   "visitors_rank_all": 18,
+   "visitors_yoy_pct": 9.1
+  },
+  "이도2동": {
+   "city": "제주시",
+   "visitors_2026_08": 349337,
+   "visitors_rank_all": 19,
+   "visitors_yoy_pct": 12.5,
+   "card_2024q3_mil": 14596,
+   "card_rank": 15
+  },
+  "삼도2동": {
+   "city": "제주시",
+   "visitors_2026_08": 251552,
+   "visitors_rank_all": 21,
+   "visitors_yoy_pct": 11.9,
+   "card_2024q3_mil": 14806,
+   "card_rank": 14
+  },
+  "아라동": {
+   "city": "제주시",
+   "visitors_2026_08": 233133,
+   "visitors_rank_all": 22,
+   "visitors_yoy_pct": 5.3
+  },
+  "이호동": {
+   "city": "제주시",
+   "visitors_2026_08": 201286,
+   "visitors_rank_all": 24,
+   "visitors_yoy_pct": 10.5
+  },
+  "일도1동": {
+   "city": "제주시",
+   "visitors_2026_08": 192759,
+   "visitors_rank_all": 25,
+   "visitors_yoy_pct": 114.9
+  },
+  "외도동": {
+   "city": "제주시",
+   "visitors_2026_08": 153690,
+   "visitors_rank_all": 28,
+   "visitors_yoy_pct": 2.8
+  },
+  "오라동": {
+   "city": "제주시",
+   "visitors_2026_08": 143889,
+   "visitors_rank_all": 30,
+   "visitors_yoy_pct": -8.0
+  },
+  "봉개동": {
+   "city": "제주시",
+   "visitors_2026_08": 121988,
+   "visitors_rank_all": 32,
+   "visitors_yoy_pct": 14.3
+  },
+  "우도면": {
+   "city": "제주시",
+   "visitors_2026_08": 112833,
+   "visitors_rank_all": 33,
+   "visitors_yoy_pct": -11.9
+  },
+  "삼양동": {
+   "city": "제주시",
+   "visitors_2026_08": 109916,
+   "visitors_rank_all": 34,
+   "visitors_yoy_pct": 9.0
+  },
+  "추자면": {
+   "city": "제주시",
+   "visitors_2026_08": 103500,
+   "visitors_rank_all": 35,
+   "visitors_yoy_pct": -9.8
+  },
+  "이도1동": {
+   "city": "제주시",
+   "visitors_2026_08": 99474,
+   "visitors_rank_all": 37,
+   "visitors_yoy_pct": -46.4
+  },
+  "일도2동": {
+   "city": "제주시",
+   "visitors_2026_08": 96436,
+   "visitors_rank_all": 38,
+   "visitors_yoy_pct": -25.0
+  },
+  "삼도1동": {
+   "city": "제주시",
+   "visitors_2026_08": 78757,
+   "visitors_rank_all": 39,
+   "visitors_yoy_pct": 20.9
+  },
+  "화북동": {
+   "city": "제주시",
+   "visitors_2026_08": 61382,
+   "visitors_rank_all": 41,
+   "visitors_yoy_pct": -7.7
+  },
+  "용담1동": {
+   "city": "제주시",
+   "visitors_2026_08": 49477,
+   "visitors_rank_all": 42,
+   "visitors_yoy_pct": 1.3
+  },
+  "안덕면": {
+   "city": "서귀포시",
+   "visitors_2026_08": 916988,
+   "visitors_rank_all": 3,
+   "visitors_yoy_pct": 2.6,
+   "nav_2024q3": 154701,
+   "nav_rank": 3,
+   "card_2024q3_mil": 34019,
+   "card_rank": 7,
+   "disabled_visitors_2020_06": 8716,
+   "disabled_rank": 4,
+   "night_card_share_18_21_pct": 4.2,
+   "night_card_rank": 8,
+   "night_arrival_rank_18_21": 8
+  },
+  "예래동": {
+   "city": "서귀포시",
+   "visitors_2026_08": 628742,
+   "visitors_rank_all": 7,
+   "visitors_yoy_pct": -5.9,
+   "nav_2024q3": 124338,
+   "nav_rank": 8,
+   "card_2024q3_mil": 65849,
+   "card_rank": 2,
+   "disabled_visitors_2020_06": 5923,
+   "disabled_rank": 10,
+   "night_card_share_18_21_pct": 7.7,
+   "night_card_rank": 2,
+   "night_arrival_rank_18_21": 3
+  },
+  "성산읍": {
+   "city": "서귀포시",
+   "visitors_2026_08": 626668,
+   "visitors_rank_all": 8,
+   "visitors_yoy_pct": -1.0,
+   "nav_2024q3": 137081,
+   "nav_rank": 5,
+   "card_2024q3_mil": 29628,
+   "card_rank": 8,
+   "disabled_visitors_2020_06": 7972,
+   "disabled_rank": 6,
+   "night_card_share_18_21_pct": 3.9,
+   "night_card_rank": 9,
+   "night_arrival_rank_18_21": 6
+  },
+  "표선면": {
+   "city": "서귀포시",
+   "visitors_2026_08": 415039,
+   "visitors_rank_all": 11,
+   "visitors_yoy_pct": -1.7,
+   "nav_2024q3": 60603,
+   "nav_rank": 12,
+   "card_2024q3_mil": 21030,
+   "card_rank": 13,
+   "disabled_visitors_2020_06": 5428,
+   "disabled_rank": 11
+  },
+  "대륜동": {
+   "city": "서귀포시",
+   "visitors_2026_08": 414878,
+   "visitors_rank_all": 12,
+   "visitors_yoy_pct": 57.8,
+   "card_2024q3_mil": 24189,
+   "card_rank": 12,
+   "disabled_visitors_2020_06": 3118,
+   "disabled_rank": 15
+  },
+  "대정읍": {
+   "city": "서귀포시",
+   "visitors_2026_08": 409371,
+   "visitors_rank_all": 14,
+   "visitors_yoy_pct": -18.8,
+   "nav_2024q3": 49106,
+   "nav_rank": 14,
+   "disabled_visitors_2020_06": 4173,
+   "disabled_rank": 12
+  },
+  "중문동": {
+   "city": "서귀포시",
+   "visitors_2026_08": 406597,
+   "visitors_rank_all": 15,
+   "visitors_yoy_pct": 1.6,
+   "nav_2024q3": 68552,
+   "nav_rank": 10,
+   "card_2024q3_mil": 26015,
+   "card_rank": 11,
+   "disabled_visitors_2020_06": 3854,
+   "disabled_rank": 14,
+   "night_card_share_18_21_pct": 3.5,
+   "night_card_rank": 10
+  },
+  "대천동": {
+   "city": "서귀포시",
+   "visitors_2026_08": 373174,
+   "visitors_rank_all": 16,
+   "visitors_yoy_pct": -3.7
+  },
+  "남원읍": {
+   "city": "서귀포시",
+   "visitors_2026_08": 337957,
+   "visitors_rank_all": 20,
+   "visitors_yoy_pct": 4.5,
+   "disabled_visitors_2020_06": 3991,
+   "disabled_rank": 13
+  },
+  "중앙동": {
+   "city": "서귀포시",
+   "visitors_2026_08": 206248,
+   "visitors_rank_all": 23,
+   "visitors_yoy_pct": 40.0
+  },
+  "송산동": {
+   "city": "서귀포시",
+   "visitors_2026_08": 183772,
+   "visitors_rank_all": 26,
+   "visitors_yoy_pct": 17.2
+  },
+  "정방동": {
+   "city": "서귀포시",
+   "visitors_2026_08": 168741,
+   "visitors_rank_all": 27,
+   "visitors_yoy_pct": -7.8
+  },
+  "천지동": {
+   "city": "서귀포시",
+   "visitors_2026_08": 151381,
+   "visitors_rank_all": 29,
+   "visitors_yoy_pct": -1.2
+  },
+  "영천동": {
+   "city": "서귀포시",
+   "visitors_2026_08": 132455,
+   "visitors_rank_all": 31,
+   "visitors_yoy_pct": -35.9
+  },
+  "동홍동": {
+   "city": "서귀포시",
+   "visitors_2026_08": 103137,
+   "visitors_rank_all": 36,
+   "visitors_yoy_pct": 8.4
+  },
+  "효돈동": {
+   "city": "서귀포시",
+   "visitors_2026_08": 72600,
+   "visitors_rank_all": 40,
+   "visitors_yoy_pct": -10.9
+  },
+  "서홍동": {
+   "city": "서귀포시",
+   "visitors_2026_08": 29721,
+   "visitors_rank_all": 43,
+   "visitors_yoy_pct": -38.3
+  }
+ },
+ "survey_2025": {
+  "source": "2025 제주특별자치도 방문관광객 실태조사(내국인 7,015명, 가중값 적용) — Claude가 원자료로 계산",
+  "need_distance_transport_pct": 47.5,
+  "trekking_pct": 62.7,
+  "with_vulnerable_companion_pct": 18.9,
+  "bus_use_pct": 6.2,
+  "transit_satisfaction_bus_users": 3.44,
+  "transit_satisfaction_non_users": 3.67
+ },
+ "fnb_2025": {
+  "source": "2025 제주관광심층분석보고서_제주 F&B소비 분석 — 포장 주문 이유",
+  "takeout_reason_on_way_to_lodging_pct": [
+   36.2,
+   34.0
+  ]
+ },
+ "vulnerable_2023": {
+  "source": "통계청-SKT 가명정보 결합 관광약자 제주관광현황 분석(2023.7)",
+  "share_pct": 15.9,
+  "count": 1480000,
+  "elderly_pct": 51.0,
+  "infant_family_pct": 34.9,
+  "disabled_pct": 13.5
+ }
+}
