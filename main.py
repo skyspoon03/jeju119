@@ -1772,6 +1772,49 @@ def _static_page(name):
 def page_guide():
     return _static_page("guide.html")
 
+@app.get("/analysis")
+def page_analysis():
+    """[추가 2026-10-24] 데이터 분석 탭: 동네별 관광객 수 vs 가로등·보안등 수 (data/tourism/lamps_vs_tourists.csv)"""
+    import csv, html as _h
+    from fastapi.responses import HTMLResponse
+    base = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(base, "data", "tourism", "lamps_vs_tourists.csv"), encoding="utf-8-sig") as f:
+        rows = [r for r in csv.DictReader(f)]
+    num = lambda v: float(v) if str(v or "").strip() else None
+    for r in rows:
+        r["_t"], r["_l"], r["_rank"] = num(r["관광객_2026_08"]), num(r["가로등_보안등"]), num(r["관광객_순위"])
+        r["_per"], r["_night"] = num(r["관광객1만명당_가로등"]), num(r["야간도착_순위_18_21"])
+    rows.sort(key=lambda r: r["_rank"] or 999)
+    top = rows[:10]
+    T, L = sum(r["_t"] for r in rows), sum(r["_l"] for r in rows)
+    tT, tL = sum(r["_t"] for r in top), sum(r["_l"] for r in top)
+    per_top, per_rest = tL / tT * 1e4, (L - tL) / (T - tT) * 1e4
+    tiles = (f'<div class="tile"><span>관광객 많은 10개 동네에 몰린 관광객</span><b>{tT / T * 100:.0f}%</b></div>'
+             f'<div class="tile"><span>같은 10개 동네에 있는 가로등·보안등</span><b>{tL / L * 100:.0f}%</b></div>'
+             f'<div class="tile"><span>관광객 1만 명당 가로등 (10개 동네 / 나머지)</span><b>{per_top:.1f} / {per_rest:.1f}</b></div>')
+    vmax = max([r["_per"] for r in top] + [per_rest]) * 1.08
+    pct = lambda v: f"{v / vmax * 100:.1f}%"
+    bars = []
+    for r in top:
+        v = r["_per"]
+        night = f'<span class="mu"> · 밤 도착 {int(r["_night"])}위</span>' if r["_night"] else ""
+        bars.append(f'<div class="row" title="{_h.escape(r["행정동"])}: 관광객 {int(r["_t"]):,}명, 가로등 {int(r["_l"]):,}개 → 1만 명당 {v:.1f}개">'
+                    f'<div class="lab">{_h.escape(r["행정동"])} <span class="mu">({int(r["_rank"])}위)</span></div>'
+                    f'<div class="track"><div class="bar" style="width:{pct(v)}"></div><span class="ref" style="left:{pct(per_rest)}"></span></div>'
+                    f'<div class="val"><b>{v:.1f}</b>{night}</div></div>')
+    chart = (f'<div class="chart" role="img" aria-label="관광객 방문 상위 10개 동네의 관광객 1만 명당 가로등 수">{"".join(bars)}'
+             f'<div class="row"><div class="lab"></div><div class="track legend">'
+             f'<span class="rf" style="left:{pct(per_rest)}">나머지 {len(rows) - 10}개 동네 평균 {per_rest:.1f}</span></div><div class="val"></div></div></div>')
+    table = "".join(
+        f'<tr{" class=top" if i < 10 else ""}><td>{_h.escape(r["행정동"])}</td><td>{_h.escape(r["시"])}</td><td class="n">{int(r["_rank"])}</td>'
+        f'<td class="n">{int(r["_t"]):,}</td><td class="n">{int(r["_l"]):,}</td><td class="n">{r["_per"]:.1f}</td>'
+        f'<td class="n">{int(r["_night"]) if r["_night"] else "–"}</td></tr>' for i, r in enumerate(rows))
+    with open(os.path.join(base, "pages", "analysis.html"), encoding="utf-8") as f:
+        page = f.read()
+    page = (page.replace("{{TILES}}", tiles).replace("{{CHART}}", chart).replace("{{TABLE}}", table)
+                .replace("{{N_REGIONS}}", str(len(rows))).replace("{{N_LAMPS}}", f"{int(L):,}"))
+    return HTMLResponse(page)
+
 @app.get("/sources")
 def page_sources():
     """[추가 2026-10-24] 데이터 출처 탭 (가로등·안전시설·높낮이·버스·관광 데이터)"""
