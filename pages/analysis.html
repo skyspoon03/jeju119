@@ -23,7 +23,7 @@ nav.tabs a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--lamp)
 @media (max-width:560px){.row{grid-template-columns:72px 1fr 44px;font-size:12.5px}.val .mu{display:none}h1{font-size:22px}}
 .tbl{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
 th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;white-space:nowrap}th{color:var(--sub);font-weight:600;font-size:13px}
-td.n,th.n{text-align:right}tr.top td:first-child{font-weight:700}tr.ex td{color:var(--sub)}
+td.n,th.n{text-align:right}tr.top td:first-child{font-weight:700}tr.ex td{color:var(--sub)}table.cmp td:first-child{white-space:normal}table.cmp th{white-space:normal;line-height:1.35}table.cmp td.n{font-weight:700}
 ul{padding-left:20px}li{margin:4px 0}.note{font-size:14px;color:var(--sub)}</style></head>
 <body><main>
 <nav class="tabs" aria-label="안내 페이지">
@@ -38,6 +38,10 @@ ul{padding-left:20px}li{margin:4px 0}.note{font-size:14px;color:var(--sub)}</sty
 <h2>관광객 방문 상위 10개 동네의 관광객 1만 명당 가로등·보안등 <span class="sub" style="font-weight:400">(공항이 있는 용담2동 제외)</span></h2>
 <div class="card">{{CHART}}
 <p class="note" style="margin:10px 0 0">점선은 나머지 동네 평균이에요. 넓은 화면에서 막대 옆 '밤 도착 ○위'는 저녁 6~9시에 관광객이 내비게이션으로 많이 도착한 순위예요 (2024년 여름).</p></div>
+
+<h2>공항 동네를 빼기 전과 뺀 후</h2>
+<p class="note">용담2동은 제주국제공항이 있어 비행기를 타러 온 사람까지 관광객으로 잡혀요. 숫자를 고친 게 아니라 비교할 동네에서 뺀 거라서, 빼기 전 결과도 그대로 보여 드려요. 두 경우 모두 관광객이 많은 동네가 관광객 대비 가로등이 적다는 결론은 같아요.</p>
+<div class="card tbl"><table class="cmp">{{COMPARE}}</table></div>
 
 <h2>어떻게 계산했나요</h2>
 <ol>

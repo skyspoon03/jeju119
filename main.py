@@ -1795,6 +1795,19 @@ def page_analysis():
     tiles = (f'<div class="tile"><span>관광객 많은 10개 동네에 몰린 관광객</span><b>{tT / T * 100:.0f}%</b></div>'
              f'<div class="tile"><span>같은 10개 동네에 있는 가로등·보안등</span><b>{tL / L * 100:.0f}%</b></div>'
              f'<div class="tile"><span>관광객 1만 명당 가로등 (10개 동네 / 나머지)</span><b>{per_top:.1f} / {per_rest:.1f}</b></div>')
+    # [추가 2026-10-24] 공항 동네를 빼기 전·후를 같이 보여 줌 (뺀 것 때문에 결론이 바뀌지 않았는지 확인용)
+    def _summ(rs):
+        tp = rs[:10]
+        a, b = sum(r["_t"] for r in rs), sum(r["_l"] for r in rs)
+        c, d = sum(r["_t"] for r in tp), sum(r["_l"] for r in tp)
+        return c / a * 100, d / b * 100, d / c * 1e4, (b - d) / (a - c) * 1e4, ", ".join(r["행정동"] for r in tp)
+    s_all, s_ex = _summ(rows), _summ(used)
+    compare = ("<tr><th></th><th class=n>수정 전<br><span class=mu>43개 동네 전부</span></th><th class=n>수정 후<br><span class=mu>용담2동(공항) 제외</span></th></tr>"
+               f"<tr><td>상위 10개 동네에 몰린 관광객</td><td class=n>{s_all[0]:.0f}%</td><td class=n>{s_ex[0]:.0f}%</td></tr>"
+               f"<tr><td>같은 동네의 가로등·보안등</td><td class=n>{s_all[1]:.0f}%</td><td class=n>{s_ex[1]:.0f}%</td></tr>"
+               f"<tr><td>관광객 1만 명당 가로등 (상위 10개 동네)</td><td class=n>{s_all[2]:.1f}</td><td class=n>{s_ex[2]:.1f}</td></tr>"
+               f"<tr><td>관광객 1만 명당 가로등 (나머지 동네)</td><td class=n>{s_all[3]:.1f}</td><td class=n>{s_ex[3]:.1f}</td></tr>"
+               f"<tr><td>상위 10개 동네가 나머지의 몇 %</td><td class=n>{s_all[2] / s_all[3] * 100:.0f}%</td><td class=n>{s_ex[2] / s_ex[3] * 100:.0f}%</td></tr>")
     vmax = max([r["_per"] for r in top] + [per_rest]) * 1.08
     pct = lambda v: f"{v / vmax * 100:.1f}%"
     bars = []
@@ -1815,7 +1828,7 @@ def page_analysis():
     with open(os.path.join(base, "pages", "analysis.html"), encoding="utf-8") as f:
         page = f.read()
     page = (page.replace("{{TILES}}", tiles).replace("{{CHART}}", chart).replace("{{TABLE}}", table)
-                .replace("{{N_REGIONS}}", str(len(rows))).replace("{{N_USED}}", str(len(used))).replace("{{N_LAMPS}}", f"{int(L):,}"))
+                .replace("{{N_REGIONS}}", str(len(rows))).replace("{{N_USED}}", str(len(used))).replace("{{COMPARE}}", compare).replace("{{N_LAMPS}}", f"{int(L):,}"))
     return HTMLResponse(page)
 
 @app.get("/sources")
