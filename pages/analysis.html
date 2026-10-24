@@ -23,7 +23,7 @@ nav.tabs a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--lamp)
 @media (max-width:560px){.row{grid-template-columns:72px 1fr 44px;font-size:12.5px}.val .mu{display:none}h1{font-size:22px}}
 .tbl{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
 th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;white-space:nowrap}th{color:var(--sub);font-weight:600;font-size:13px}
-td.n,th.n{text-align:right}tr.top td:first-child{font-weight:700}
+td.n,th.n{text-align:right}tr.top td:first-child{font-weight:700}tr.ex td{color:var(--sub)}
 ul{padding-left:20px}li{margin:4px 0}.note{font-size:14px;color:var(--sub)}</style></head>
 <body><main>
 <nav class="tabs" aria-label="안내 페이지">
@@ -35,7 +35,7 @@ ul{padding-left:20px}li{margin:4px 0}.note{font-size:14px;color:var(--sub)}</sty
 
 <div class="tiles">{{TILES}}</div>
 
-<h2>관광객 방문 상위 10개 동네의 관광객 1만 명당 가로등·보안등</h2>
+<h2>관광객 방문 상위 10개 동네의 관광객 1만 명당 가로등·보안등 <span class="sub" style="font-weight:400">(공항이 있는 용담2동 제외)</span></h2>
 <div class="card">{{CHART}}
 <p class="note" style="margin:10px 0 0">점선은 나머지 동네 평균이에요. 넓은 화면에서 막대 옆 '밤 도착 ○위'는 저녁 6~9시에 관광객이 내비게이션으로 많이 도착한 순위예요 (2024년 여름).</p></div>
 
@@ -44,18 +44,19 @@ ul{padding-left:20px}li{margin:4px 0}.note{font-size:14px;color:var(--sub)}</sty
 <li><b>동네 나누기</b> — 제주관광빅데이터플랫폼 법정리 경계(2026-05-27 기준)를 행정동 {{N_REGIONS}}개로 묶었어요.</li>
 <li><b>관광객 수</b> — 제주 관광객 방문 패턴 분석 보고서 2026년 10월호(이동통신, 2026년 8월)의 행정동별 관광객 방문 수.</li>
 <li><b>가로등 수</b> — 제주시·서귀포시 가로등·보안등 {{N_LAMPS}}개의 위치를 같은 경계에 넣어 동네별로 셌어요.</li>
+<li><b>공항 동네 빼기</b> — 용담2동은 제주국제공항이 있어 공항을 오가는 사람까지 관광객으로 잡혀서 비교에서 뺐어요. 나머지 {{N_USED}}개 동네로 계산해요.</li>
 <li><b>비교</b> — 동네마다 '관광객 1만 명당 가로등 수'를 계산했어요.</li>
 </ol>
 
 <h2>읽을 때 주의할 점</h2>
 <ul>
-<li>용담2동은 제주국제공항이 있어 관광객 수가 크게 잡혀요.</li>
+<li>용담2동(공항)처럼 교통 거점이 있는 동네는 지나가는 사람까지 관광객으로 잡혀요. 그래서 용담2동은 뺐지만, 대형 숙소가 많은 연동·노형동도 조금 크게 잡힐 수 있어요.</li>
 <li>이동통신 자료는 2일 이상 머문 사람을 날마다 다시 세요.</li>
 <li>가로등 '개수'라서 실제 밝기·도로 길이와는 다를 수 있어요. 그래서 참고 지표로만 쓰고, 실제 길 안내는 길 위 50m 안의 가로등으로 따로 계산해요.</li>
 </ul>
 
 <h2>43개 동네 전체 표</h2>
-<p class="note">관광객 방문 순위 순. 굵은 글씨는 상위 10개 동네.</p>
+<p class="note">관광객 방문 순위 순. 굵은 글씨는 비교에 쓴 상위 10개 동네, * 표시는 비교에서 뺀 동네(공항)예요.</p>
 <div class="card tbl"><table>
 <tr><th>행정동</th><th>시</th><th class="n">관광객 방문 순위</th><th class="n">관광객(2026.8)</th><th class="n">가로등·보안등</th><th class="n">1만 명당</th><th class="n">밤 도착 순위</th></tr>
 {{TABLE}}

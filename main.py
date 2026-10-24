@@ -1785,8 +1785,11 @@ def page_analysis():
         r["_t"], r["_l"], r["_rank"] = num(r["관광객_2026_08"]), num(r["가로등_보안등"]), num(r["관광객_순위"])
         r["_per"], r["_night"] = num(r["관광객1만명당_가로등"]), num(r["야간도착_순위_18_21"])
     rows.sort(key=lambda r: r["_rank"] or 999)
-    top = rows[:10]
-    T, L = sum(r["_t"] for r in rows), sum(r["_l"] for r in rows)
+    # [수정 2026-10-24] 용담2동은 제주국제공항 때문에 관광객 수가 부풀려져(공항 이용객까지 잡힘) 비교에서 뺌
+    EXCLUDED = {"용담2동": "제주국제공항이 있어 공항 이용객까지 관광객으로 잡혀 비교에서 뺐어요"}
+    used = [r for r in rows if r["행정동"] not in EXCLUDED]
+    top = used[:10]
+    T, L = sum(r["_t"] for r in used), sum(r["_l"] for r in used)
     tT, tL = sum(r["_t"] for r in top), sum(r["_l"] for r in top)
     per_top, per_rest = tL / tT * 1e4, (L - tL) / (T - tT) * 1e4
     tiles = (f'<div class="tile"><span>관광객 많은 10개 동네에 몰린 관광객</span><b>{tT / T * 100:.0f}%</b></div>'
@@ -1804,15 +1807,15 @@ def page_analysis():
                     f'<div class="val"><b>{v:.1f}</b>{night}</div></div>')
     chart = (f'<div class="chart" role="img" aria-label="관광객 방문 상위 10개 동네의 관광객 1만 명당 가로등 수">{"".join(bars)}'
              f'<div class="row"><div class="lab"></div><div class="track legend">'
-             f'<span class="rf" style="left:{pct(per_rest)}">나머지 {len(rows) - 10}개 동네 평균 {per_rest:.1f}</span></div><div class="val"></div></div></div>')
+             f'<span class="rf" style="left:{pct(per_rest)}">나머지 {len(used) - 10}개 동네 평균 {per_rest:.1f}</span></div><div class="val"></div></div></div>')
     table = "".join(
-        f'<tr{" class=top" if i < 10 else ""}><td>{_h.escape(r["행정동"])}</td><td>{_h.escape(r["시"])}</td><td class="n">{int(r["_rank"])}</td>'
+        f'<tr{" class=top" if r in top else (" class=ex" if r["행정동"] in EXCLUDED else "")}><td>{_h.escape(r["행정동"])}{" *" if r["행정동"] in EXCLUDED else ""}</td><td>{_h.escape(r["시"])}</td><td class="n">{int(r["_rank"])}</td>'
         f'<td class="n">{int(r["_t"]):,}</td><td class="n">{int(r["_l"]):,}</td><td class="n">{r["_per"]:.1f}</td>'
         f'<td class="n">{int(r["_night"]) if r["_night"] else "–"}</td></tr>' for i, r in enumerate(rows))
     with open(os.path.join(base, "pages", "analysis.html"), encoding="utf-8") as f:
         page = f.read()
     page = (page.replace("{{TILES}}", tiles).replace("{{CHART}}", chart).replace("{{TABLE}}", table)
-                .replace("{{N_REGIONS}}", str(len(rows))).replace("{{N_LAMPS}}", f"{int(L):,}"))
+                .replace("{{N_REGIONS}}", str(len(rows))).replace("{{N_USED}}", str(len(used))).replace("{{N_LAMPS}}", f"{int(L):,}"))
     return HTMLResponse(page)
 
 @app.get("/sources")
