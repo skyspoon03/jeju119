@@ -1382,7 +1382,7 @@ def _mark(step):
     lst = getattr(_req_state, "timing", None)
     if lst is not None:
         lst.append((step, datetime.now()))
-def _parallel(calls, workers=None):
+def _parallel(calls, workers=None, deadline=None, fail=None, min_done=0):
     """calls = [함수, …] → 결과를 같은 순서로 돌려줌"""
     calls = list(calls)
     if len(calls) <= 1: return [c() for c in calls]
@@ -1390,8 +1390,29 @@ def _parallel(calls, workers=None):
     def run(fn):
         _req_state.__dict__.update(st)
         return fn()
-    with ThreadPoolExecutor(max_workers=min(len(calls), workers or PARALLEL_WORKERS)) as ex:
-        return list(ex.map(run, calls))
+    if deadline is None:
+        with ThreadPoolExecutor(max_workers=min(len(calls), workers or PARALLEL_WORKERS)) as ex:
+            return list(ex.map(run, calls))
+    # [수정 2026-10-24] PlayMCP 가이드(응답 3초 안): 정해진 시간 안에 끝난 것만 쓰고, 늦은 것은 fail 값으로 둠
+    from concurrent.futures import wait
+    ex = ThreadPoolExecutor(max_workers=min(len(calls), workers or PARALLEL_WORKERS))
+    futs = [ex.submit(run, c) for c in calls]
+    wait(futs, timeout=max(0.1, deadline))
+    from concurrent.futures import FIRST_COMPLETED
+    while min_done and sum(1 for f in futs if f.done()) < min_done and not all(f.done() for f in futs):
+        wait([f for f in futs if not f.done()], timeout=30, return_when=FIRST_COMPLETED)   # 하나도 안 끝났으면 첫 결과까지는 기다림
+    ex.shutdown(wait=False, cancel_futures=True)
+    out = []
+    for f in futs:
+        try:
+            out.append(f.result() if f.done() and not f.cancelled() and f.exception() is None else fail)
+        except Exception:
+            out.append(fail)
+    late = sum(1 for f in futs if not f.done())
+    if late:
+        _req_state.__dict__.setdefault("late_calls", 0)
+        _req_state.late_calls = getattr(_req_state, "late_calls", 0) + late
+    return out
 PROBE_RADIUS_M = 5000                   # '이 근처에 이런 장소가 있긴 한가?'를 확인할 범위
 DOMINANT_SHARE = 0.4                    # 검색 결과의 40% 이상이 같은 업종이면 그 업종을 인정
 
@@ -2897,7 +2918,8 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                         wps += [(w[0], w[1], "비켜가기") for w in _pick_detour_waypoints(leg)[:2]]
                 for (wl, wg, kind) in wps:
                     jobs.append((f"들를곳경유+구간{li + 1}{kind}", pts[:li + 1] + [(wl, wg)] + pts[li + 1:]))
-            got = _parallel([(lambda j=j: _route_points(j[1], search_option=0)) for j in jobs])
+            got = _parallel([(lambda j=j: _route_points(j[1], search_option=0)) for j in jobs],
+                            deadline=_budget_left(t0, keep=ROUTE_EVAL_RESERVE_S), fail=(None, 0, 0, [], []))
             for nm, r in zip([j[0] for j in jobs], got):
                     if r[0] and r[1] <= min(d_ref * 1.3, d_ref + 1200.0):
                         raw.append(_cand(nm, r, forced=True))
@@ -2920,7 +2942,8 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
             wps = _pick_theme_waypoints(p_short, theme)
             for i, combo in enumerate([[w] for w in wps] + ([wps] if len(wps) == 2 else []), 1):
                 todo.append((f"테마경유{i}", 0, "_".join(f"{p['lng']},{p['lat']}" for p in combo)))
-        got = _parallel([(lambda t=t: _route(s_info, e_info, t[1], t[2])) for t in todo])
+        got = _parallel([(lambda t=t: _route(s_info, e_info, t[1], t[2])) for t in todo],
+                        deadline=_budget_left(t0, keep=ROUTE_EVAL_RESERVE_S), fail=(None, 0, 0, [], []))
         raw += [_cand(t[0], r) for t, r in zip(todo, got)]
 
     _mark("후보 경로")
@@ -3138,14 +3161,10 @@ def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_mi
                 w2 = _offset_point(S[0], S[1], b + 45, d * 0.8)
                 jobs.append((f"바닷가({a['name']}) 한 바퀴", [S, (a["lat"], a["lng"]), w2, S], b))
 
-    opts = {}
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        futs = {ex.submit(_route_points, pts, opts.get(nm, 0)): (nm, b) for nm, pts, b in jobs}
-        raw = []
-        for f in as_completed(futs):
-            nm, b = futs[f]
-            r = f.result()
-            if r[0]: raw.append(_cand(nm, r, bearing=b))
+    # [수정 2026-10-24] 정해진 시간 안에 받은 코스만 비교 (하나도 없으면 첫 코스까지는 기다림)
+    got = _parallel([(lambda pts=pts: _route_points(pts, 0)) for nm, pts, b in jobs], workers=6,
+                    deadline=_budget_left(t0, keep=ROUTE_EVAL_RESERVE_S), fail=(None, 0, 0, [], []), min_done=1)
+    raw = [_cand(nm, r, bearing=b) for (nm, pts, b), r in zip(jobs, got) if r[0]]
     if not raw:
         why = getattr(_tmap_state, "last_error", None) or "알 수 없는 원인"
         return {"success": False, "error": f"산책 코스를 만들지 못했습니다 (원인: {why}). 출발지를 큰길 근처로 바꿔 보세요."}
@@ -3220,6 +3239,14 @@ def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_mi
                                "direction": (_dir_name(best["bearing"]) if best.get("bearing") is not None else None),
                                "retrace_pct": int(best.get("retrace", 0) * 100), "compared": len(allowed)})
 
+
+ROUTE_BUDGET_S = float(os.environ.get("ROUTE_BUDGET_S", "2.6"))      # [추가 2026-10-24] 길찾기 전체 목표 시간 (PlayMCP: 3초 안)
+ROUTE_EVAL_RESERVE_S = float(os.environ.get("ROUTE_EVAL_RESERVE_S", "0.9"))   # 후보 평가·설명 만들기에 남겨 둘 시간
+ROUTE_MIN_WAIT_S = 0.8          # 아무리 늦어도 후보 경로는 이만큼은 기다림 (안 그러면 늘 최단 경로만 나옴)
+
+def _budget_left(t0, keep=0.0):
+    """목표 시간까지 남은 초 (keep 만큼은 뒤 단계용으로 남김)"""
+    return max(ROUTE_MIN_WAIT_S, ROUTE_BUDGET_S - keep - (datetime.now() - t0).total_seconds())
 
 def _timing_summary():
     lst = list(getattr(_req_state, "timing", None) or []) + [("끝", datetime.now())]
@@ -3342,7 +3369,7 @@ if MCP_HTTP:
     from mcp.server.transport_security import TransportSecuritySettings
     _MCP_SERVER = _mcp_module.mcp
     _MCP_APP = _MCP_SERVER.streamable_http_app(
-        streamable_http_path="/mcp", stateless_http=os.environ.get("MCP_STATELESS", "0") == "1",
+        streamable_http_path="/mcp", stateless_http=os.environ.get("MCP_STATELESS", "1") == "1",   # [수정 2026-10-24] PlayMCP 가이드: 세션 없는 방식 권장
         json_response=os.environ.get("MCP_JSON", "1") == "1",
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
     # [수정 2026-10-15 #37] 알림 전용 통로(GET /mcp, SSE)는 쓰지 않음 → 바로 405로 답함
