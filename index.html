@@ -68,6 +68,9 @@
 
   /* [수정 2026-10-15 #33] 처음 온 사람을 위한 소개 */
   .brand > div { flex: 1; }
+  .pageLinks { display: flex; gap: 14px; padding: 14px 22px 22px; font-size: 13px; }
+  .pageLinks a { color: var(--sub); text-decoration: none; }
+  .pageLinks a:hover { color: var(--ink); text-decoration: underline; }
   #helpBtn { flex: none; border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 6px 12px;
              font-size: 13px; color: var(--sub); cursor: pointer; }
   #helpBtn:hover { color: var(--ink); border-color: var(--faint); }
@@ -381,6 +384,7 @@
 
       <div class="block links" id="extraLinks"></div>
     </div>
+    <nav class="pageLinks" aria-label="안내 페이지"><a href="/guide" target="_blank">사용 안내</a><a href="/sources" target="_blank">데이터 출처</a><a href="/privacy" target="_blank">개인정보</a></nav>
   </div>
 </aside>
 

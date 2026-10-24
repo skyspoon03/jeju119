@@ -1,0 +1,96 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>제주 SAFE-119 데이터 출처</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css"><style>:root{--ink:#23292E;--sub:#5B646B;--line:#E3E6E4;--sea:#0E6E7E;--lamp:#EE7A1A;--bg:#F6F7F5;--paper:#FFFFFF}
+@media (prefers-color-scheme:dark){:root{--ink:#E8ECEE;--sub:#A5AEB4;--line:#33393E;--bg:#171B1E;--paper:#1F2427}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 Pretendard,-apple-system,"Malgun Gothic",sans-serif}
+main{max-width:760px;margin:0 auto;padding:24px 16px 64px}h1{font-size:26px;margin:8px 0 4px}h2{font-size:19px;margin:36px 0 6px}
+.sub{color:var(--sub);font-size:14px}a{color:var(--sea)}code{background:rgba(127,127,127,.15);padding:1px 6px;border-radius:4px;font-size:13px}
+nav.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:16px;overflow-x:auto}
+nav.tabs a{padding:10px 14px;text-decoration:none;color:var(--sub);font-weight:600;font-size:15px;border-bottom:2px solid transparent;white-space:nowrap}
+nav.tabs a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--lamp)}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:10px 0}
+.card b{display:block;font-size:16px}.card .use{color:var(--sub);font-size:14px;margin:2px 0 6px}
+.card ul{margin:4px 0 0;padding-left:18px;font-size:14.5px}.card li{margin:2px 0}
+.badge{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px;background:rgba(14,110,126,.12);color:var(--sea);margin-left:6px;vertical-align:1px}
+.badge.live{background:rgba(238,122,26,.14);color:var(--lamp)}
+.toc{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0}.toc a{font-size:13.5px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;text-decoration:none;background:var(--paper)}
+.note{font-size:14px;color:var(--sub)}</style></head>
+<body><main>
+<nav class="tabs" aria-label="안내 페이지">
+<a href="/map">지도</a><a href="/guide">사용 안내</a><a href="/sources" aria-current="page">데이터 출처</a><a href="/privacy">개인정보</a>
+</nav>
+
+<h1>데이터 출처</h1>
+<p class="sub">제주 SAFE-119가 길을 고르고 설명할 때 쓰는 자료와 그 출처예요. <span class="badge">파일</span>은 서버에 넣어 둔 공개 자료, <span class="badge live">실시간</span>은 물어볼 때마다 가져오고 저장하지 않는 자료예요.</p>
+<div class="toc"><a href="#lamp">가로등</a><a href="#safety">안전시설</a><a href="#height">높낮이</a><a href="#bus">버스</a><a href="#tour">관광 데이터</a><a href="#map">지도·장소 검색</a></div>
+
+<h2 id="lamp">가로등·보안등 — 밝은 길, 안전 점수</h2>
+<div class="card"><b>제주특별자치도 제주시_가로등현황 <span class="badge">파일</span></b>
+<p class="use">제주시 가로등·보안등 위치 (약 5만 2천 곳). 제주시에 요청해 받은 최신본</p>
+<ul><li>제공: 제주특별자치도 제주시 · <a href="https://www.data.go.kr/data/15129786/fileData.do" target="_blank" rel="noopener">공공데이터포털</a></li><li>이용허락범위: 제한 없음</li></ul></div>
+<div class="card"><b>제주특별자치도 서귀포시_가로등 보안등 현황 <span class="badge">파일</span></b>
+<p class="use">서귀포시 가로등·보안등 위치 (약 3만 8천 곳)</p>
+<ul><li>제공: 제주특별자치도 서귀포시 · <a href="https://www.data.go.kr/data/15129941/fileData.do" target="_blank" rel="noopener">공공데이터포털</a></li><li>이용허락범위: 제한 없음</li></ul></div>
+<p class="note">길에서 50m 안에 있는 가로등 수로 밝기를 매기고, 200m를 걷는 동안 가로등이 5개보다 적은 곳을 어두운 구간으로 표시해요.</p>
+
+<h2 id="safety">안전시설·편의시설</h2>
+<div class="card"><b>경찰청 제주특별자치도경찰청_제주지역 여성안심귀갓길 위치 <span class="badge">파일</span></b>
+<p class="use">안전 점수의 '안심귀갓길 거점' (2024-07-29 기준)</p>
+<ul><li>제공: 제주특별자치도경찰청 · <a href="https://www.data.go.kr/data/15130721/fileData.do" target="_blank" rel="noopener">공공데이터포털</a></li><li>이용허락범위: 제한 없음</li></ul></div>
+<div class="card"><b>제주특별자치도 제주시_공중화장실 <span class="badge">파일</span></b>
+<p class="use">'화장실이 있는 길' 같은 그 외 장소 (2025-12-31 기준)</p>
+<ul><li>제공: 제주특별자치도 제주시 · <a href="https://www.data.go.kr/data/15110521/fileData.do" target="_blank" rel="noopener">공공데이터포털</a></li><li>이용허락범위: 제한 없음</li></ul></div>
+<div class="card"><b>제주특별자치도_야외운동기구 위치 <span class="badge">파일</span></b>
+<p class="use">운동기구가 있는 길 (원본 SHP를 위도·경도 CSV로 바꿈)</p>
+<ul><li>제공: 제주특별자치도 · <a href="https://www.data.go.kr/data/15111400/fileData.do" target="_blank" rel="noopener">공공데이터포털</a></li><li>이용허락범위: 제한 없음</li></ul></div>
+<div class="card"><b>파출소·지구대·편의점, 길 주변 가게 <span class="badge live">실시간</span></b>
+<p class="use">안전 점수의 파출소·편의점, '카페가 많은 길' 같은 장소 길</p>
+<ul><li>카카오 로컬 API 장소 검색 (없으면 티맵 장소 검색)</li><li>요청이 끝나면 바로 지우고 저장하지 않아요</li></ul></div>
+
+<h2 id="height">높낮이 — 평지 길, 언덕 길</h2>
+<div class="card"><b>Copernicus DEM GLO-30 <span class="badge">파일</span></b>
+<p class="use">30m 간격 높이 자료. 건물·나무 높이가 섞여 있어 좁게 솟은 부분은 깎아 내고 써요</p>
+<ul><li>© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.</li><li>무료, 상업적 이용 가능</li></ul></div>
+<div class="card"><b>국토지리정보원 수치표고모델 (국내 서버에서만)</b>
+<p class="use">측량성과라서 허가 없이 해외로 내보낼 수 없어요(공간정보관리법). 지금 해외 무료 서버에서는 쓰지 않고, 국내 서버로 옮길 때만 써요</p>
+<ul><li>제공: 국토교통부 국토지리정보원 · <a href="https://www.data.go.kr/data/15059920/fileData.do" target="_blank" rel="noopener">공공데이터포털</a></li></ul></div>
+
+<h2 id="bus">버스 — 버스 + 걷기 안내</h2>
+<div class="card"><b>제주특별자치도 제주시내버스 노선현황 · 저상버스 운행노선현황 · 버스정류소현황 <span class="badge">파일</span></b>
+<p class="use">노선 종류·요금 구분, 저상버스 여부, 정류장 위치 (각각 2025-12-31, 2024-12-31, 2022-11-01 기준)</p>
+<ul><li>제공: 제주특별자치도 · 공공데이터포털</li><li>이용허락범위: 제한 없음</li></ul></div>
+<div class="card"><b>국토교통부 TAGO 버스노선정보 <span class="badge live">실시간</span></b>
+<p class="use">노선별로 지나가는 정류장 순서 (3일마다 새로 받아 둠)</p>
+<ul><li>제공: 국토교통부 · 공공데이터포털 오픈API</li><li>이용허락범위: 제한 없음</li></ul></div>
+
+<h2 id="tour">관광 데이터 — 밤 산책·무장애 후보, 동네 관광 정보</h2>
+<p class="note">아래 보고서는 <a href="https://data.ijto.or.kr" target="_blank" rel="noopener">제주관광빅데이터플랫폼</a>(제주관광공사) 자료실에 공개된 것이에요. 원본 데이터를 그대로 옮기지 않고, 보고서에 나온 순위·숫자만 쪽수와 함께 인용해요.</p>
+<div class="card"><b>2024년 여름철 제주 야간관광 패턴 분석 (2025.5)</b>
+<p class="use">'밤 산책' 후보: 저녁 6~9시 관광객 내비 도착 순위 (해변·관광지·시장)</p>
+<ul><li>p29·p31·p34 도착 순위, p19~22 저녁 카드소비 지역 비중</li></ul></div>
+<div class="card"><b>관광약자 제주관광현황 분석 (통계청-SKT 가명결합, 2023.7)</b>
+<p class="use">'무장애' 후보: 비짓제주 #무장애관광 관광지 인기 순위</p>
+<ul><li>p8·p10</li></ul></div>
+<div class="card"><b>관광약자 주요 관광지역 분석 (제주관광 빅데이터 이슈 분석, 2020.11)</b>
+<p class="use">동네 정보의 '장애인 관광객 방문 순위' (2020년 6월 SKT 유동인구)</p>
+<ul><li>p22·p33~37</li></ul></div>
+<div class="card"><b>제주 관광객 방문 패턴 분석 보고서 2026년 10월호 (분석월 2026-08)</b>
+<p class="use">동네 정보의 '관광객 방문 순위' (이동통신 기반, 2일 이상 머물면 중복 집계)</p>
+<ul><li>p20·p32</li></ul></div>
+<div class="card"><b>2024년 3분기 제주방문 관광객 카드소비 및 내비게이션 분석 (VOL.21, 2024.11)</b>
+<p class="use">동네 정보의 '내비 목적지 검색 순위', 카드소비</p>
+<ul><li>p3·p13</li></ul></div>
+<div class="card"><b>2025 제주특별자치도 방문관광객 실태조사 · 2025 제주관광심층분석보고서 (제주 F&amp;B 소비 분석)</b>
+<p class="use">'유아·고령자·장애인과 함께 여행하는 비율'(실태조사 원자료로 직접 계산), 숙소 근처 음식점 거리를 먼저 보여 주는 근거(포장 주문 이유)</p></div>
+<div class="card"><b>제주 법정리 경계 (2026-05-27 기준) <span class="badge">파일</span></b>
+<p class="use">길이 어느 동네(행정동 43개)를 지나는지 찾을 때 씀. 서버가 가볍게 읽도록 경계를 단순하게 바꿈</p>
+<ul><li>제공: 제주관광빅데이터플랫폼</li></ul></div>
+
+<h2 id="map">지도·경로·장소 검색</h2>
+<div class="card"><b>티맵 (SK open API) <span class="badge live">실시간</span></b>
+<p class="use">걷는 길(보행자 경로), 장소 검색 보조</p></div>
+<div class="card"><b>카카오 로컬 API · 카카오 지도 <span class="badge live">실시간</span></b>
+<p class="use">장소·주소 검색, 지도 화면. 검색 결과는 요청이 끝나면 지우고 저장하지 않아요</p></div>
+
+<p class="note" style="margin-top:32px">안전 점수와 관광 정보는 공개 자료로 계산한 참고 정보이며, 실제 안전을 보장하지 않아요. 자료에 틀린 곳이 있으면 알려 주세요: {{CONTACT}}</p>
+</main></body></html>

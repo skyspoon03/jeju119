@@ -5,8 +5,12 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 Pretendard,-apple-system,"Malgun Gothic",sans-serif}
 main{max-width:720px;margin:0 auto;padding:40px 20px 64px}h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:32px 0 8px}
 p,li{color:var(--ink)}.sub{color:var(--sub);font-size:14px}code{background:rgba(127,127,127,.15);padding:1px 6px;border-radius:4px}
-a{color:var(--sea)}ul{padding-left:20px}.en{margin-top:40px;padding-top:20px;border-top:1px solid var(--line);color:var(--sub);font-size:14px}</style></head>
+a{color:var(--sea)}ul{padding-left:20px}.en{margin-top:40px;padding-top:20px;border-top:1px solid var(--line);color:var(--sub);font-size:14px}nav.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:-16px 0 16px;overflow-x:auto}nav.tabs a{padding:10px 14px;text-decoration:none;color:var(--sub);font-weight:600;font-size:15px;border-bottom:2px solid transparent;white-space:nowrap}nav.tabs a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--lamp)}</style></head>
 <body><main>
+<nav class="tabs" aria-label="안내 페이지">
+<a href="/map">지도</a><a href="/guide" aria-current="page">사용 안내</a><a href="/sources">데이터 출처</a><a href="/privacy">개인정보</a>
+</nav>
+
 <h1>제주 SAFE-119 사용 안내</h1>
 <p class="sub">가로등·안전시설·주변 장소로 고른 제주 걷기 길</p>
 
@@ -57,7 +61,7 @@ a{color:var(--sea)}ul{padding-left:20px}.en{margin-top:40px;padding-top:20px;bor
 </ul>
 
 <h2>데이터 출처</h2>
-<p>공공데이터포털(제주시·서귀포시 가로등·보안등, 제주경찰청 여성안심귀갓길, 제주시 공중화장실, 제주도 야외운동기구), 티맵(SK open API) 보행자 경로·장소 검색, 카카오 로컬 API·카카오 지도. 높이(평지 길): Copernicus DEM GLO-30 — © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.</p>
+<p>가로등·안전시설·높낮이·버스·관광 데이터의 자세한 출처는 <a href="/sources">데이터 출처</a> 탭에서 볼 수 있어요.</p>
 
 <h2>문의</h2>
 <p>{{CONTACT}} · <a href="{{BASE}}/privacy">개인정보 처리방침</a> · <a href="{{BASE}}/map">지도 열기</a></p>

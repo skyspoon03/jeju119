@@ -78,8 +78,11 @@ short_description: 가로등·안전시설·높낮이로 고른 제주 걷기 �
 - 파일: `tourism_data.py`, `data/tourism/` (`jeju_admin_dong.geojson`, `region_stats.json`, `spots.json`, `lamps_vs_tourists.csv`)
 - 만드는 프로그램(내 컴퓨터용): `tools/build_tourism_data.py` (경계 SHP → GeoJSON), `tools/analyze_lamps_vs_tourists.py` (동네별 가로등 vs 관광객 비교)
 - 서버에 새로 설치할 것은 없어요 (표준 파이썬만 씀).
+- 보고서 장소의 좌표는 카카오 약관대로 서버에 기억해 두지 않고, 요청마다 찾은 뒤 요청이 끝나면 지워요.
 
 ## 데이터 출처와 이용 조건
+서비스 화면에서는 `/sources` (지도 왼쪽 아래 '데이터 출처', 안내 페이지 위쪽 탭)에서 같은 내용을 볼 수 있어요.
+
 - 버스 노선현황(2025-12-31)·저상버스 운행노선(2024-12-31)·버스정류소현황(2022-11-01): 제주특별자치도, 공공데이터포털 (`data/` 폴더, 이용허락범위 제한 없음)
 - 버스 노선별 경유 정류소: 국토교통부 TAGO 버스노선정보 오픈API (이용허락범위 제한 없음)
 

@@ -1746,6 +1746,11 @@ def _static_page(name):
 def page_guide():
     return _static_page("guide.html")
 
+@app.get("/sources")
+def page_sources():
+    """[추가 2026-10-24] 데이터 출처 탭 (가로등·안전시설·높낮이·버스·관광 데이터)"""
+    return _static_page("sources.html")
+
 @app.get("/privacy")
 def page_privacy():
     return _static_page("privacy.html")
@@ -2471,6 +2476,7 @@ WANT_WORDS = {
     "카페": ("카페", "커피", "디저트", "빵"),
     "관광지": ("관광지", "볼거리", "구경", "가볼", "놀러", "명소", "오름", "공원"),
 }
+MEAL_TIME_WORDS = ("저녁", "점심", "아침")   # 밥 먹는 때이기도 하지만 산책 시간을 말할 때도 씀
 SEA_WORDS = ("해수욕장", "해변", "포구", "해안", "등대", "바다", "항구")
 
 
@@ -2490,10 +2496,13 @@ def _want_kind(want):
     w = str(want or "")
     for k, words in WANT_WORDS.items():
         if any(x in w for x in words):
+            if k == "음식점" and "산책" in w and not any(x in w for x in words if x not in MEAL_TIME_WORDS):
+                continue          # "아침 산책 할 곳"은 밥집이 아님
             # "어르신이랑 밥 먹을 곳", "야시장 근처 카페"처럼 먹을 곳·카페를 찾는 말이면 그쪽이 먼저
-            if k in ("밤산책", "무장애"):
+            # [수정 2026-10-24] "저녁 산책"·"아침 산책"은 산책이지 밥이 아님 → 저녁·점심·아침 같은 때를 뜻하는 말은 빼고 봄
+            if k in ("밤산책", "무장애") and "산책" not in w and "야시장" not in w:
                 for k2 in ("음식점", "카페"):
-                    if any(x in w for x in WANT_WORDS[k2]) and "야시장" not in w: return k2
+                    if any(x in w for x in WANT_WORDS[k2] if x not in MEAL_TIME_WORDS): return k2
             return k
     return "기타"
 
@@ -2616,16 +2625,13 @@ def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3):
     return out, len(items)
 
 
-_SPOT_XY = {}      # 장소 이름 → 카카오 좌표 (공개된 관광지 이름이라 서버가 켜져 있는 동안 기억해 둠)
-
-
 def _spot_xy(query):
-    if query not in _SPOT_XY:
-        hit = search_kakao_place(query)
-        if not hit or hit.get("out_of_jeju"):
-            return None          # 못 찾으면 기억하지 않음 (잠깐 연결이 끊긴 경우 다음에 다시 찾게)
-        _SPOT_XY[query] = hit
-    return _SPOT_XY[query]
+    """[수정 2026-10-24] 보고서 장소 이름 → 좌표. 카카오 약관대로 서버에 오래 기억하지 않고
+    매 요청마다 찾음 (같은 요청 안에서는 _KAKAO_CACHE 로 한 번만 찾고, 요청이 끝나면 지움)"""
+    hit = search_kakao_place(query)
+    if not hit or hit.get("out_of_jeju"):
+        return None
+    return hit
 
 
 def _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=""):
@@ -2667,13 +2673,14 @@ def _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=""):
     if not cands:
         return [], f"출발지에서 {R / 1000:.0f}km 안에는 보고서에 나온 {'밤 산책' if kind == '밤산책' else '무장애'} 장소가 없어요."
     if kind == "밤산책":
-        note = ("저녁에 관광객이 실제로 많이 간 곳(내비 도착 순위)이라 사람이 있는 편이에요. "
-                "가는 길은 calculate_context_route 에서 '밝은 길'로 고르면 가로등이 많은 길로 안내해요. "
+        note = ("저녁 6~9시에 관광객이 실제로 많이 도착한 곳(내비 도착 순위)이에요. "
+                "어떤 길로 갈지(빠른 길·밝은 길·바닷가 길 등)는 선택지를 모두 보여 주고 사용자가 고르게 하세요. "
                 f"(출처: {spec.get('source')})")
     else:
         s = tourism_data.fact("survey_2025")
         note = ("휠체어·유모차로 다니기 편한 곳으로 알려진 관광지예요. 길 자체의 턱·계단 정보는 없어서 현장 확인이 필요해요. "
-                "가는 길은 '평지 길'(높이 자료가 있을 때) + '밝은 길', 멀면 plan_bus_trip 의 저상버스 정보를 함께 보세요. "
+                "어떤 길로 갈지는 선택지를 모두 보여 주고 사용자가 고르게 하세요 (오르막이 적은 '평지 길'도 선택지에 있어요). "
+                "멀어서 버스로 가면 저상버스 정보도 함께 나와요. "
                 + (f"제주 관광객 {s['with_vulnerable_companion_pct']:g}%가 유아·고령자·장애인과 함께 여행해요(2025 방문관광객 실태조사). "
                    if s.get("with_vulnerable_companion_pct") else "")
                 + f"(출처: {spec.get('source')})")
