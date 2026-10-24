@@ -166,7 +166,8 @@
    "city": "제주시",
    "visitors_2026_08": 192759,
    "visitors_rank_all": 25,
-   "visitors_yoy_pct": 114.9
+   "visitors_yoy_pct": 114.9,
+   "night_arrival_rank_18_21": 14
   },
   "외도동": {
    "city": "제주시",
@@ -289,7 +290,8 @@
    "card_2024q3_mil": 21030,
    "card_rank": 13,
    "disabled_visitors_2020_06": 5428,
-   "disabled_rank": 11
+   "disabled_rank": 11,
+   "night_arrival_rank_18_21": 15
   },
   "대륜동": {
    "city": "서귀포시",
@@ -299,7 +301,8 @@
    "card_2024q3_mil": 24189,
    "card_rank": 12,
    "disabled_visitors_2020_06": 3118,
-   "disabled_rank": 15
+   "disabled_rank": 15,
+   "night_arrival_rank_18_21": 13
   },
   "대정읍": {
    "city": "서귀포시",
@@ -323,7 +326,8 @@
    "disabled_visitors_2020_06": 3854,
    "disabled_rank": 14,
    "night_card_share_18_21_pct": 3.5,
-   "night_card_rank": 10
+   "night_card_rank": 10,
+   "night_arrival_rank_18_21": 12
   },
   "대천동": {
    "city": "서귀포시",
@@ -343,7 +347,8 @@
    "city": "서귀포시",
    "visitors_2026_08": 206248,
    "visitors_rank_all": 23,
-   "visitors_yoy_pct": 40.0
+   "visitors_yoy_pct": 40.0,
+   "night_arrival_rank_18_21": 11
   },
   "송산동": {
    "city": "서귀포시",
