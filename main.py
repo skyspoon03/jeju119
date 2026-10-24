@@ -1774,61 +1774,89 @@ def page_guide():
 
 @app.get("/analysis")
 def page_analysis():
-    """[추가 2026-10-24] 데이터 분석 탭: 동네별 관광객 수 vs 가로등·보안등 수 (data/tourism/lamps_vs_tourists.csv)"""
+    """[추가 2026-10-24] 데이터 분석 탭: 동네별 관광객 수 vs 가로등·보안등 수
+    - 관광객: 최근 1년(2025.9~2026.8) 방문 패턴 보고서 12개월치 월평균 (data/tourism/visitors_monthly.csv)
+    - 가로등: data/tourism/lamps_vs_tourists.csv
+    - 용담2동(공항)은 넣은 결과·뺀 결과를 둘 다 보여 줌, 계절별 결과도 같이"""
     import csv, html as _h
     from fastapi.responses import HTMLResponse
-    base = os.path.dirname(os.path.abspath(__file__))
-    with open(os.path.join(base, "data", "tourism", "lamps_vs_tourists.csv"), encoding="utf-8-sig") as f:
-        rows = [r for r in csv.DictReader(f)]
-    num = lambda v: float(v) if str(v or "").strip() else None
-    for r in rows:
-        r["_t"], r["_l"], r["_rank"] = num(r["관광객_2026_08"]), num(r["가로등_보안등"]), num(r["관광객_순위"])
-        r["_per"], r["_night"] = num(r["관광객1만명당_가로등"]), num(r["야간도착_순위_18_21"])
-    rows.sort(key=lambda r: r["_rank"] or 999)
-    # [수정 2026-10-24] 용담2동은 제주국제공항 때문에 관광객 수가 부풀려져(공항 이용객까지 잡힘) 비교에서 뺌
-    EXCLUDED = {"용담2동": "용두암 등 관광지도 있지만 제주국제공항 이용객이 섞여 실제 관광객만 셀 수 없어 따로 봄"}
-    used = [r for r in rows if r["행정동"] not in EXCLUDED]
-    top = used[:10]
-    T, L = sum(r["_t"] for r in used), sum(r["_l"] for r in used)
-    tT, tL = sum(r["_t"] for r in top), sum(r["_l"] for r in top)
-    per_top, per_rest = tL / tT * 1e4, (L - tL) / (T - tT) * 1e4
-    tiles = (f'<div class="tile"><span>관광객 많은 10개 동네에 몰린 관광객</span><b>{tT / T * 100:.0f}%</b></div>'
-             f'<div class="tile"><span>같은 10개 동네에 있는 가로등·보안등</span><b>{tL / L * 100:.0f}%</b></div>'
-             f'<div class="tile"><span>관광객 1만 명당 가로등 (10개 동네 / 나머지)</span><b>{per_top:.1f} / {per_rest:.1f}</b></div>')
-    # [추가 2026-10-24] 공항 동네를 빼기 전·후를 같이 보여 줌 (뺀 것 때문에 결론이 바뀌지 않았는지 확인용)
-    def _summ(rs):
-        tp = rs[:10]
-        a, b = sum(r["_t"] for r in rs), sum(r["_l"] for r in rs)
-        c, d = sum(r["_t"] for r in tp), sum(r["_l"] for r in tp)
-        return c / a * 100, d / b * 100, d / c * 1e4, (b - d) / (a - c) * 1e4, ", ".join(r["행정동"] for r in tp)
-    s_all, s_ex = _summ(rows), _summ(used)
-    compare = ("<tr><th></th><th class=n>수정 전<br><span class=mu>43개 동네 전부</span></th><th class=n>수정 후<br><span class=mu>용담2동(공항) 제외</span></th></tr>"
-               f"<tr><td>상위 10개 동네에 몰린 관광객</td><td class=n>{s_all[0]:.0f}%</td><td class=n>{s_ex[0]:.0f}%</td></tr>"
-               f"<tr><td>같은 동네의 가로등·보안등</td><td class=n>{s_all[1]:.0f}%</td><td class=n>{s_ex[1]:.0f}%</td></tr>"
-               f"<tr><td>관광객 1만 명당 가로등 (상위 10개 동네)</td><td class=n>{s_all[2]:.1f}</td><td class=n>{s_ex[2]:.1f}</td></tr>"
-               f"<tr><td>관광객 1만 명당 가로등 (나머지 동네)</td><td class=n>{s_all[3]:.1f}</td><td class=n>{s_ex[3]:.1f}</td></tr>"
-               f"<tr><td>상위 10개 동네가 나머지의 몇 %</td><td class=n>{s_all[2] / s_all[3] * 100:.0f}%</td><td class=n>{s_ex[2] / s_ex[3] * 100:.0f}%</td></tr>")
-    vmax = max([r["_per"] for r in top] + [per_rest]) * 1.08
+    base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "tourism")
+    with open(os.path.join(base, "lamps_vs_tourists.csv"), encoding="utf-8-sig") as f:
+        info = {r["행정동"]: r for r in csv.DictReader(f)}
+    with open(os.path.join(base, "visitors_monthly.csv"), encoding="utf-8-sig") as f:
+        monthly = list(csv.DictReader(f))
+    yms = sorted({m["분석월"] for m in monthly})
+    lamps = {k: int(v["가로등_보안등"]) for k, v in info.items()}
+    night = {k: (int(v["야간도착_순위_18_21"]) if v.get("야간도착_순위_18_21") else None) for k, v in info.items()}
+    def avg(months):
+        t = {}
+        for m in monthly:
+            if m["분석월"] in months: t[m["행정동"]] = t.get(m["행정동"], 0) + int(m["관광객_방문"])
+        return {k: v / len(months) for k, v in t.items()}
+    EXCLUDED = {"용담2동"}    # 용두암 등 관광지도 있지만 제주국제공항 이용객이 섞여 실제 관광객만 셀 수 없음
+    def summ(t, excl):
+        names = [k for k in sorted(t, key=lambda k: -t[k]) if not (excl and k in EXCLUDED)]
+        top = names[:10]
+        A, B = sum(t[k] for k in names), sum(lamps[k] for k in names)
+        C, D = sum(t[k] for k in top), sum(lamps[k] for k in top)
+        return {"top": top, "names": names, "ts": C / A * 100, "ls": D / B * 100, "pt": D / C * 1e4,
+                "pr": (B - D) / (A - C) * 1e4, "rest_n": len(names) - 10}
+    year = avg(yms)
+    rank_all = {k: i + 1 for i, k in enumerate(sorted(year, key=lambda k: -year[k]))}
+    s_all, s_ex = summ(year, False), summ(year, True)
+    per = {k: lamps[k] / year[k] * 1e4 for k in year}
+    tiles = (f'<div class="tile"><span>관광객 많은 10개 동네에 몰린 관광객</span><b>{s_ex["ts"]:.0f}%</b></div>'
+             f'<div class="tile"><span>같은 10개 동네에 있는 가로등·보안등</span><b>{s_ex["ls"]:.0f}%</b></div>'
+             f'<div class="tile"><span>관광객 1만 명당 가로등 (10개 동네 / 나머지)</span><b>{s_ex["pt"]:.1f} / {s_ex["pr"]:.1f}</b></div>')
+    top = s_ex["top"]
+    vmax = max([per[k] for k in top] + [s_ex["pr"]]) * 1.08
     pct = lambda v: f"{v / vmax * 100:.1f}%"
     bars = []
-    for r in top:
-        v = r["_per"]
-        night = f'<span class="mu"> · 밤 도착 {int(r["_night"])}위</span>' if r["_night"] else ""
-        bars.append(f'<div class="row" title="{_h.escape(r["행정동"])}: 관광객 {int(r["_t"]):,}명, 가로등 {int(r["_l"]):,}개 → 1만 명당 {v:.1f}개">'
-                    f'<div class="lab">{_h.escape(r["행정동"])} <span class="mu">({int(r["_rank"])}위)</span></div>'
-                    f'<div class="track"><div class="bar" style="width:{pct(v)}"></div><span class="ref" style="left:{pct(per_rest)}"></span></div>'
-                    f'<div class="val"><b>{v:.1f}</b>{night}</div></div>')
+    for k in top:
+        v = per[k]
+        nt = f'<span class="mu"> · 밤 도착 {night[k]}위</span>' if night.get(k) else ""
+        bars.append(f'<div class="row" title="{_h.escape(k)}: 관광객 월평균 {round(year[k]):,}명, 가로등 {lamps[k]:,}개 → 1만 명당 {v:.1f}개">'
+                    f'<div class="lab">{_h.escape(k)} <span class="mu">({rank_all[k]}위)</span></div>'
+                    f'<div class="track"><div class="bar" style="width:{pct(v)}"></div><span class="ref" style="left:{pct(s_ex["pr"])}"></span></div>'
+                    f'<div class="val"><b>{v:.1f}</b>{nt}</div></div>')
     chart = (f'<div class="chart" role="img" aria-label="관광객 방문 상위 10개 동네의 관광객 1만 명당 가로등 수">{"".join(bars)}'
              f'<div class="row"><div class="lab"></div><div class="track legend">'
-             f'<span class="rf" style="left:{pct(per_rest)}">나머지 {len(used) - 10}개 동네 평균 {per_rest:.1f}</span></div><div class="val"></div></div></div>')
+             f'<span class="rf" style="left:{pct(s_ex["pr"])}">나머지 {s_ex["rest_n"]}개 동네 평균 {s_ex["pr"]:.1f}</span></div><div class="val"></div></div></div>')
+    compare = ("<tr><th></th><th class=n>용담2동 포함<br><span class=mu>43개 동네 전부</span></th><th class=n>용담2동 제외<br><span class=mu>공항 이용객 섞임</span></th></tr>"
+               f"<tr><td>상위 10개 동네에 몰린 관광객</td><td class=n>{s_all['ts']:.0f}%</td><td class=n>{s_ex['ts']:.0f}%</td></tr>"
+               f"<tr><td>같은 동네의 가로등·보안등</td><td class=n>{s_all['ls']:.0f}%</td><td class=n>{s_ex['ls']:.0f}%</td></tr>"
+               f"<tr><td>관광객 1만 명당 가로등 (상위 10개 동네)</td><td class=n>{s_all['pt']:.1f}</td><td class=n>{s_ex['pt']:.1f}</td></tr>"
+               f"<tr><td>관광객 1만 명당 가로등 (나머지 동네)</td><td class=n>{s_all['pr']:.1f}</td><td class=n>{s_ex['pr']:.1f}</td></tr>"
+               f"<tr><td>상위 10개 동네가 나머지의 몇 %</td><td class=n>{s_all['pt'] / s_all['pr'] * 100:.0f}%</td><td class=n>{s_ex['pt'] / s_ex['pr'] * 100:.0f}%</td></tr>")
+    seasons = [("가을", "9~11월", ["2025-09", "2025-10", "2025-11"]), ("겨울", "12~2월", ["2025-12", "2026-01", "2026-02"]),
+               ("봄", "3~5월", ["2026-03", "2026-04", "2026-05"]), ("여름", "6~8월", ["2026-06", "2026-07", "2026-08"]),
+               ("1년 전체", "2025.9~2026.8", yms)]
+    srows = []
+    for nm, rng, ms in seasons:
+        ms = [m for m in ms if m in yms]
+        if not ms: continue
+        t = avg(ms); a, b = summ(t, False), summ(t, True)
+        srows.append(f'<tr{" class=top" if nm == "1년 전체" else ""}><td>{nm} <span class=mu>({rng})</span></td>'
+                     f'<td class=n>{a["pt"] / a["pr"] * 100:.0f}%</td><td class=n>{b["pt"] / b["pr"] * 100:.0f}%</td>'
+                     f'<td style="white-space:normal">{_h.escape(", ".join(b["top"][:5]))} …</td></tr>')
+    season_tbl = ("<tr><th>기간</th><th class=n>용담2동 포함</th><th class=n>용담2동 제외</th><th>관광객 많은 동네 (제외 기준, 1~5위)</th></tr>" + "".join(srows))
+    order = sorted(year, key=lambda k: rank_all[k])
     table = "".join(
-        f'<tr{" class=top" if r in top else (" class=ex" if r["행정동"] in EXCLUDED else "")}><td>{_h.escape(r["행정동"])}{" *" if r["행정동"] in EXCLUDED else ""}</td><td>{_h.escape(r["시"])}</td><td class="n">{int(r["_rank"])}</td>'
-        f'<td class="n">{int(r["_t"]):,}</td><td class="n">{int(r["_l"]):,}</td><td class="n">{r["_per"]:.1f}</td>'
-        f'<td class="n">{int(r["_night"]) if r["_night"] else "–"}</td></tr>' for i, r in enumerate(rows))
-    with open(os.path.join(base, "pages", "analysis.html"), encoding="utf-8") as f:
+        f'<tr{" class=top" if k in top else (" class=ex" if k in EXCLUDED else "")}><td>{_h.escape(k)}{" *" if k in EXCLUDED else ""}</td>'
+        f'<td>{_h.escape(info[k]["시"])}</td><td class="n">{rank_all[k]}</td><td class="n">{round(year[k]):,}</td><td class="n">{lamps[k]:,}</td>'
+        f'<td class="n">{per[k]:.1f}</td><td class="n">{night[k] or "–"}</td></tr>' for k in order)
+    below = sum(1 for k in top if per[k] < s_ex["pr"])
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages", "analysis.html"), encoding="utf-8") as f:
         page = f.read()
-    page = (page.replace("{{TILES}}", tiles).replace("{{CHART}}", chart).replace("{{TABLE}}", table)
-                .replace("{{N_REGIONS}}", str(len(rows))).replace("{{N_USED}}", str(len(used))).replace("{{COMPARE}}", compare).replace("{{N_LAMPS}}", f"{int(L):,}"))
+    rep = {"{{TILES}}": tiles, "{{CHART}}": chart, "{{TABLE}}": table, "{{COMPARE}}": compare, "{{SEASONS}}": season_tbl,
+           "{{N_REGIONS}}": str(len(year)), "{{N_USED}}": str(len(s_ex["names"])), "{{N_LAMPS}}": f"{sum(lamps.values()):,}",
+           "{{N_MONTHS}}": str(len(yms)), "{{PERIOD}}": f"{yms[0][:4]}년 {int(yms[0][5:])}월 ~ {yms[-1][:4]}년 {int(yms[-1][5:])}월",
+           "{{AVG}}": f"{s_ex['pr']:.1f}", "{{BELOW}}": str(below), "{{REST_N}}": str(s_ex["rest_n"])}
+    for k in ("예래동", "애월읍", "표선면"):
+        rep["{{V_" + k + "}}"] = f"{per[k]:.1f}"
+        rep["{{N_" + k + "}}"] = str(night.get(k) or "–")
+    for a, b in rep.items():
+        page = page.replace(a, b)
     return HTMLResponse(page)
 
 @app.get("/sources")

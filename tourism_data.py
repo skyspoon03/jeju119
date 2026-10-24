@@ -88,7 +88,11 @@ def region_facts(name):
     r = (STATS.get("regions") or {}).get(name)
     if not r:
         return []
-    out = [f"관광객 방문 제주 {r['visitors_rank_all']}위 (2026년 8월 이동통신 {r['visitors_2026_08']:,}명)"]
+    # [수정 2026-10-24] 한 달(8월)이 아니라 최근 1년(2025.9~2026.8) 월평균으로 (계절 쏠림 줄이기)
+    if r.get("visitors_12m_rank"):
+        out = [f"관광객 방문 제주 {r['visitors_12m_rank']}위 (최근 1년 월평균 {r['visitors_12m_avg']:,}명, 이동통신)"]
+    else:
+        out = [f"관광객 방문 제주 {r['visitors_rank_all']}위 (2026년 8월 이동통신 {r['visitors_2026_08']:,}명)"]
     if r.get("nav_rank"):
         out.append(f"관광객 내비 목적지 검색 {r['nav_rank']}위 (2024년 3분기)")
     if r.get("night_arrival_rank_18_21"):
