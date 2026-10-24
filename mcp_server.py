@@ -42,7 +42,7 @@ SERVICE_INTRO = """제주 SAFE-119 소개 (사용자에게 3~5줄로 쉽게 풀�
 2. 평지 길 — 공개 높이 자료(수치표고모델)로 오르막·내리막을 계산해 덜 힘든 길을 고릅니다 (유모차·어르신과 걸을 때).
 3. 조건 섞기 — "밝은 길 + 평지 길"처럼 여러 조건을 함께 고르면 둘 다 가장 잘 맞추는 길을 찾습니다. 카페·음식점·관광지·바닷가가 많은 길, 직접 말한 장소(예: 약국)가 많은 길도 됩니다.
 4. 산책 코스 — 출발지로 돌아오는 30분 같은 산책 코스를 만들고, '다른 코스'로 방향을 바꿀 수 있습니다.
-5. 꼭 들를 곳 — "동문시장에서 과일시루 사고 탑동 가기"처럼 들를 가게를 넣은 길을 찾고, 영업시간 정보가 있으면 알려 줍니다.
+5. 꼭 들를 곳 — "동문시장에서 우진해장국 들렀다 탑동 가기"처럼 들를 가게를 넣은 길을 찾고, 영업시간 정보가 있으면 알려 줍니다.
 6. 버스 + 걷기 — 걷기엔 먼 곳은 탈 정류장까지 걷는 길 → 버스 번호 → 내릴 정류장 → 목적지까지 걷는 길을 한 번에 안내합니다. "○○번 타고 노형 가요"처럼 버스 번호만 말해도 어디서 내리면 되는지 알려 줍니다.
 7. 목적지 추천 — "제주대에서 주변 바다", "애월 쪽 맛집", "숙소 근처 먹을 데"처럼 대충 말해도 후보를 골라 주고, 음식점은 가게가 몰려 있는 '음식점 거리'를 찾아 줍니다.
 8. 지도 페이지 — 결과마다 지도 링크를 주고, 지도의 '걷는 길 한 줄' 띠에서 어두운 구간과 오르막을 한눈에 볼 수 있습니다.
@@ -51,7 +51,7 @@ SERVICE_INTRO = """제주 SAFE-119 소개 (사용자에게 3~5줄로 쉽게 풀�
 시작 방법 예시 (하나를 골라 권하세요):
 - "제주시외버스터미널에서 탑동광장까지 밝고 평평한 길로 가고 싶어"
 - "제주시청에서 30분 산책 코스 추천해줘"
-- "동문시장에서 과일시루 들렀다가 탑동 가는 길"
+- "동문시장에서 우진해장국 들렀다가 탑동 가는 길"
 """
 
 
@@ -73,7 +73,7 @@ def service_intro() -> str:
 @mcp.tool(title="장소 후보 찾기", annotations=ToolAnnotations(title="장소 후보 찾기", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
 def find_places(start: Annotated[str, Field(description="Start place the user said (name or road address)")],
                 end: Annotated[str, Field(description="Destination. Leave empty for a loop walk that returns to the start")] = "",
-                stops: Annotated[str, Field(description="Places the user wants to stop by, comma-separated (e.g. '과일시루, 온누리약국')")] = "") -> str:
+                stops: Annotated[str, Field(description="Places the user wants to stop by, comma-separated (e.g. '우진해장국, 온누리약국')")] = "") -> str:
     """Jeju Safe Walk (제주안심산책로): the FIRST step for any walking route or walk in Jeju. Looks up candidate locations for the start, destination and optional stops, and returns their coordinates (xy).
     Then ask the user in ONE message: confirm the places found (offer other candidates briefly), and if the user has not chosen a route type yet, show the route-type list from the result and let them pick (several can be combined with '+'). For a loop walk without a time, also ask how many minutes.
     Never choose the route type for the user (e.g. 'bright' because it is night, 'fast' because it is close).
