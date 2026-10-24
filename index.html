@@ -82,6 +82,10 @@
   .feat .ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; }
   .feat b { display: block; font-size: 14.5px; font-weight: 700; margin-bottom: 2px; }
   .feat span { font-size: 13px; line-height: 1.6; color: var(--sub); }
+  .introFoot { display: flex; justify-content: space-between; align-items: center; margin: 16px -22px -26px; padding: 8px 22px 12px; border-top: 1px solid var(--line);
+               position: sticky; bottom: -26px; background: var(--paper); }
+  .introFoot button { border: 0; background: transparent; font-size: 13px; color: var(--sub); cursor: pointer; padding: 6px 4px; }
+  .introFoot button:hover { color: var(--ink); text-decoration: underline; }
   .demo { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
   .demo p { font-size: 13px; color: var(--sub); margin-bottom: 8px; }
   .demo button { display: block; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--paper);
@@ -305,6 +309,10 @@
           제주시청에서 30분 산책<small>밝은 길, 출발지로 돌아오기</small></button>
         <button type="button" data-demo='{"start":"제주동문시장","end":"탑동광장","purpose":"카페가 많은 길"}'>
           동문시장 → 탑동광장<small>카페가 많은 길</small></button>
+      </div>
+          <div class="introFoot">
+        <button type="button" id="introHideDay">오늘 하루 안 보기</button>
+        <button type="button" id="introClose2">닫기</button>
       </div>
     </section>
 
@@ -560,6 +568,14 @@
   $('introClose').onclick = () => {
     if (document.body.classList.contains('show-intro')) { document.body.classList.remove('show-intro'); $('helpBtn').textContent = '처음이세요?'; }
     else $('intro').style.display = 'none';
+  };
+  // [추가 2026-10-24] 소개 카드 '오늘 하루 안 보기' (이 브라우저에만 24시간 기억, '처음이세요?'를 누르면 언제든 다시 보임)
+  const INTRO_HIDE_KEY = 'jeju119_intro_hide_until';
+  try { if (Number(localStorage.getItem(INTRO_HIDE_KEY) || 0) > Date.now()) $('intro').style.display = 'none'; } catch (e) {}
+  $('introClose2').onclick = () => $('introClose').onclick();
+  $('introHideDay').onclick = () => {
+    try { localStorage.setItem(INTRO_HIDE_KEY, String(Date.now() + 24 * 60 * 60 * 1000)); } catch (e) {}
+    $('introClose').onclick();
   };
   $('helpBtn').onclick = () => {
     $('intro').style.display = '';
