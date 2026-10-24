@@ -1085,6 +1085,8 @@ def search_kakao_place(query: str):
 #    실제로 밤길에 도움이 되는 업종(편의점, 경찰 지구대·파출소)만 찾도록 함.
 # → 다른 테마(카페, 관광 등)는 기존처럼 키워드 검색을 그대로 사용.
 # ---------------------------------------------------------------------------
+BEACH_EXCLUDE_CATS = ("음식점", "카페", "편의점", "숙박", "부동산", "주거", "가정,생활", "쇼핑", "금융", "서비스,산업", "교육", "병원", "자동차")
+
 THEME_POI_RULES = {
     "빠른길": [],   # 주변 장소를 찾지 않고 가장 빠른 길만 계산
     "안심": [
@@ -1100,7 +1102,9 @@ THEME_POI_RULES = {
     "옷가게": [{"type": "keyword", "query": "옷가게", "require": ["패션", "의류"]}],
     # [수정 2026-10-15 #24] 바닷가 길: 해안선 데이터 대신 해변·포구·해안 장소를 기준으로 판단
     "바닷가": [{"type": "keyword", "query": q, "label": "바닷가",
-                "require": ["해수욕장", "해변", "포구", "항구", "등대", "해안", "바다"]} for q in ("해변", "포구", "해안")],
+                "require": ["해수욕장", "해변", "포구", "항구", "등대", "해안", "바다"],
+                # [수정 2026-10-24] 'GS25 함덕해변점', '대명해변타운'처럼 이름에만 해변이 들어간 가게·아파트는 뺌
+                "exclude_categories": BEACH_EXCLUDE_CATS} for q in ("해변", "포구", "해안")],
     # [수정 2026-10-15 #25] 새로운 길: 주변 장소가 아니라 '최단 경로와 얼마나 다른지'로 고름
     "새로운길": [],
     # [수정 2026-10-15 #30] 평지 길: 주변 장소가 아니라 '오르막이 얼마나 적은지'로 고름 (수치표고모델 필요)
@@ -1587,6 +1591,7 @@ def fetch_kakao_poi_worker(lat, lng, radius_m, rule):
             if rule.get("accept_categories") is not None:
                 last = cat_name.split('>')[-1].strip()
                 if last not in rule["accept_categories"] and rule.get("accept_word", "") not in cat_name: continue
+            if rule.get("exclude_categories") and any(w in cat_name for w in rule["exclude_categories"]): continue
             if require_words:
                 if rule.get("require_in_category"):
                     if not any(w in cat_name for w in require_words): continue
@@ -1865,24 +1870,37 @@ def build_poi_pool(polylines, theme, radius_m=150, sample_m=200.0):
     if not rules: return [], False
     if any(r.get("type") == "tmap" for r in rules):
         radius_m, sample_m = 1000, 1000.0     # 티맵은 최소 반경이 1km라 1km 간격으로 한 번씩만 검색
+    from itertools import zip_longest
+    per_poly = [resample_polyline_at_intervals(poly, interval_m=sample_m) for poly in polylines if poly and len(poly) >= 2]
     nodes, seen = [], set()
-    for poly in polylines:
-        if not poly or len(poly) < 2: continue
-        for lat, lng in resample_polyline_at_intervals(poly, interval_m=sample_m):
+    # [수정 2026-10-24] 후보 경로들을 번갈아 가며 검색 지점을 줄 세움 → 시간이 모자라 일부만 받아도 모든 후보에 고르게 반영
+    for group in zip_longest(*per_poly):
+        for pt in group:
+            if pt is None: continue
+            lat, lng = pt
             key = (round(lat * 900), round(lng * 750))      # 약 120m 격자: 겹치는 검색 지점은 한 번만
             if key in seen: continue
             seen.add(key)
             nodes.append((lat, lng))
     pool, lower = {}, False
     # [수정 2026-10-15 #40] 해외 서버에서 카카오까지 오가는 시간이 길어서, 한 번에 보내는 요청 수를 늘림 (POI_WORKERS)
-    with ThreadPoolExecutor(max_workers=POI_WORKERS) as ex:
-        futs = [ex.submit(fetch_kakao_poi_worker, lat, lng, radius_m, rule) for lat, lng in nodes for rule in rules]
-        for f in as_completed(futs):
-            pois, over, ok = f.result()
-            if ok and over: lower = True
-            for p in pois:
-                pool.setdefault(p['id'], dict(p))
+    # [수정 2026-10-24] PlayMCP 응답 시간 기준(3초) 때문에 목표 시간까지 받은 것만 씀
+    jobs = [(lambda lat=lat, lng=lng, rule=rule: fetch_kakao_poi_worker(lat, lng, radius_m, rule)) for lat, lng in nodes for rule in rules]
+    for pois, over, ok in _parallel(jobs, workers=POI_WORKERS, deadline=_pool_deadline(), fail=([], False, False)):
+        if ok and over: lower = True
+        for p in pois:
+            pool.setdefault(p['id'], dict(p))
     return list(pool.values()), lower
+
+POOL_MIN_WAIT_S = 1.2       # 주변 장소 검색은 아무리 늦어도 이만큼은 기다림
+
+def _pool_deadline():
+    """이 요청이 시작된 뒤 지난 시간을 보고, 주변 장소 검색에 쓸 수 있는 남은 초"""
+    lst = getattr(_req_state, "timing", None)
+    if not lst: return 6.0          # 길찾기 밖(버스 안내의 걷는 구간 등)에서 부르면 넉넉히
+    used = (datetime.now() - lst[0][1]).total_seconds()
+    if used > 60: return 6.0        # 예전 요청이 남긴 기록이면 무시
+    return max(POOL_MIN_WAIT_S, ROUTE_BUDGET_S - 0.3 - used)
 
 def pois_near_route(poly, pool, max_m=POI_NEAR_ROUTE_M):
     if not pool or not poly or len(poly) < 2: return []
@@ -2591,6 +2609,8 @@ def _how_to_get(s_lat, s_lng, lat, lng):
     return out
 
 
+SUGGEST_POI_BUDGET_S = float(os.environ.get("SUGGEST_POI_BUDGET_S", "2.0"))   # [추가 2026-10-24] 음식점 거리 찾기 검색 시간 한도
+
 def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3):
     """반경 안을 촘촘히 훑어서 음식점(카페)이 가장 많이 모인 곳 k군데"""
     step, r = 420.0, 300
@@ -2601,7 +2621,9 @@ def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3):
             if math.hypot(i * step, j * step) <= radius_m + 1:
                 pts.append(_offset_point(c_lat, c_lng, 0, i * step)[0:1] + _offset_point(c_lat, c_lng, 90, j * step)[1:2])
     rule = {"type": "category", "code": code}
-    got = _parallel([(lambda p=p: fetch_kakao_poi_worker(p[0], p[1], r, rule)) for p in pts], workers=POI_WORKERS)
+    pts.sort(key=lambda p: haversine_distance(c_lat, c_lng, p[0], p[1]))     # 가까운 곳부터 (시간이 모자라면 먼 곳을 버림)
+    got = _parallel([(lambda p=p: fetch_kakao_poi_worker(p[0], p[1], r, rule)) for p in pts], workers=POI_WORKERS,
+                    deadline=SUGGEST_POI_BUDGET_S, fail=([], False, False))
     places = {}
     for pois, _, ok in got:
         for p in pois:
