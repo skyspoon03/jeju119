@@ -281,6 +281,7 @@ def calculate_context_route(start: str, end: str = "", purpose: str = "", start_
         if tctx.get("regions"):
             tour_str = "🧭 관광 데이터로 본 동네 (제주관광빅데이터플랫폼):\n" + "".join(
                 f"   • {r['region']}: {', '.join(r['facts'])}\n" for r in tctx["regions"] if r.get("facts"))
+            tour_str += "   (이 줄을 설명할 때 '출처: 제주관광빅데이터플랫폼'을 함께 적어 주세요)\n"
 
         notice = res.get("distance_notice")
         return (
@@ -438,7 +439,7 @@ def suggest_places(start: str, want: str, area: str = "", start_xy: str = "", en
     - "애월 쪽 맛집 경로 알려줘" → start=(출발지, 모르면 물어보기), want="맛집", area="애월"
     - "숙소 근처 먹을 데 있어?", "호텔 주변 음식점 거리" (관광객) → start=숙소 이름, want="음식점" (area 비우기 → 걸어갈 만한 1.2km 안)
     - "근처 카페 거리", "가볼 만한 곳" → want="카페" / "관광지"
-    - "밤에 산책할 만한 곳", "밤바다 보고 싶어", "야시장" → want="밤 산책"
+    - "밤에 산책할 만한 곳" → want="밤 산책" / "밤바다 보고 싶어" → want="밤바다" / "야시장" → want="야시장" (해변만·시장만 골라 줌)
       → 제주관광공사 야간관광 분석에서 저녁 6~9시 관광객이 실제로 많이 간 해변·시장을 가까운 순으로 줍니다.
         고르면 경로 종류는 평소처럼 선택지를 모두 보여 주고 사용자가 고르게 하세요 (어떤 길을 먼저 권하거나 AI가 정하지 않기)
     - "휠체어로 갈 만한 곳", "유모차 끌고", "부모님(어르신)이랑 편하게 갈 곳" → want="무장애"
@@ -484,7 +485,14 @@ def suggest_places(start: str, want: str, area: str = "", start_xy: str = "", en
             if c.get("address"): line += f"\n   주소: {c['address']}"
             if c.get("detour_m") is not None: line += f"\n   들렀다 가면 약 {c['detour_m']:,}m 더 걸어요"
             lines.append(line)
-        return head + "\n".join(lines) + (f"\n\nℹ️ {res['note']}" if res.get("note") else "")
+        out = head + "\n".join(lines) + (f"\n\nℹ️ {res['note']}" if res.get("note") else "")
+        if res.get("kind") in ("밤산책", "무장애"):
+            # [수정 2026-10-24] AI가 요약하면서 근거·출처를 빼먹지 않게
+            src = "제주관광빅데이터플랫폼 「2024년 여름철 제주 야간관광 패턴 분석」" if res["kind"] == "밤산책" \
+                else "제주관광빅데이터플랫폼 「관광약자 제주관광현황 분석」"
+            out += ("\n\n📎 답할 때 꼭: 후보마다 근거를 짧게 붙이고(예: '저녁 6~9시 관광객 도착 2위'), "
+                    f"답 맨 끝에 '출처: {src}' 한 줄을 그대로 적어 주세요.")
+        return out
     except requests.exceptions.Timeout:
         return "⚠ 서버 응답 지연: 후보 찾기가 너무 오래 걸렸어요."
     except Exception as e:
