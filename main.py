@@ -2707,14 +2707,15 @@ def _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=""):
             why = (f"2024년 여름 저녁 6~9시 관광객 {'쇼핑' if it.get('rank_group') == '쇼핑' else '관광지'} 도착 {it['rank']}위"
                    + (f"({it['visits']:,}건)" if it.get("visits") else "") + " — 제주관광공사 야간관광 패턴 분석")
         else:
-            why = f"무장애 관광지 인기 {it['rank']}위 (비짓제주 #무장애관광) — 제주관광공사 관광약자 분석"
+            why = (f"무장애 관광지(휠체어·유모차로 다니기 편하게 만든 곳) 인기 {it['rank']}위 "
+                   "(비짓제주 #무장애관광) — 제주관광공사 관광약자 분석")
         facts = tourism_data.region_facts(region)[:2] if region else []
         if facts:
             why += f"\n   {region}: " + ", ".join(facts)
-        cands.append({"name": it["name"], "type": it.get("kind") or ("무장애 관광지" if kind == "무장애" else "밤 산책"),
+        cands.append({"name": it["name"], "type": it.get("kind") or ("무장애 관광지 · 휠체어·유모차 편한 곳" if kind == "무장애" else "밤 산책"),
                       "address": hit.get("address"), "lat": hit["lat"], "lng": hit["lng"], "why": why, "region": region})
     if not cands:
-        return [], f"출발지에서 {R / 1000:.0f}km 안에는 보고서에 나온 {'밤 산책' if kind == '밤산책' else '무장애'} 장소가 없어요."
+        return [], f"출발지에서 {R / 1000:.0f}km 안에는 보고서에 나온 {'밤 산책' if kind == '밤산책' else '무장애(휠체어·유모차로 다니기 편한)'} 장소가 없어요."
     if kind == "밤산책":
         note = ("저녁 6~9시에 관광객이 실제로 많이 도착한 곳(내비 도착 순위)이에요. "
                 "어떤 길로 갈지(빠른 길·밝은 길·바닷가 길 등)는 선택지를 모두 보여 주고 사용자가 고르게 하세요. "
