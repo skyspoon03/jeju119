@@ -1786,7 +1786,7 @@ def page_analysis():
         r["_per"], r["_night"] = num(r["관광객1만명당_가로등"]), num(r["야간도착_순위_18_21"])
     rows.sort(key=lambda r: r["_rank"] or 999)
     # [수정 2026-10-24] 용담2동은 제주국제공항 때문에 관광객 수가 부풀려져(공항 이용객까지 잡힘) 비교에서 뺌
-    EXCLUDED = {"용담2동": "제주국제공항이 있어 공항 이용객까지 관광객으로 잡혀 비교에서 뺐어요"}
+    EXCLUDED = {"용담2동": "용두암 등 관광지도 있지만 제주국제공항 이용객이 섞여 실제 관광객만 셀 수 없어 따로 봄"}
     used = [r for r in rows if r["행정동"] not in EXCLUDED]
     top = used[:10]
     T, L = sum(r["_t"] for r in used), sum(r["_l"] for r in used)
