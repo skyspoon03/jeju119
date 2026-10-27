@@ -1,0 +1,29 @@
+# 제주 버스 노선 자료(data/bus_routes.json)를 TAGO 에서 받아 저장소에 올림
+# 처음 한 번: 저장소 Settings → Secrets and variables → Actions → New repository secret
+#   이름 TAGO_API_KEY, 값 = 공공데이터포털 일반 인증키
+# 그다음 Actions 탭 → "버스 노선 자료 저장" → Run workflow. 이후엔 매달 1일에 자동으로 새로 받음
+name: 버스 노선 자료 저장
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 18 1 * *"   # 매달 2일 새벽 3시 17분(한국 시간)
+permissions:
+  contents: write
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests numpy scipy
+      - run: python tools/save_bus_snapshot.py
+        env:
+          TAGO_API_KEY: ${{ secrets.TAGO_API_KEY }}
+      - name: 바뀌었으면 올리기
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add data/bus_routes.json
+          git diff --cached --quiet || git commit -m "버스 노선 자료 새로 받음 (TAGO)" && git push

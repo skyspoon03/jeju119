@@ -16,6 +16,11 @@ from scipy.spatial import cKDTree
 BASE = "https://apis.data.go.kr/1613000/BusRouteInfoInqireService"
 CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bus_cache.json")
 CACHE_DAYS = 3
+# [수정 2026-10-27] 저장해 둔 노선 자료 (깃허브에 같이 올림). 무료 서버는 꺼졌다 켜질 때마다 bus_cache.json 이
+#  지워져서 매번 TAGO 에서 노선 1,000개를 다시 받다가 하루 호출 한도를 다 써 버렸음 → 버스 안내가 통째로 멈춤.
+#  이 파일이 있으면 켤 때 TAGO 를 부르지 않음. 새로 만들기: python tools/save_bus_snapshot.py
+SNAPSHOT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "bus_routes.json")
+RETRY_MIN = 30          # 못 받았으면 이 시간(분)마다 다시 시도 (서버를 다시 켜지 않아도 돌아오게)
 BUS_SPEED_KMH = 20.0          # 정류장 정차 포함 평균 속도(대략)
 NEAR_STOP_M = (500, 900, 1300)      # 출발지·목적지에서 이 거리 안의 정류장을 찾아봄 (없으면 더 넓게)
 
@@ -88,12 +93,20 @@ def _download():
     if not routes:
         raise RuntimeError("제주 버스 노선 목록을 받지 못했어요")
 
+    last_err = [None]
+
     def stops_of(rid):
         try:
             items = _get_all("getRouteAcctoThrghSttnList", cityCode=city, routeId=rid)
             return rid, (items if len(items) >= 2 else None)    # 빈 목록도 거절로 보고 다시 물어봄
-        except Exception:
+        except Exception as e:
+            last_err[0] = str(e)
             return rid, None          # 실패 (나중에 다시 시도)
+
+    # 먼저 몇 개만 물어봐서 다 실패하면(하루 한도 초과·키 문제) 나머지 1,000번을 헛되이 부르지 않음
+    probe = list(routes)[:5]
+    if not any(stops_of(rid)[1] for rid in probe):
+        raise RuntimeError(f"노선별 정류장 목록을 받지 못했어요 ({last_err[0] or '빈 응답'})")
     from concurrent.futures import ThreadPoolExecutor
     # [수정 2026-10-20] 한꺼번에 많이 물으면 TAGO 가 일부를 거절해서 노선이 빠졌음 (988개 → 759개)
     #  → 실패한 노선만 천천히 두 번 더 물어봄
@@ -122,6 +135,8 @@ def _download():
         if len(seq) >= 2:
             data["routes"].append({"id": rid, "no": str(r.get("routeno") or "").strip(), "type": r.get("routetp"),
                                    "start": r.get("startnodenm"), "end": r.get("endnodenm"), "stops": seq})
+    if not data["routes"]:
+        raise RuntimeError(f"노선별 정류장 목록을 하나도 받지 못했어요 ({last_err[0] or '빈 응답'})")
     return data
 
 
@@ -132,6 +147,8 @@ def _build(data):
             stops.setdefault(s["id"], {"id": s["id"], "name": s["name"], "no": s["no"], "lat": s["lat"], "lng": s["lng"]})
         routes.append(r)
     ids = list(stops)
+    if len(ids) < 2:
+        raise RuntimeError("정류장 자료가 비어 있어요")
     lat0 = 33.38
     xy = np.array([[stops[i]["lat"] * 111195.0, stops[i]["lng"] * 111195.0 * math.cos(math.radians(lat0))] for i in ids])
     # 정류장 → (노선 번호(인덱스), 그 노선에서의 순서 위치) 목록
@@ -144,12 +161,39 @@ def _build(data):
     print(f"🚌 [버스] 제주 버스 노선 {len(routes)}개, 정류장 {len(stops)}곳 불러옴 (TAGO)")
 
 
+def to_snapshot(data):
+    """노선 자료를 작게 줄여서 저장 (정류장 정보는 한 번만, 노선에는 정류장 번호 순서만)"""
+    stops, routes = {}, []
+    for r in data["routes"]:
+        seq = []
+        for s in r["stops"]:
+            stops.setdefault(s["id"], [s["name"], s["no"], round(s["lat"], 6), round(s["lng"], 6)])
+            seq.append([s["id"], s["ord"], s["ud"]])
+        routes.append({k: r.get(k) for k in ("id", "no", "type", "start", "end")} | {"seq": seq})
+    return {"city": data["city"], "saved": data["saved"], "source": "국토교통부 TAGO 버스노선정보", "stops": stops, "routes": routes}
+
+
+def from_snapshot(snap):
+    st = snap["stops"]
+    routes = []
+    for r in snap["routes"]:
+        seq = [{"id": sid, "name": st[sid][0], "no": st[sid][1], "lat": st[sid][2], "lng": st[sid][3], "ord": o, "ud": ud}
+               for sid, o, ud in r["seq"] if sid in st]
+        routes.append({k: r.get(k) for k in ("id", "no", "type", "start", "end")} | {"stops": seq})
+    return {"city": snap["city"], "saved": snap["saved"], "routes": routes}
+
+
+def _read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
 def load(background=True):
-    """서버 시작 때 부름. 키가 없으면 버스 기능만 꺼짐"""
-    if not _key():
-        BUS.update(ready=False, error="TAGO_API_KEY 가 없어서 버스 안내 기능은 꺼져 있어요")
-        print(f"ℹ️ [버스] {BUS['error']}")
-        return
+    """서버 시작 때 부름. 순서: 저장해 둔 노선 자료(data/bus_routes.json) → 최근 캐시 → TAGO 에서 새로 받기.
+    다 실패하면 RETRY_MIN 분 뒤 다시 시도 (서버를 다시 켜지 않아도 돌아옴)"""
 
     def work():
         with _lock:
@@ -157,15 +201,17 @@ def load(background=True):
             BUS["loading"] = True
         try:
             data = None
-            if os.path.exists(CACHE_FILE):
-                try:
-                    with open(CACHE_FILE, encoding="utf-8") as f:
-                        data = json.load(f)
-                    if time.time() - data.get("saved", 0) > CACHE_DAYS * 86400 or not data.get("routes"):
-                        data = None
-                except Exception:
-                    data = None
+            snap = _read_json(SNAPSHOT_FILE)
+            if snap and snap.get("routes"):
+                data = from_snapshot(snap)
+                print(f"🚌 [버스] 저장해 둔 노선 자료를 씀 ({time.strftime('%Y-%m-%d', time.localtime(data['saved']))} 기준)")
             if data is None:
+                cache = _read_json(CACHE_FILE)
+                if cache and cache.get("routes") and time.time() - cache.get("saved", 0) <= CACHE_DAYS * 86400:
+                    data = cache
+            if data is None:
+                if not _key():
+                    raise RuntimeError("TAGO_API_KEY 가 없고 저장해 둔 노선 자료(data/bus_routes.json)도 없어요")
                 print("🚌 [버스] TAGO 에서 제주 버스 노선을 받는 중...")
                 data = _download()
                 try:
@@ -175,8 +221,12 @@ def load(background=True):
                     pass
             _build(data)
         except Exception as e:
-            BUS.update(ready=False, error=f"버스 노선을 불러오지 못했어요: {e}")
-            print(f"⚠️ [버스] {BUS['error']}")
+            BUS.update(ready=False, error=str(e), failed_at=time.time())
+            print(f"⚠️ [버스] 버스 노선을 불러오지 못했어요: {e} → {RETRY_MIN}분 뒤 다시 시도")
+            if _key():
+                t = threading.Timer(RETRY_MIN * 60, load)
+                t.daemon = True
+                t.start()
         finally:
             BUS["loading"] = False
     if background:
@@ -189,7 +239,9 @@ def status():
     if BUS.get("ready"):
         return {"ready": True, "routes": len(BUS["routes"]), "stops": len(BUS["stops"]), "failed": BUS.get("failed_routes", 0),
                 "saved": time.strftime("%Y-%m-%d %H:%M", time.localtime(BUS["saved"]))}
-    return {"ready": False, "loading": bool(BUS.get("loading")), "error": BUS.get("error")}
+    err = BUS.get("error")
+    return {"ready": False, "loading": bool(BUS.get("loading")), "cause": err,
+            "error": ("지금은 버스 노선 자료를 불러오지 못해서 버스 안내를 할 수 없어요. 잠시 뒤 다시 시도해 주세요." if err else None)}
 
 
 # ── 계산 ──
