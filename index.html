@@ -38,7 +38,24 @@
   .block h2 { font-size: 13px; font-weight: 700; color: var(--sub); margin-bottom: 10px; }
 
   /* 입력 */
-  .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--bg); border-radius: 10px; padding: 3px; margin-bottom: 12px; }
+  /* [2026-10-30] 버스 안내 */
+  #busResult { display: none; }
+  .bus-steps { list-style: none; display: grid; gap: 0; margin-top: 4px; }
+  .bus-steps li { display: grid; grid-template-columns: 34px 1fr; gap: 12px; padding: 10px 0; position: relative; }
+  .bus-steps li + li::before { content: ''; position: absolute; left: 16px; top: -10px; height: 20px; border-left: 2px dotted var(--line); }
+  .bus-steps .ic { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 16px; background: var(--bg); }
+  .bus-steps .ic.bus { background: var(--sea); color: #fff; font-weight: 800; font-size: 12px; }
+  .bus-steps b { font-size: 15px; }
+  .bus-steps .stopname { display: inline-block; margin-top: 2px; font-size: 16px; font-weight: 800; letter-spacing: -.2px; }
+  .bus-steps small { display: block; font-size: 12.5px; color: var(--sub); line-height: 1.55; margin-top: 2px; }
+  .bus-steps a { font-size: 13px; color: var(--sea); }
+  .busno { display: inline-block; background: var(--sea); color: #fff; border-radius: 8px; padding: 1px 8px; font-weight: 800; }
+  .driver { margin-top: 14px; padding: 14px 16px; border-radius: 12px; background: var(--ink); color: #fff; }
+  .driver p { font-size: 12.5px; color: #C9D0D4; margin-bottom: 6px; }
+  .driver div { font-size: 17px; font-weight: 700; line-height: 1.55; }
+  .others { list-style: none; display: grid; gap: 8px; }
+  .others li { font-size: 13.5px; line-height: 1.5; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr 1fr; background: var(--bg); border-radius: 10px; padding: 3px; margin-bottom: 12px; }
   .seg button { border: 0; background: transparent; padding: 8px 0; border-radius: 8px; font-size: 14px; font-weight: 600; color: var(--sub); cursor: pointer; }
   .seg button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px rgba(35,41,46,.12); }
   .places { position: relative; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
@@ -254,11 +271,12 @@
         <div class="seg" role="group" aria-label="안내 방식" data-zh-aria-label="导航方式">
           <button type="button" data-mode="route" aria-pressed="true" data-zh="路线导航">길안내</button>
           <button type="button" data-mode="loop" aria-pressed="false" data-zh="散步（回到起点）">산책 (돌아오기)</button>
+          <button type="button" data-mode="bus" aria-pressed="false" data-zh="公交 + 步行">버스 + 걷기</button>
         </div>
         <div class="places">
           <label><span class="tag" style="background:var(--sea)" data-zh="起">출</span><input id="startInput" placeholder="출발지 — 장소 이름이나 도로명 주소" data-zh-placeholder="出发地（常见景点可输入中文）" required></label>
           <label id="endRow"><span class="tag" style="background:var(--lamp)" data-zh="终">도</span><input id="endInput" placeholder="도착지" data-zh-placeholder="目的地"></label>
-          <label><span class="tag" style="background:var(--stop);color:var(--ink)">★</span><input id="stopsInput" placeholder="꼭 들를 곳 (선택, 여러 곳은 쉼표로)" data-zh-placeholder="途经地点（可选，多个用逗号隔开）"></label>
+          <label id="stopsRow"><span class="tag" style="background:var(--stop);color:var(--ink)">★</span><input id="stopsInput" placeholder="꼭 들를 곳 (선택, 여러 곳은 쉼표로)" data-zh-placeholder="途经地点（可选，多个用逗号隔开）"></label>
         </div>
         <div class="minutes chips" id="minuteChips" role="group" aria-label="산책 시간" data-zh-aria-label="散步时间">
           <button type="button" class="chip" data-min="15" data-zh="15分钟">15분</button>
@@ -267,7 +285,7 @@
           <button type="button" class="chip" data-min="60" data-zh="1小时">1시간</button>
           <button type="button" class="chip" data-min="90" data-zh="1小时30分钟">1시간 30분</button>
         </div>
-        <div class="theme-wrap">
+        <div class="theme-wrap" id="themeWrap">
           <p><span data-zh="想走什么样的路？可以多选">어떤 길로 갈까요? 여러 개 함께 고를 수 있어요</span> <span id="themeHint" style="color:var(--faint)"></span></p>
           <div class="chips" id="themeChips" role="group" aria-label="경로 종류" data-zh-aria-label="路线类型">
             <button type="button" class="chip" data-theme="빠른 길" data-zh="最快的路">빠른 길</button>
@@ -390,12 +408,30 @@
 
       <div class="block">
         <details>
-          <summary data-zh="分步导航（韩文，需要时查看）">단계별 길안내 (필요할 때만)</summary>
+          <summary data-zh="分步导航">단계별 길안내 (필요할 때만)</summary>
           <ul class="list" id="stepList"></ul>
         </details>
       </div>
 
       <div class="block links" id="extraLinks"></div>
+    </div>
+
+    <div id="busResult">
+      <div class="block">
+        <h1 class="route-title" id="bTitle"></h1>
+        <div class="facts">
+          <div><b class="num" id="bTotal">-</b><small data-zh="全程大约">전체 약</small></div>
+          <div><b class="num" id="bStops">-</b><small data-zh="乘坐站数">타는 정류장 수</small></div>
+          <div><b class="num" id="bWalk">-</b><small data-zh="步行">걷는 거리</small></div>
+        </div>
+        <ul class="bus-steps" id="bSteps"></ul>
+        <div class="driver" id="bDriver"></div>
+        <p class="source" id="bNote"></p>
+      </div>
+      <div class="block" id="bOtherBlock">
+        <h2 data-zh="也可以坐这些公交">이 버스도 갈 수 있어요</h2>
+        <ul class="others" id="bOthers"></ul>
+      </div>
     </div>
     <nav class="pageLinks" aria-label="안내 페이지" data-zh-aria-label="说明页面"><a href="/guide" target="_blank" data-zh="使用指南" data-zh-title="韩文页面">사용 안내</a><a href="/analysis" target="_blank" data-zh="数据分析" data-zh-title="韩文页面">데이터 분석</a><a href="/sources" target="_blank" data-zh="数据来源" data-zh-title="韩文页面">데이터 출처</a><a href="/privacy" target="_blank" data-zh="隐私政策" data-zh-title="韩文页面">개인정보</a></nav>
   </div>
@@ -454,10 +490,45 @@
       [/개까지|함께 고를 수 없|하나만 고를/, '这几种路线类型不能同时选择，请减少或更换。'],
       [/이해하지 못했|아직 지원하지 않|골라 주세요/, '暂不支持这个条件，请从按钮中选择路线类型。'],
       [/버스 노선 자료/, '公交数据正在加载，请1～2分钟后再试。'],
+      [/지나는 버스를 찾지 못했|갈아타지 않고/, '附近没有可以直达的公交（可能需要换乘）。可以试试出租车，或换一个出发地。'],
       [/예전 방식/, '这是旧版地图链接，请重新查找路线。'],
     ].find(([re]) => re.test(ko || ''));
     return (m ? m[1] : '出错了，请稍后再试。') + `<span class="ko-orig">韩文原文：${esc(ko)}</span>`;
   }
+  // 티맵 길안내 문장(한국어) → 중국어. 모양이 정해져 있어서 조각마다 바꾸고, 모르는 조각은 한국어 그대로 둠
+  //  예) "스타벅스 제주시청점에서 우측 횡단보도 → 직진 후 중앙로를 따라 482m 이동"
+  const ACT_ZH = { '우회전': '右转', '좌회전': '左转', '직진': '直行', '유턴': '掉头', '횡단보도': '过人行横道',
+                   '우측 횡단보도': '从右侧过人行横道', '좌측 횡단보도': '从左侧过人行横道', '지하보도': '走地下通道', '육교': '走天桥',
+                   '계단': '走楼梯', '경사로': '走坡道', '엘리베이터': '乘电梯', '도착': '到达', '출발': '出发' };
+  const ROAD_ZH = { '보행자도로': '人行道' };
+  function zhAct(a) {
+    if (ACT_ZH[a]) return ACT_ZH[a];
+    const m = a.match(/^(\d+)시 방향\s*(.*)$/);
+    if (m) { const rest = m[2] ? zhAct(m[2]) : ''; return rest == null ? null : `朝${m[1]}点钟方向${rest ? (/^走|^过|^从/.test(rest) ? rest : rest) : '走'}`; }
+    return null;
+  }
+  function zhSeg(seg) {
+    seg = seg.trim();
+    let m, tail = '', pre = '';
+    if ((m = seg.match(/^\(약 (\d+)m\)$/))) return `（约 ${m[1]}m）`;
+    if ((m = seg.match(/^(.*?)\s*\(약 (\d+)m\)$/))) { seg = m[1]; tail = `（约 ${m[2]}m）`; }
+    if ((m = seg.match(/^출발해서 (\d+)m 이동$/))) return `出发后走 ${m[1]}m` + tail;
+    if ((m = seg.match(/^(.+?)에서 (.+)$/))) { pre = `在「${m[1]}」处`; seg = m[2]; }
+    if ((m = seg.match(/^(?:(.+?) 후 )?(?:(.+?)(?:를|을) 따라 )?(\d+)m 이동$/))) {
+      const act = m[1] ? zhAct(m[1]) : '';
+      if (act == null) return null;
+      const road = m[2] ? `沿「${ROAD_ZH[m[2]] || m[2]}」` : '';
+      if (act === '直行') return pre + road + `直行 ${m[3]}m` + tail;
+      return pre + (act ? act + '，然后' : '') + road + `走 ${m[3]}m` + tail;
+    }
+    if ((m = seg.match(/^(.+?) 후 (.+)$/))) {
+      const a1 = zhAct(m[1]), a2 = zhAct(m[2]);
+      return a1 != null && a2 != null ? pre + a1 + '，然后' + a2 + tail : null;
+    }
+    const a = zhAct(seg);
+    return a != null ? pre + a + tail : null;
+  }
+  const zhStep = t => String(t || '').split(' → ').map(p => zhSeg(p) ?? p).join(' → ');
   function applyLang() {
     document.documentElement.lang = ZH ? 'zh-CN' : 'ko';
     $('langBtn').textContent = ZH ? '한국어' : '中文';
@@ -607,6 +678,9 @@
     mode = m; press('.seg', 'data-mode', m);
     $('endRow').style.display = m === 'loop' ? 'none' : 'flex';
     $('minuteChips').classList.toggle('on', m === 'loop');
+    $('stopsRow').style.display = m === 'bus' ? 'none' : 'flex';     // 버스: 출발·도착만
+    $('themeWrap').style.display = m === 'bus' ? 'none' : '';
+    $('searchBtn').textContent = m === 'bus' ? L('버스 찾기', '查找公交') : L('길 찾기', '查找路线');
   }
   function setThemes(list) {
     picked = list.length ? list : ['밝은 길'];
@@ -857,7 +931,7 @@
     Object.values(layers).forEach(l => l.clear()); if (popup) popup.setMap(null); stripLeave();
     document.body.classList.add('has-result');
     document.body.classList.remove('show-intro'); $('helpBtn').textContent = L('처음이세요?', '使用说明');
-    $('result').style.display = 'block';
+    $('result').style.display = 'block'; $('busResult').style.display = 'none';
     const isLoop = d.mode === 'loop', q = d.query || {};
 
     // 접힌 검색 요약 + 입력칸도 지금 경로에 맞춰 둠
@@ -989,12 +1063,14 @@
     if (!darkList.children.length) darkList.innerHTML = `<li class="empty">${L('가로등이 특히 적은 구간이 없어요', '没有路灯特别少的路段')}</li>`;
 
     const stepList = $('stepList'); stepList.innerHTML = '';
+    if (ZH) stepList.closest('details').open = true;      // 중국어: 처음 가는 길이라 길안내를 펼쳐 둠
     (d.steps || []).forEach((st, i) => {
       let marker = null;
+      const stx = ZH ? zhStep(st.text) : st.text;
       if (st.lat != null && st.lng != null)
-        marker = layers.steps.add(htmlMarker(st.lat, st.lng, `<div class="step-pin">${i + 1}</div>`, `<b>${i + 1}.</b> ${esc(st.text)}`, 5));
+        marker = layers.steps.add(htmlMarker(st.lat, st.lng, `<div class="step-pin">${i + 1}</div>`, `<b>${i + 1}.</b> ${esc(stx)}`, 5));
       const li = document.createElement('li');
-      li.innerHTML = `<span class="n" style="background:var(--sea-soft);color:var(--sea-deep)">${i + 1}</span><span>${esc(st.text)}</span>`;
+      li.innerHTML = `<span class="n" style="background:var(--sea-soft);color:var(--sea-deep)">${i + 1}</span><span>${esc(stx)}</span>`;
       li.onclick = () => { if (marker) { zoomTo(marker.pos, 2); marker.openPopup(); } };
       stepList.appendChild(li);
     });
@@ -1038,6 +1114,88 @@
     fitRoute(d.route.coords);
   }
 
+  // ── [2026-10-30] 버스 + 걷기 (/api/bus) ─────────────────────
+  //  처음 온 관광객이 정류장에서 헤매지 않게: 어느 정류장(어느 쪽)에서, 몇 번을, 어느 방향으로, 몇 정거장, 어디서 내리는지
+  //  + 기사님·주변 사람에게 보여 줄 한국어 카드
+  const SIDE_ZH = { '동': '东侧', '서': '西侧', '남': '南侧', '북': '北侧' };
+  const BUS_TYPE_ZH = { '지선버스': '支线公交', '간선버스': '干线公交', '급행버스': '急行公交', '관광지순환버스': '景点循环巴士', '공항버스': '机场巴士', '리무진버스': '机场大巴' };
+  const stopBase = n => String(n || '').replace(/\s*\[(동|서|남|북)\]\s*$/, '');
+  function stopSide(n) {
+    const m = String(n || '').match(/\[(동|서|남|북)\]\s*$/);
+    return m ? L(`[${m[1]}] 쪽 정류장`, `${SIDE_ZH[m[1]]}站台`) : '';
+  }
+  function busDir(o) {
+    const [a, b] = String(o.direction || '').split(' → ');
+    if (!b) return '';
+    return a === b ? L('순환 노선', '环线') : L(`${b} 방향`, `开往「${b}」方向`);
+  }
+  function walkLine(w, toName) {
+    if (!w) return '';
+    const m = w.distance_m != null ? fmtM(w.distance_m) : '';
+    const link = w.map_url && !w.skipped ? ` · <a href="${esc(w.map_url + (ZH ? '&lang=zh' : ''))}" target="_blank" rel="noopener">${L('걷는 길 보기', '查看步行路线')}</a>` : '';
+    return L(`${m} 걸어서 ${esc(toName)}${w.time_min ? ` (약 ${w.time_min}분)` : ''}`,
+             `步行 ${m} 到 ${esc(toName)}${w.time_min ? `（约 ${w.time_min} 分钟）` : ''}`) + link;
+  }
+  function renderBus(d) {
+    if (fw) stopFollow();
+    Object.values(layers).forEach(l => l.clear()); if (popup) popup.setMap(null); stripLeave();
+    document.body.classList.add('has-result'); document.body.classList.remove('show-intro');
+    $('helpBtn').textContent = L('처음이세요?', '使用说明');
+    $('result').style.display = 'none'; $('busResult').style.display = 'block';
+    const o = d.best, bd = o.board_stop, al = o.alight_stop, sN = nm(d.start), eN = nm(d.end);
+    const btype = ZH ? (BUS_TYPE_ZH[o.route_type] || o.route_type || '') : (o.route_type || '');
+    $('sumText').innerHTML = `<b>${esc(sN)}</b> → <b>${esc(eN)}</b><br>${L('버스 + 걷기', '公交 + 步行')}`;
+    $('bTitle').textContent = `${sN} → ${eN}`;
+    $('bTotal').textContent = o.total_min_est + L('분', '分钟');
+    $('bStops').textContent = o.n_stops + L('정거장', '站');
+    $('bWalk').textContent = fmtM(((d.walk_to_stop || {}).distance_m ?? o.walk_to_stop_m ?? 0) + ((d.walk_from_stop || {}).distance_m ?? o.walk_from_stop_m ?? 0));
+    const lv = d.live || {}, liveTxt = [lv.first && L(`첫차 ${lv.first}`, `首班 ${lv.first}`), lv.last && L(`막차 ${lv.last}`, `末班 ${lv.last}`),
+      lv.interval_min > 0 && L(`약 ${lv.interval_min}분마다`, `约每 ${lv.interval_min} 分钟一班`)].filter(Boolean).join(' · ');
+    $('bSteps').innerHTML = [
+      `<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_to_stop, L(stopBase(bd.name) + ' 정류장', '「' + stopBase(bd.name) + '」站'))}</b></span></li>`,
+      `<li><span class="ic">🚏</span><span>${L('여기서 타요', '在这里上车')}<br><span class="stopname">${esc(stopBase(bd.name))}</span>
+         <small>${[stopSide(bd.name), bd.landmark && L(`표시: ${esc(bd.landmark)}`, `标志：${esc(bd.landmark)}`)].filter(Boolean).join(' · ')}</small></span></li>`,
+      `<li><span class="ic bus">${esc(o.route_no)}</span><span><b>${L(`<span class="busno">${esc(o.route_no)}번</span> 버스 타기`, `乘坐 <span class="busno">${esc(o.route_no)}路</span>`)}</b>
+         <small>${[busDir(o), btype, L(`${o.n_stops}정거장 · 약 ${o.ride_min}분`, `坐 ${o.n_stops} 站 · 约 ${o.ride_min} 分钟`), liveTxt].filter(Boolean).map(esc).join(' · ')}</small></span></li>`,
+      `<li><span class="ic">🔔</span><span>${L('여기서 내려요', '在这里下车')}<br><span class="stopname">${esc(stopBase(al.name))}</span>
+         <small>${[stopSide(al.name), al.landmark && L(`표시: ${esc(al.landmark)}`, `标志：${esc(al.landmark)}`)].filter(Boolean).join(' · ')}</small></span></li>`,
+      `<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_from_stop, eN)}</b></span></li>`,
+    ].join('');
+    // 기사님·주변 사람에게 보여 줄 카드 (항상 한국어)
+    $('bDriver').innerHTML = `<p>${L('기사님이나 주변 사람에게 이 화면을 보여 주세요', '可以把这张卡片给司机或路人看')}</p>
+      <div lang="ko">${esc(stopBase(bd.name))} 정류장에서 ${esc(o.route_no)}번 버스를 타고,<br>${esc(stopBase(al.name))} 정류장에서 내리려고 해요.</div>`;
+    $('bNote').textContent = L(d.note || '', '乘车时间是按距离估算的，实际到站时间请看站牌电子屏或公交APP。');
+    const others = d.other_options || [];
+    $('bOtherBlock').style.display = others.length ? 'block' : 'none';
+    $('bOthers').innerHTML = others.map(x => `<li><span class="busno">${esc(x.route_no)}${L('번', '路')}</span> ` +
+      esc([busDir(x), L(`${x.n_stops}정거장 · 약 ${x.total_min_est}분`, `坐 ${x.n_stops} 站 · 全程约 ${x.total_min_est} 分钟`),
+           stopBase(x.board_stop.name) !== stopBase(bd.name) ? L(`${stopBase(x.board_stop.name)}에서 타기`, `在「${stopBase(x.board_stop.name)}」上车`) : ''].filter(Boolean).join(' · ')) + '</li>').join('');
+    // 지도: 타는 곳 · 내리는 곳
+    const bm = layers.ends.add(pin(bd.lat, bd.lng, L('타', '上'), css('--sea'), `<b>${L('타는 곳', '上车')}</b><br>${esc(bd.name)}`, 1000));
+    layers.ends.add(pin(al.lat, al.lng, L('내', '下'), css('--lamp'), `<b>${L('내리는 곳', '下车')}</b><br>${esc(al.name)}`, 1000));
+    layers.route.add(line([[bd.lat, bd.lng], [al.lat, al.lng]], { color: css('--sea'), weight: 3, opacity: .5, dash: true, z: 1 },
+      L(`${o.route_no}번 버스 (실제 버스 길이 아니라 타는 곳과 내리는 곳을 이은 선)`, `${o.route_no}路（示意线，不是实际行驶路线）`)));
+    fitRoute([[bd.lat, bd.lng], [al.lat, al.lng]]);
+    $('panelScroll').scrollTop = 0;
+  }
+  async function runBus(params, btn) {
+    btn.disabled = true;
+    showMsg('loading', L('버스 노선과 정류장을 찾고 있어요.', '正在查找公交线路和车站…'));
+    try {
+      const res = await fetch('/api/bus?' + new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString());
+      const d = await res.json();
+      if (!d.success) { document.body.classList.remove('has-result'); showMsg('error', ZH ? zhError(d.error) : esc(d.error)); return; }
+      const keep = new URLSearchParams({ mode: 'bus', start: params.start, end: params.end });
+      if (ZH) keep.set('lang', 'zh');
+      history.replaceState(null, '', '/map?' + keep.toString());
+      clearMsg();
+      if (!map) { showMsg('error', L('버스는 찾았지만 지도를 불러오지 못했어요.', '已找到公交，但地图加载失败。请刷新页面再试。')); return; }
+      renderBus(d);
+    } catch (err) {
+      showMsg('error', L('서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.', '无法连接服务器，请稍后再试。'));
+    } finally { btn.disabled = false; }
+  }
+
   // ── 검색 (결과는 서버에 저장하지 않음 → 주소에는 조건만 담고 열 때마다 다시 계산) ──
   async function runSearch(params, btn) {
     btn.disabled = true;
@@ -1065,6 +1223,12 @@
     if (picked.includes('__custom') && !$('customInput').value.trim()) {
       showMsg('error', L('많았으면 하는 장소를 적어 주세요. 예: 약국, 꽃집', '请输入希望沿途多的地点，例如：药店、花店')); $('customInput').focus(); return;
     }
+    if (mode === 'bus') {
+      const b = { start: toKo($('startInput').value.trim()), end: toKo($('endInput').value.trim()) };
+      if (!b.start) { showMsg('error', L('출발지를 적어 주세요.', '请输入出发地。')); $('startInput').focus(); return; }
+      if (!b.end) { showMsg('error', L('도착지를 적어 주세요.', '请输入目的地。')); $('endInput').focus(); return; }
+      runBus(b, $('searchBtn')); return;
+    }
     const purpose = picked.map(t => t === '__custom' ? toKo($('customInput').value.trim()) : t).join(' + ');
     const p = { start: toKo($('startInput').value.trim()), purpose, stops: toKo($('stopsInput').value.trim()) };
     if (mode === 'loop') p.loop_minutes = minutes;
@@ -1077,7 +1241,11 @@
 
   const params = new URLSearchParams(location.search);
   initMap().then(() => {
-    if (params.get('start')) {
+    if (params.get('mode') === 'bus' && params.get('end')) {
+      setMode('bus');
+      $('startInput').value = params.get('start') || ''; $('endInput').value = params.get('end');
+      runBus({ start: params.get('start') || '', end: params.get('end') }, $('searchBtn'));
+    } else if (params.get('start')) {
       const p = Object.fromEntries(params.entries());
       $('startInput').value = p.start || '';
       $('endInput').value = p.end || '';
