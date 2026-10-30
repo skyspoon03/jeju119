@@ -71,9 +71,13 @@
   .pageLinks { display: flex; gap: 14px; padding: 14px 22px 22px; font-size: 13px; }
   .pageLinks a { color: var(--sub); text-decoration: none; }
   .pageLinks a:hover { color: var(--ink); text-decoration: underline; }
-  #helpBtn { flex: none; border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 6px 12px;
+  #helpBtn, #langBtn { flex: none; border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 6px 12px;
              font-size: 13px; color: var(--sub); cursor: pointer; }
-  #helpBtn:hover { color: var(--ink); border-color: var(--faint); }
+  #helpBtn:hover, #langBtn:hover { color: var(--ink); border-color: var(--faint); }
+  #langBtn { margin-right: -4px; }
+  /* [2026-10-30] 중국어 화면: Pretendard에 한자가 없어서 중국어 글꼴을 앞에 둠 */
+  html[lang="zh-CN"] body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Pretendard', sans-serif; }
+  .ko-orig { display: block; margin-top: 6px; font-size: 12px; color: var(--faint); }
   #intro { padding: 22px 22px 26px; }
   #intro h2 { font-size: 18px; font-weight: 800; letter-spacing: -.3px; line-height: 1.4; margin-bottom: 6px; }
   #intro > p { font-size: 13.5px; line-height: 1.65; color: var(--sub); }
@@ -234,85 +238,86 @@
       <path d="M16.2 9.5 13 18h12l-3.2-8.5z" fill="#EE7A1A" opacity=".28"/>
       <path d="M4 29h8" stroke="#23292E" stroke-width="2.2" stroke-linecap="round"/>
     </svg>
-    <div><b>제주 SAFE-119</b><span>가로등과 안전시설로 고른 제주 걷기 길</span></div>
-    <button type="button" id="helpBtn" aria-controls="intro">처음이세요?</button>
+    <div><b data-zh="济州 SAFE-119">제주 SAFE-119</b><span data-zh="用路灯和安全设施挑选的济州步行路线">가로등과 안전시설로 고른 제주 걷기 길</span></div>
+    <button type="button" id="langBtn" lang="zh-CN" title="中文 / 한국어">中文</button>
+    <button type="button" id="helpBtn" aria-controls="intro" data-zh="使用说明">처음이세요?</button>
   </div>
 
   <div id="summary">
     <p id="sumText"></p>
-    <button type="button" id="editBtn">조건 바꾸기</button>
+    <button type="button" id="editBtn" data-zh="修改条件">조건 바꾸기</button>
   </div>
 
   <div id="panelScroll">
     <div class="block" id="searchBlock">
       <form id="searchForm" autocomplete="off">
-        <div class="seg" role="group" aria-label="안내 방식">
-          <button type="button" data-mode="route" aria-pressed="true">길안내</button>
-          <button type="button" data-mode="loop" aria-pressed="false">산책 (돌아오기)</button>
+        <div class="seg" role="group" aria-label="안내 방식" data-zh-aria-label="导航方式">
+          <button type="button" data-mode="route" aria-pressed="true" data-zh="路线导航">길안내</button>
+          <button type="button" data-mode="loop" aria-pressed="false" data-zh="散步（回到起点）">산책 (돌아오기)</button>
         </div>
         <div class="places">
-          <label><span class="tag" style="background:var(--sea)">출</span><input id="startInput" placeholder="출발지 — 장소 이름이나 도로명 주소" required></label>
-          <label id="endRow"><span class="tag" style="background:var(--lamp)">도</span><input id="endInput" placeholder="도착지"></label>
-          <label><span class="tag" style="background:var(--stop);color:var(--ink)">★</span><input id="stopsInput" placeholder="꼭 들를 곳 (선택, 여러 곳은 쉼표로)"></label>
+          <label><span class="tag" style="background:var(--sea)" data-zh="起">출</span><input id="startInput" placeholder="출발지 — 장소 이름이나 도로명 주소" data-zh-placeholder="出发地（常见景点可输入中文）" required></label>
+          <label id="endRow"><span class="tag" style="background:var(--lamp)" data-zh="终">도</span><input id="endInput" placeholder="도착지" data-zh-placeholder="目的地"></label>
+          <label><span class="tag" style="background:var(--stop);color:var(--ink)">★</span><input id="stopsInput" placeholder="꼭 들를 곳 (선택, 여러 곳은 쉼표로)" data-zh-placeholder="途经地点（可选，多个用逗号隔开）"></label>
         </div>
-        <div class="minutes chips" id="minuteChips" role="group" aria-label="산책 시간">
-          <button type="button" class="chip" data-min="15">15분</button>
-          <button type="button" class="chip" data-min="30" aria-pressed="true">30분</button>
-          <button type="button" class="chip" data-min="45">45분</button>
-          <button type="button" class="chip" data-min="60">1시간</button>
-          <button type="button" class="chip" data-min="90">1시간 30분</button>
+        <div class="minutes chips" id="minuteChips" role="group" aria-label="산책 시간" data-zh-aria-label="散步时间">
+          <button type="button" class="chip" data-min="15" data-zh="15分钟">15분</button>
+          <button type="button" class="chip" data-min="30" aria-pressed="true" data-zh="30分钟">30분</button>
+          <button type="button" class="chip" data-min="45" data-zh="45分钟">45분</button>
+          <button type="button" class="chip" data-min="60" data-zh="1小时">1시간</button>
+          <button type="button" class="chip" data-min="90" data-zh="1小时30分钟">1시간 30분</button>
         </div>
         <div class="theme-wrap">
-          <p>어떤 길로 갈까요? 여러 개 함께 고를 수 있어요 <span id="themeHint" style="color:var(--faint)"></span></p>
-          <div class="chips" id="themeChips" role="group" aria-label="경로 종류">
-            <button type="button" class="chip" data-theme="빠른 길">빠른 길</button>
-            <button type="button" class="chip" data-theme="밝은 길" aria-pressed="true">밝은 길</button>
-            <button type="button" class="chip" data-theme="평지 길">평지 길</button>
-            <button type="button" class="chip" data-theme="언덕 길" title="오르막이 많은 길 (운동할 때)">언덕 길</button>
-            <button type="button" class="chip" data-theme="새로운 길">새로운 길</button>
-            <button type="button" class="chip" data-theme="바닷가 길">바닷가 길</button>
-            <button type="button" class="chip" data-theme="카페가 많은 길">카페 많은 길</button>
-            <button type="button" class="chip" data-theme="음식점이 많은 길">음식점 많은 길</button>
-            <button type="button" class="chip" data-theme="관광지가 많은 길">관광지 많은 길</button>
-            <button type="button" class="chip" data-theme="옷가게가 많은 길">옷가게 많은 길</button>
-            <button type="button" class="chip" data-theme="__custom">직접 입력</button>
+          <p><span data-zh="想走什么样的路？可以多选">어떤 길로 갈까요? 여러 개 함께 고를 수 있어요</span> <span id="themeHint" style="color:var(--faint)"></span></p>
+          <div class="chips" id="themeChips" role="group" aria-label="경로 종류" data-zh-aria-label="路线类型">
+            <button type="button" class="chip" data-theme="빠른 길" data-zh="最快的路">빠른 길</button>
+            <button type="button" class="chip" data-theme="밝은 길" aria-pressed="true" data-zh="明亮的路">밝은 길</button>
+            <button type="button" class="chip" data-theme="평지 길" data-zh="平坦的路">평지 길</button>
+            <button type="button" class="chip" data-theme="언덕 길" title="오르막이 많은 길 (운동할 때)" data-zh-title="上坡多的路（适合运动）" data-zh="坡路（运动）">언덕 길</button>
+            <button type="button" class="chip" data-theme="새로운 길" data-zh="新路线">새로운 길</button>
+            <button type="button" class="chip" data-theme="바닷가 길" data-zh="海边的路">바닷가 길</button>
+            <button type="button" class="chip" data-theme="카페가 많은 길" data-zh="咖啡店多的路">카페 많은 길</button>
+            <button type="button" class="chip" data-theme="음식점이 많은 길" data-zh="餐厅多的路">음식점 많은 길</button>
+            <button type="button" class="chip" data-theme="관광지가 많은 길" data-zh="景点多的路">관광지 많은 길</button>
+            <button type="button" class="chip" data-theme="옷가게가 많은 길" data-zh="服装店多的路">옷가게 많은 길</button>
+            <button type="button" class="chip" data-theme="__custom" data-zh="自己输入">직접 입력</button>
           </div>
-          <div id="customWrap"><input id="customInput" placeholder="많았으면 하는 장소 (예: 약국, 꽃집, 공원)"></div>
+          <div id="customWrap"><input id="customInput" placeholder="많았으면 하는 장소 (예: 약국, 꽃집, 공원)" data-zh-placeholder="希望沿途多的地点（例如：药店、花店、公园）"></div>
         </div>
-        <button id="searchBtn" class="go" type="submit">길 찾기</button>
+        <button id="searchBtn" class="go" type="submit" data-zh="查找路线">길 찾기</button>
       </form>
     </div>
 
     <div id="msg" role="status"></div>
 
-    <section id="intro" aria-label="서비스 소개">
-      <button type="button" id="introClose" aria-label="소개 닫기">✕</button>
-      <h2>제주 밤길, 더 밝고 편한 길로 안내해요</h2>
-      <p>일반 지도 앱은 빠른 길만 알려줘요. 제주 SAFE-119는 제주의 공공데이터로 길을 하나하나 따져 보고, 내가 원하는 조건에 맞는 길을 골라 줘요.</p>
+    <section id="intro" aria-label="서비스 소개" data-zh-aria-label="服务介绍">
+      <button type="button" id="introClose" aria-label="소개 닫기" data-zh-aria-label="关闭介绍">✕</button>
+      <h2 data-zh="济州的夜路，带你走更亮、更舒适的路">제주 밤길, 더 밝고 편한 길로 안내해요</h2>
+      <p data-zh="一般的地图应用只告诉你最快的路。济州 SAFE-119 用济州的公共数据逐段分析道路，按照你想要的条件挑选路线。">일반 지도 앱은 빠른 길만 알려줘요. 제주 SAFE-119는 제주의 공공데이터로 길을 하나하나 따져 보고, 내가 원하는 조건에 맞는 길을 골라 줘요.</p>
       <ul class="feat">
         <li><span class="ic" style="background:var(--lamp-soft)"><svg width="18" height="20" viewBox="0 0 26 30" aria-hidden="true"><path d="M8 29V9a5 5 0 0 1 5-5h5" fill="none" stroke="#23292E" stroke-width="2.6" stroke-linecap="round"/><path d="M15 4h8l-1.5 4h-5z" fill="#EE7A1A"/></svg></span>
-          <div><b>가로등이 많은 밝은 길</b><span>제주시·서귀포시 가로등·보안등 위치로 길의 밝기와 어두운 구간을 계산하고, 파출소·편의점·여성안심귀갓길까지 더해 100점 만점 안전 점수를 매겨요.</span></div></li>
+          <div><b data-zh="路灯多的明亮道路">가로등이 많은 밝은 길</b><span data-zh="根据济州市、西归浦市路灯和安防灯的位置，计算道路亮度和昏暗路段，再加上派出所、便利店、女性安心回家路，给出满分100分的安全分数。">제주시·서귀포시 가로등·보안등 위치로 길의 밝기와 어두운 구간을 계산하고, 파출소·편의점·여성안심귀갓길까지 더해 100점 만점 안전 점수를 매겨요.</span></div></li>
         <li><span class="ic" style="background:var(--sea-soft)"><svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true"><path d="M1 13 7 5l4 4 3-3 5 7z" fill="#0E6E7E"/></svg></span>
-          <div><b>오르막을 피하는 평지 길</b><span>공개 높이 자료(수치표고모델)로 오르막·내리막을 계산해요. 유모차나 어르신과 걸을 때 덜 힘든 길을 고를 수 있어요.</span></div></li>
+          <div><b data-zh="避开上坡的平坦道路">오르막을 피하는 평지 길</b><span data-zh="用公开的高程数据（数字高程模型）计算上下坡。推婴儿车或陪老人散步时，可以选更省力的路。">공개 높이 자료(수치표고모델)로 오르막·내리막을 계산해요. 유모차나 어르신과 걸을 때 덜 힘든 길을 고를 수 있어요.</span></div></li>
         <li><span class="ic" style="background:#FEF7DC"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 1v16M1 9h16" stroke="#23292E" stroke-width="2.4" stroke-linecap="round"/></svg></span>
-          <div><b>조건을 섞어서 고르기</b><span>"밝은 길 + 평지 길"처럼 여러 개를 함께 고르면, 둘 다 가장 잘 맞추는 길을 찾아요. 카페·음식점·바닷가가 많은 길이나 직접 적은 장소도 섞을 수 있어요.</span></div></li>
+          <div><b data-zh="组合多个条件">조건을 섞어서 고르기</b><span data-zh="同时选择“明亮的路 + 平坦的路”等多个条件，会找出最能同时满足的路线。也可以加上咖啡店、餐厅、海边多的路，或自己输入的地点。">"밝은 길 + 평지 길"처럼 여러 개를 함께 고르면, 둘 다 가장 잘 맞추는 길을 찾아요. 카페·음식점·바닷가가 많은 길이나 직접 적은 장소도 섞을 수 있어요.</span></div></li>
         <li><span class="ic" style="background:var(--bg)"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" fill="none" stroke="#23292E" stroke-width="2.2"/><circle cx="9" cy="2.5" r="2.3" fill="#0E6E7E"/></svg></span>
-          <div><b>산책 코스와 꼭 들를 곳</b><span>출발지로 돌아오는 30분 산책 코스를 만들고, "우진해장국 들렀다 가기"처럼 들를 가게를 넣은 길도 찾아요.</span></div></li>
+          <div><b data-zh="散步路线和途经地点">산책 코스와 꼭 들를 곳</b><span data-zh="生成回到出发地的30分钟散步路线，也能找出顺路经过指定店铺的路线。">출발지로 돌아오는 30분 산책 코스를 만들고, "우진해장국 들렀다 가기"처럼 들를 가게를 넣은 길도 찾아요.</span></div></li>
         <li><span class="ic" style="background:var(--bg)"><svg width="22" height="12" viewBox="0 0 22 12" aria-hidden="true"><rect x="1" y="4" width="20" height="5" rx="2.5" fill="#F5B544"/><rect x="5" y="4" width="5" height="5" fill="#2B3440"/></svg></span>
-          <div><b>걷는 길 한눈에 보기</b><span>결과 위의 띠에서 어두운 구간과 오르막을 한 번에 봐요. 띠 위를 움직이면 지도에 그 지점이 표시돼요.</span></div></li>
+          <div><b data-zh="一眼看清整条路">걷는 길 한눈에 보기</b><span data-zh="结果上方的色带一次显示昏暗路段和上坡。在色带上移动，地图上会标出对应的位置。">결과 위의 띠에서 어두운 구간과 오르막을 한 번에 봐요. 띠 위를 움직이면 지도에 그 지점이 표시돼요.</span></div></li>
       </ul>
       <div class="demo">
-        <p>바로 보고 싶다면 예시를 눌러 보세요.</p>
-        <button type="button" data-demo='{"start":"제주시외버스터미널","end":"탑동광장","purpose":"밝은 길 + 평지 길"}'>
+        <p data-zh="想马上看看？点下面的例子。">바로 보고 싶다면 예시를 눌러 보세요.</p>
+        <button type="button" data-demo='{"start":"제주시외버스터미널","end":"탑동광장","purpose":"밝은 길 + 평지 길"}' data-zh="济州市外巴士客运站 → 塔洞广场<small>明亮的路 + 平坦的路</small>">
           제주시외버스터미널 → 탑동광장<small>밝은 길 + 평지 길</small></button>
-        <button type="button" data-demo='{"start":"제주시청","purpose":"밝은 길","loop_minutes":"30"}'>
+        <button type="button" data-demo='{"start":"제주시청","purpose":"밝은 길","loop_minutes":"30"}' data-zh="从济州市厅出发散步30分钟<small>明亮的路，回到出发地</small>">
           제주시청에서 30분 산책<small>밝은 길, 출발지로 돌아오기</small></button>
-        <button type="button" data-demo='{"start":"제주동문시장","end":"탑동광장","purpose":"카페가 많은 길"}'>
+        <button type="button" data-demo='{"start":"제주동문시장","end":"탑동광장","purpose":"카페가 많은 길"}' data-zh="东门市场 → 塔洞广场<small>咖啡店多的路</small>">
           동문시장 → 탑동광장<small>카페가 많은 길</small></button>
       </div>
           <div class="introFoot">
-        <button type="button" id="introHideDay">오늘 하루 안 보기</button>
-        <button type="button" id="introClose2">닫기</button>
+        <button type="button" id="introHideDay" data-zh="今天不再显示">오늘 하루 안 보기</button>
+        <button type="button" id="introClose2" data-zh="关闭">닫기</button>
       </div>
     </section>
 
@@ -321,51 +326,51 @@
         <h1 class="route-title" id="rTitle"></h1>
         <span class="route-theme" id="rTheme"></span>
         <div class="facts">
-          <div><b class="num" id="sDist">-</b><small>거리</small></div>
-          <div><b class="num" id="sTime">-</b><small>걷는 시간</small></div>
-          <div class="score"><b class="num" id="sScore">-</b><small>안전 점수</small></div>
+          <div><b class="num" id="sDist">-</b><small data-zh="距离">거리</small></div>
+          <div><b class="num" id="sTime">-</b><small data-zh="步行时间">걷는 시간</small></div>
+          <div class="score"><b class="num" id="sScore">-</b><small data-zh="安全分数">안전 점수</small></div>
         </div>
 
-        <button type="button" class="follow-btn" id="followBtn">📍 내 위치로 따라 걷기</button>
+        <button type="button" class="follow-btn" id="followBtn" data-zh="📍 用我的位置跟着走">📍 내 위치로 따라 걷기</button>
         <div class="strip" id="strip">
-          <svg id="stripSvg" viewBox="0 0 360 120" role="img" aria-label="출발부터 도착까지 높낮이와 밝기"></svg>
+          <svg id="stripSvg" viewBox="0 0 360 120" role="img" aria-label="출발부터 도착까지 높낮이와 밝기" data-zh-aria-label="从出发到到达的高低起伏和亮度"></svg>
           <div class="strip-read" id="stripRead">띠 위에 올려 보면 지도에 그 지점이 표시돼요</div>
-          <div class="strip-key"><span><i style="background:var(--glow)"></i>가로등 있는 구간</span><span><i style="background:var(--night)"></i>어두운 구간</span><span id="keyElev"><i style="background:var(--sea)"></i>높낮이</span></div>
+          <div class="strip-key"><span data-zh='<i style="background:var(--glow)"></i>有路灯的路段'><i style="background:var(--glow)"></i>가로등 있는 구간</span><span data-zh='<i style="background:var(--night)"></i>昏暗路段'><i style="background:var(--night)"></i>어두운 구간</span><span id="keyElev" data-zh='<i style="background:var(--sea)"></i>高低起伏'><i style="background:var(--sea)"></i>높낮이</span></div>
         </div>
 
         <p class="reason" id="rReason"></p>
         <p class="notice" id="rNotice"></p>
         <div class="suggest" id="rSuggest"></div>
         <p class="source" id="rSource"></p>
-        <button class="ghost" id="otherLoopBtn" type="button" style="display:none">다른 방향 코스 보기</button>
+        <button class="ghost" id="otherLoopBtn" type="button" style="display:none" data-zh="看另一个方向的路线">다른 방향 코스 보기</button>
       </div>
 
       <div class="block" id="stopsSection" style="display:none">
-        <h2>들를 곳 (지나가는 순서)</h2>
+        <h2 data-zh="途经地点（按经过顺序）">들를 곳 (지나가는 순서)</h2>
         <ul class="list" id="stopList"></ul>
       </div>
 
       <div class="block" id="recSection" style="display:none">
         <h2 id="recTitle">가는 길 추천</h2>
         <ul class="list" id="recList"></ul>
-        <p class="hours" style="margin-top:6px">길 따라 구간마다 길에서 가장 가까운 곳을 골랐어요. 맛·평점은 반영하지 않아요.</p>
+        <p class="hours" style="margin-top:6px" data-zh="沿路每一段选出离道路最近的地点。不考虑口味和评分。">길 따라 구간마다 길에서 가장 가까운 곳을 골랐어요. 맛·평점은 반영하지 않아요.</p>
       </div>
 
       <div class="block" id="elevSection" style="display:none">
-        <h2>높낮이</h2>
+        <h2 data-zh="高低起伏">높낮이</h2>
         <p id="elevText" style="font-size:14px;line-height:1.6"></p>
         <p class="rule" id="elevRule"></p>
       </div>
 
       <div class="block">
-        <h2>안전 점수 <span class="num" id="scTotal" style="color:var(--ink)"></span></h2>
+        <h2><span data-zh="安全分数">안전 점수</span> <span class="num" id="scTotal" style="color:var(--ink)"></span></h2>
         <div class="bars">
           <div>
-            <div class="bar-top"><span>가로등</span><small class="num" id="scLampTxt"></small></div>
+            <div class="bar-top"><span data-zh="路灯">가로등</span><small class="num" id="scLampTxt"></small></div>
             <div class="bar"><i id="scLampBar" style="background:var(--glow);width:0"></i></div>
           </div>
           <div>
-            <div class="bar-top"><span>안전시설</span><small class="num" id="scFacTxt"></small></div>
+            <div class="bar-top"><span data-zh="安全设施">안전시설</span><small class="num" id="scFacTxt"></small></div>
             <div class="bar"><i id="scFacBar" style="background:var(--store);width:0"></i></div>
           </div>
         </div>
@@ -379,40 +384,104 @@
       </div>
 
       <div class="block">
-        <h2>어두운 구간</h2>
+        <h2 data-zh="昏暗路段">어두운 구간</h2>
         <ul class="list" id="darkList"></ul>
       </div>
 
       <div class="block">
         <details>
-          <summary>단계별 길안내 (필요할 때만)</summary>
+          <summary data-zh="分步导航（韩文，需要时查看）">단계별 길안내 (필요할 때만)</summary>
           <ul class="list" id="stepList"></ul>
         </details>
       </div>
 
       <div class="block links" id="extraLinks"></div>
     </div>
-    <nav class="pageLinks" aria-label="안내 페이지"><a href="/guide" target="_blank">사용 안내</a><a href="/analysis" target="_blank">데이터 분석</a><a href="/sources" target="_blank">데이터 출처</a><a href="/privacy" target="_blank">개인정보</a></nav>
+    <nav class="pageLinks" aria-label="안내 페이지" data-zh-aria-label="说明页面"><a href="/guide" target="_blank" data-zh="使用指南" data-zh-title="韩文页面">사용 안내</a><a href="/analysis" target="_blank" data-zh="数据分析" data-zh-title="韩文页面">데이터 분석</a><a href="/sources" target="_blank" data-zh="数据来源" data-zh-title="韩文页面">데이터 출처</a><a href="/privacy" target="_blank" data-zh="隐私政策" data-zh-title="韩文页面">개인정보</a></nav>
   </div>
 </aside>
 
 <div id="mapWrap">
   <div id="map"></div>
-  <details id="layerBox" open><summary>지도에 보일 것</summary><div id="layerChecks"></div></details>
+  <details id="layerBox" open><summary data-zh="地图显示内容">지도에 보일 것</summary><div id="layerChecks"></div></details>
   <div id="mapErr"></div>
   <div id="followBar" role="status" aria-live="polite">
-    <div class="row"><div class="main" id="fMain">내 위치를 찾는 중이에요…</div>
-      <button type="button" id="fCenter" title="내 위치로">◎</button><button type="button" id="fStop">끝내기</button></div>
+    <div class="row"><div class="main" id="fMain" data-zh="正在查找我的位置…">내 위치를 찾는 중이에요…</div>
+      <button type="button" id="fCenter" title="내 위치로" data-zh-title="回到我的位置">◎</button><button type="button" id="fStop" data-zh="结束">끝내기</button></div>
     <div class="sub" id="fSub"></div>
     <div class="alert" id="fAlert"></div>
   </div>
 </div>
 
 <script>
+  // ── [2026-10-30] 언어 (한국어 / 中文 간체) ──────────────────────
+  //  ?lang=zh 또는 중국어 브라우저면 중국어 화면. 고른 언어는 이 브라우저에만 기억.
+  //  화면 글자만 바꿈: 서버가 만드는 길 설명·길안내 문장은 한국어 그대로 (중국어 화면에선 '韩文' 표시)
+  //  번역은 중국어 할 줄 아는 사람이 한 번 더 확인해야 함
+  const LANG = (() => {
+    const q = new URLSearchParams(location.search).get('lang');
+    if (q === 'zh' || q === 'ko') { try { localStorage.setItem('jeju119_lang', q); } catch (e) {} return q; }
+    try { const v = localStorage.getItem('jeju119_lang'); if (v === 'zh' || v === 'ko') return v; } catch (e) {}
+    return (navigator.languages || [navigator.language || '']).some(l => /^zh/i.test(l)) ? 'zh' : 'ko';
+  })();
+  const ZH = LANG === 'zh';
+  const L = (ko, zh) => ZH ? zh : ko;
+  // 자주 가는 곳: 중국어 이름 → 카카오에서 찾을 수 있는 한국어 이름
+  const ZH_PLACES = {
+    '济州国际机场': '제주국제공항', '济州机场': '제주국제공항', '济州市厅': '제주시청', '济州市外巴士客运站': '제주시외버스터미널',
+    '东门市场': '제주동문시장', '东门传统市场': '제주동문시장', '塔洞广场': '탑동광장', '龙头岩': '용두암', '三姓穴': '삼성혈',
+    '济州牧官衙': '제주목관아', '七星路': '칠성로', '莲洞': '연동', '老衡洞': '노형동', '道头洞彩虹海岸路': '도두동 무지개해안도로',
+    '梨湖测雨海水浴场': '이호테우해수욕장', '咸德海水浴场': '함덕해수욕장', '挟才海水浴场': '협재해수욕장', '月汀里海水浴场': '월정리해수욕장',
+    '涯月': '애월', '城山日出峰': '성산일출봉', '涉地可支': '섭지코지', '万丈窟': '만장굴', '汉拿树木园': '한라수목원',
+    '西归浦每日偶来市场': '서귀포매일올레시장', '天地渊瀑布': '천지연폭포', '正房瀑布': '정방폭포', '中文旅游区': '중문관광단지',
+  };
+  const KO_PLACES = Object.fromEntries(Object.entries(ZH_PLACES).reverse().map(([z, k]) => [k, z]));
+  const ZH_WORDS = { '药店': '약국', '花店': '꽃집', '公园': '공원', '便利店': '편의점', '咖啡店': '카페', '餐厅': '음식점', '银行': '은행',
+                     '医院': '병원', '超市': '마트', '面包店': '빵집', '书店': '서점', '酒吧': '술집' };
+  const toKo = v => String(v || '').split(/[,，、]/).map(x => x.trim()).filter(Boolean).map(x => ZH_PLACES[x] || ZH_WORDS[x] || x).join(', ');
+  const nm = ko => ZH && KO_PLACES[ko] ? `${ko}（${KO_PLACES[ko]}）` : ko;   // 지도 결과 이름 옆에 중국어 이름
+  const THEME_ZH = { '빠른 길': '最快的路', '밝은 길': '明亮的路', '평지 길': '平坦的路', '언덕 길': '坡路', '새로운 길': '新路线', '바닷가 길': '海边的路',
+                     '카페가 많은 길': '咖啡店多的路', '음식점이 많은 길': '餐厅多的路', '관광지가 많은 길': '景点多的路', '옷가게가 많은 길': '服装店多的路' };
+  const tz = name => ZH ? String(name || '').split(' + ').map(t => THEME_ZH[t] || t).join(' + ') : (name || '');
+  function zhError(ko) {        // 서버 오류 문장(한국어)을 중국어 안내로
+    const m = [
+      [/위치를 찾(을 수 없|지 못)/, '找不到这个地点。请输入韩文地名或地址，或从输入框的下拉列表中选择常见景点。'],
+      [/제주 밖/, '只支持济州岛内的步行路线。'],
+      [/걸어서 [\d.]+km/, '距离太远，不适合步行。建议乘坐公交或出租车。'],
+      [/들를 곳/, '找不到途经地点。请用韩文店名或地址再试一次。'],
+      [/산책 코스를 만들지 못했/, '无法生成散步路线。请把出发地换到大路附近再试。'],
+      [/경로를 (받|찾)지 못했/, '暂时无法获取步行路线，请稍后再试。'],
+      [/개까지|함께 고를 수 없|하나만 고를/, '这几种路线类型不能同时选择，请减少或更换。'],
+      [/이해하지 못했|아직 지원하지 않|골라 주세요/, '暂不支持这个条件，请从按钮中选择路线类型。'],
+      [/버스 노선 자료/, '公交数据正在加载，请1～2分钟后再试。'],
+      [/예전 방식/, '这是旧版地图链接，请重新查找路线。'],
+    ].find(([re]) => re.test(ko || ''));
+    return (m ? m[1] : '出错了，请稍后再试。') + `<span class="ko-orig">韩文原文：${esc(ko)}</span>`;
+  }
+  function applyLang() {
+    document.documentElement.lang = ZH ? 'zh-CN' : 'ko';
+    $('langBtn').textContent = ZH ? '한국어' : '中文';
+    $('langBtn').lang = ZH ? 'ko' : 'zh-CN';
+    if (!ZH) return;
+    document.title = '济州 SAFE-119 步行地图';
+    document.querySelectorAll('[data-zh]').forEach(el => { el.innerHTML = el.dataset.zh; });
+    ['placeholder', 'title', 'aria-label'].forEach(a => document.querySelectorAll(`[data-zh-${a}]`).forEach(el => el.setAttribute(a, el.getAttribute(`data-zh-${a}`))));
+    const dl = document.createElement('datalist'); dl.id = 'zhPlaces';
+    dl.innerHTML = Object.keys(ZH_PLACES).map(z => `<option value="${z}">`).join('');
+    document.body.appendChild(dl);
+    ['startInput', 'endInput'].forEach(id => $(id).setAttribute('list', 'zhPlaces'));
+  }
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const fmtM = m => m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m) + 'm';
   const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  applyLang();
+  $('langBtn').onclick = () => {
+    const next = ZH ? 'ko' : 'zh';
+    try { localStorage.setItem('jeju119_lang', next); } catch (e) {}
+    const u = new URLSearchParams(location.search); u.set('lang', next);
+    location.search = u.toString();
+  };
   function showMsg(type, text) { const m = $('msg'); m.className = type; m.innerHTML = text; }
   function clearMsg() { $('msg').className = ''; $('msg').innerHTML = ''; }
 
@@ -420,14 +489,14 @@
   // 서버실행.bat 의 KAKAO_JS_KEY(JavaScript 키)를 /api/config 로 받아서 띄움
   let map = null, popup = null, hereMark = null;
   const LAYERS = [   // [이름, 지도 표시 모양, 기본으로 켤지]
-    ['route', '추천 경로', '<svg width="18" height="8"><rect y="1" width="18" height="6" rx="3" fill="#0E6E7E"/></svg>', true, true],
-    ['shortest', '최단 경로 (비교용)', '<svg width="18" height="8"><line x1="1" y1="4" x2="17" y2="4" stroke="#8A9399" stroke-width="3" stroke-dasharray="4 3"/></svg>', true],
-    ['dark', '어두운 구간', '<svg width="18" height="8"><rect y="0" width="18" height="8" rx="3" fill="#2B3440"/></svg>', true],
-    ['police', '지구대·파출소', '<svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#2F5DA8"/></svg>', true],
-    ['store', '편의점', '<svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="#2E8B57"/></svg>', true],
-    ['safe', '여성안심귀갓길', '<svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="#D6457A" fill-opacity=".25" stroke="#D6457A"/></svg>', true],
-    ['theme', '테마 장소', '<svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="#EE7A1A"/></svg>', true],
-    ['steps', '길안내 지점', '<svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="#fff" stroke="#0E6E7E" stroke-width="2"/></svg>', false],
+    ['route', L('추천 경로', '推荐路线'), '<svg width="18" height="8"><rect y="1" width="18" height="6" rx="3" fill="#0E6E7E"/></svg>', true, true],
+    ['shortest', L('최단 경로 (비교용)', '最短路线（对比用）'), '<svg width="18" height="8"><line x1="1" y1="4" x2="17" y2="4" stroke="#8A9399" stroke-width="3" stroke-dasharray="4 3"/></svg>', true],
+    ['dark', L('어두운 구간', '昏暗路段'), '<svg width="18" height="8"><rect y="0" width="18" height="8" rx="3" fill="#2B3440"/></svg>', true],
+    ['police', L('지구대·파출소', '派出所'), '<svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#2F5DA8"/></svg>', true],
+    ['store', L('편의점', '便利店'), '<svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="#2E8B57"/></svg>', true],
+    ['safe', L('여성안심귀갓길', '女性安心回家路'), '<svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="#D6457A" fill-opacity=".25" stroke="#D6457A"/></svg>', true],
+    ['theme', L('테마 장소', '主题地点'), '<svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="#EE7A1A"/></svg>', true],
+    ['steps', L('길안내 지점', '导航节点'), '<svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="#fff" stroke="#0E6E7E" stroke-width="2"/></svg>', false],
   ];
   class Layer {      // 지도에 올린 것들을 한 묶음으로 켜고 끄기
     constructor(on) { this.items = []; this.on = on; }
@@ -442,7 +511,7 @@
   function openPopup(pos, html) {
     const el = document.createElement('div');
     el.className = 'kpop';
-    el.innerHTML = html + '<span class="x" role="button" aria-label="닫기">✕</span>';
+    el.innerHTML = html + `<span class="x" role="button" aria-label="${L('닫기', '关闭')}">✕</span>`;
     el.querySelector('.x').onclick = () => popup.setMap(null);
     popup.setContent(el); popup.setPosition(pos); popup.setMap(map);
   }
@@ -491,7 +560,7 @@
       (127.0.0.1 과 localhost 는 다른 주소로 취급돼요. 둘 다 등록해 두면 좋아요.)<br>
       그래도 안 되면 같은 앱에서 <b>카카오맵</b> 사용 설정이 켜져 있는지 확인해 주세요.`,
   };
-  function mapError(kind) { const e = $('mapErr'); e.innerHTML = MAP_ERRORS[kind]() + HELP_TAIL; e.style.display = 'block'; }
+  function mapError(kind) { const e = $('mapErr'); e.innerHTML = (ZH ? '<b>地图加载失败。</b>请刷新页面或稍后再试。<br><br><small>以下为韩文技术说明：</small><br>' : '') + MAP_ERRORS[kind]() + HELP_TAIL; e.style.display = 'block'; }
 
   async function initMap() {
     let key = '';
@@ -550,11 +619,11 @@
     if (!picked.includes(t) && PLACE_THEMES.has(t)) {          // 장소가 많은 길은 하나만 → 이전 것은 빼기
       const before = next.length;
       next = next.filter(x => x === t || !PLACE_THEMES.has(x));
-      if (next.length < before) hint = '(장소가 많은 길은 하나만 고를 수 있어요)';
+      if (next.length < before) hint = L('(장소가 많은 길은 하나만 고를 수 있어요)', '（“某类地点多的路”只能选一个）');
     }
     const OPP = { '평지 길': '언덕 길', '언덕 길': '평지 길' };   // 반대라서 함께 못 고름
-    if (!picked.includes(t) && OPP[t] && next.includes(OPP[t])) { next = next.filter(x => x !== OPP[t]); hint = '(평지 길과 언덕 길은 함께 고를 수 없어요)'; }
-    if (next.length > 3) { next = next.slice(-3); hint = '(최대 3개까지)'; }
+    if (!picked.includes(t) && OPP[t] && next.includes(OPP[t])) { next = next.filter(x => x !== OPP[t]); hint = L('(평지 길과 언덕 길은 함께 고를 수 없어요)', '（平坦的路和坡路不能同时选）'); }
+    if (next.length > 3) { next = next.slice(-3); hint = L('(최대 3개까지)', '（最多3个）'); }
     $('themeHint').textContent = hint;
     setThemes(next);
   }
@@ -566,7 +635,7 @@
   });
   if (window.innerWidth >= 760) $('mapWrap').appendChild($('intro'));     // 넓은 화면: 지도 위 카드로
   $('introClose').onclick = () => {
-    if (document.body.classList.contains('show-intro')) { document.body.classList.remove('show-intro'); $('helpBtn').textContent = '처음이세요?'; }
+    if (document.body.classList.contains('show-intro')) { document.body.classList.remove('show-intro'); $('helpBtn').textContent = L('처음이세요?', '使用说明'); }
     else $('intro').style.display = 'none';
   };
   // [추가 2026-10-24] 소개 카드 '오늘 하루 안 보기' (이 브라우저에만 24시간 기억, '처음이세요?'를 누르면 언제든 다시 보임)
@@ -580,12 +649,12 @@
   $('helpBtn').onclick = () => {
     $('intro').style.display = '';
     document.body.classList.toggle('show-intro');
-    $('helpBtn').textContent = document.body.classList.contains('show-intro') && document.body.classList.contains('has-result') ? '소개 닫기' : '처음이세요?';
+    $('helpBtn').textContent = document.body.classList.contains('show-intro') && document.body.classList.contains('has-result') ? L('소개 닫기', '关闭介绍') : L('처음이세요?', '使用说明');
     $('panelScroll').scrollTop = 0;
     if (!document.body.classList.contains('has-result')) $('intro').scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   document.querySelectorAll('[data-demo]').forEach(b => b.onclick = () => {
-    document.body.classList.remove('show-intro'); $('helpBtn').textContent = '처음이세요?';
+    document.body.classList.remove('show-intro'); $('helpBtn').textContent = L('처음이세요?', '使用说明');
     runSearch(JSON.parse(b.dataset.demo), b);
   });
   $('editBtn').onclick = () => { document.body.classList.remove('has-result'); $('panelScroll').scrollTop = 0; $('startInput').focus(); };
@@ -637,15 +706,15 @@
       s += `<rect x="${a}" y="${bandY}" width="${Math.max(b - a, 2)}" height="${bandH}" fill="${css('--night')}"/>`;
     });
     s += `<rect x="${L}" y="${bandY}" width="${R - L}" height="${bandH}" rx="6" fill="none" stroke="${css('--paper')}" stroke-width="0"/>`;
-    s += `<text x="${L}" y="${bandY + bandH + 14}" font-size="10.5" fill="${css('--sub')}">출발</text>` +
-         `<text x="${R}" y="${bandY + bandH + 14}" font-size="10.5" text-anchor="end" fill="${css('--sub')}">${d.mode === 'loop' ? '돌아옴' : '도착'} ${fmtM(total)}</text>`;
+    s += `<text x="${L}" y="${bandY + bandH + 14}" font-size="10.5" fill="${css('--sub')}">${ZH ? '出发' : '출발'}</text>` +
+         `<text x="${R}" y="${bandY + bandH + 14}" font-size="10.5" text-anchor="end" fill="${css('--sub')}">${d.mode === 'loop' ? (ZH ? '返回' : '돌아옴') : (ZH ? '到达' : '도착')} ${fmtM(total)}</text>`;
     s += `<line id="stripCursor" x1="0" x2="0" y1="4" y2="${bandY + bandH}" stroke="${css('--lamp')}" stroke-width="1.5" visibility="hidden"/>`;
     const svg = $('stripSvg');
     svg.setAttribute('viewBox', `0 0 ${W} ${H + 18 - (hasE ? 18 : 0)}`);
     svg.innerHTML = s;
     $('keyElev').style.display = hasE ? '' : 'none';
     stripState = { coords, cum, total, prof, dark: d.dark_sections || [], x, L, R };
-    $('stripRead').textContent = '띠 위에 올려 보면 지도에 그 지점이 표시돼요';
+    $('stripRead').textContent = (ZH ? '把手指或鼠标放在色带上，地图会标出那个位置' : '띠 위에 올려 보면 지도에 그 지점이 표시돼요');
   }
   function stripMove(ev) {
     if (!stripState || !map) return;
@@ -659,7 +728,7 @@
     hereMark.setPosition(ll(p[0], p[1])); hereMark.setMap(map);
     const z = elevAt(stripState.prof, dist);
     const inDark = stripState.dark.some(s => dist >= s.start_m && dist <= s.end_m);
-    $('stripRead').textContent = `출발 후 ${fmtM(dist)}` + (z != null ? ` · 높이 ${Math.round(z)}m` : '') + (inDark ? ' · 가로등이 적은 구간' : '');
+    $('stripRead').textContent = L(`출발 후 ${fmtM(dist)}`, `出发后 ${fmtM(dist)}`) + (z != null ? L(` · 높이 ${Math.round(z)}m`, ` · 海拔 ${Math.round(z)}m`) : '') + (inDark ? L(' · 가로등이 적은 구간', ' · 路灯较少的路段') : '');
   }
   function stripLeave() {
     const c = $('stripCursor'); if (c) c.setAttribute('visibility', 'hidden');
@@ -720,44 +789,44 @@
     const st = stripState, total = st.cum[st.cum.length - 1];
     const sure = (accuracy || 999) < 80;
     if (pr.off > 300 && fw.along == null) {
-      $('fMain').textContent = `경로에서 ${fmtM(pr.off)} 떨어져 있어요`;
-      $('fSub').textContent = '출발점 쪽으로 가면 안내를 시작해요';
+      $('fMain').textContent = L(`경로에서 ${fmtM(pr.off)} 떨어져 있어요`, `你离路线 ${fmtM(pr.off)}`);
+      $('fSub').textContent = L('출발점 쪽으로 가면 안내를 시작해요', '走到出发点附近就开始导航');
       fwSay(null); return;
     }
     if (fw.along == null || pr.along > fw.along - 40) fw.along = pr.along;   // GPS가 흔들려도 뒤로 크게 튀지 않게
     const left = Math.max(0, total - fw.along);
     if (left < 30 && pr.off < 60) {
-      $('fMain').textContent = '도착했어요! 🎉'; $('fSub').textContent = '안내를 끝낼게요';
-      fwSay('arrive', '수고했어요. 조심히 들어가세요!', 'info'); setTimeout(stopFollow, 6000); return;
+      $('fMain').textContent = L('도착했어요! 🎉', '到达了！🎉'); $('fSub').textContent = L('안내를 끝낼게요', '导航即将结束');
+      fwSay('arrive', L('수고했어요. 조심히 들어가세요!', '辛苦了，注意安全！'), 'info'); setTimeout(stopFollow, 6000); return;
     }
-    $('fMain').textContent = `남은 거리 ${fmtM(left)} · 약 ${Math.max(1, Math.round(left / 67))}분`;
-    $('fSub').textContent = `출발 후 ${fmtM(fw.along)} 지점` + (accuracy ? ` · 위치 정확도 약 ${Math.round(accuracy)}m` : '');
+    $('fMain').textContent = L(`남은 거리 ${fmtM(left)} · 약 ${Math.max(1, Math.round(left / 67))}분`, `剩余 ${fmtM(left)} · 约 ${Math.max(1, Math.round(left / 67))} 分钟`);
+    $('fSub').textContent = L(`출발 후 ${fmtM(fw.along)} 지점`, `出发后 ${fmtM(fw.along)}`) + (accuracy ? L(` · 위치 정확도 약 ${Math.round(accuracy)}m`, ` · 定位精度约 ${Math.round(accuracy)}m`) : '');
     const c = $('stripCursor');
     if (c) { const vx = st.x(fw.along); c.setAttribute('x1', vx); c.setAttribute('x2', vx); c.setAttribute('visibility', 'visible'); }
     // 알림 고르기: 경로 이탈 > 지금 어두운 구간 > 곧 어두운 구간 > 곧 오르막
-    if (sure && pr.off > 50) return fwSay('off', `⚠️ 경로에서 ${fmtM(pr.off)} 벗어났어요. 지도의 청록색 경로 쪽으로 돌아가 주세요`, 'warn');
+    if (sure && pr.off > 50) return fwSay('off', L(`⚠️ 경로에서 ${fmtM(pr.off)} 벗어났어요. 지도의 청록색 경로 쪽으로 돌아가 주세요`, `⚠️ 已偏离路线 ${fmtM(pr.off)}，请回到地图上的青绿色路线`), 'warn');
     const inDark = st.dark.find(s => fw.along >= s.start_m && fw.along <= s.end_m);
-    if (inDark) return fwSay('in' + inDark.start_m, `🌙 지금 가로등이 적은 구간이에요 (${fmtM(inDark.end_m - fw.along)} 남음). 주변을 잘 살피며 걸어요`, 'info');
+    if (inDark) return fwSay('in' + inDark.start_m, L(`🌙 지금 가로등이 적은 구간이에요 (${fmtM(inDark.end_m - fw.along)} 남음). 주변을 잘 살피며 걸어요`, `🌙 现在是路灯较少的路段（还剩 ${fmtM(inDark.end_m - fw.along)}），请注意周围`), 'info');
     const nextDark = st.dark.find(s => s.start_m > fw.along && s.start_m - fw.along <= 150);
-    if (nextDark) return fwSay('next' + nextDark.start_m, `🌙 ${fmtM(nextDark.start_m - fw.along)} 뒤 가로등이 적은 구간 (${fmtM(nextDark.end_m - nextDark.start_m)})`, 'info');
+    if (nextDark) return fwSay('next' + nextDark.start_m, L(`🌙 ${fmtM(nextDark.start_m - fw.along)} 뒤 가로등이 적은 구간 (${fmtM(nextDark.end_m - nextDark.start_m)})`, `🌙 前方 ${fmtM(nextDark.start_m - fw.along)} 有路灯较少的路段（${fmtM(nextDark.end_m - nextDark.start_m)}）`), 'info');
     const climb = upcomingClimb(fw.along);
-    if (climb) return fwSay('climb' + Math.round((fw.along + climb.at) / 50), `⛰️ ${fmtM(climb.at)} 뒤 가파른 오르막 (약 ${climb.pct}%)`, 'info');
+    if (climb) return fwSay('climb' + Math.round((fw.along + climb.at) / 50), L(`⛰️ ${fmtM(climb.at)} 뒤 가파른 오르막 (약 ${climb.pct}%)`, `⛰️ 前方 ${fmtM(climb.at)} 有陡坡（约 ${climb.pct}%）`), 'info');
     fwSay(null);
   }
   function fwOnErr(err) {
     if (!fw) return;
-    const why = err.code === 1 ? '위치 사용을 허락해 주세요 (브라우저 주소창 왼쪽 자물쇠 → 위치 → 허용)'
-              : err.code === 3 ? '위치를 찾는 데 시간이 오래 걸려요. 하늘이 보이는 곳에서 다시 시도해 주세요'
-              : '위치를 찾지 못했어요. 휴대폰의 위치(GPS)가 켜져 있는지 확인해 주세요';
-    $('fMain').textContent = '내 위치를 쓸 수 없어요'; $('fSub').textContent = why;
+    const why = err.code === 1 ? L('위치 사용을 허락해 주세요 (브라우저 주소창 왼쪽 자물쇠 → 위치 → 허용)', '请允许使用位置（浏览器地址栏左侧的锁 → 位置 → 允许）')
+              : err.code === 3 ? L('위치를 찾는 데 시간이 오래 걸려요. 하늘이 보이는 곳에서 다시 시도해 주세요', '定位时间较长，请到能看到天空的地方再试')
+              : L('위치를 찾지 못했어요. 휴대폰의 위치(GPS)가 켜져 있는지 확인해 주세요', '无法定位，请确认手机的定位（GPS）已打开');
+    $('fMain').textContent = L('내 위치를 쓸 수 없어요', '无法使用我的位置'); $('fSub').textContent = why;
     if (err.code === 1) setTimeout(stopFollow, 8000);
   }
   async function startFollow() {
     if (!stripState || !map) return;
-    if (!navigator.geolocation) { showMsg('error', '이 브라우저는 위치 기능을 지원하지 않아요.'); return; }
+    if (!navigator.geolocation) { showMsg('error', L('이 브라우저는 위치 기능을 지원하지 않아요.', '这个浏览器不支持定位功能。')); return; }
     fw = { along: null, auto: true, alertId: null };
-    $('followBar').classList.add('show'); $('fMain').textContent = '내 위치를 찾는 중이에요…'; $('fSub').textContent = '';
-    $('followBtn').classList.add('on'); $('followBtn').textContent = '📍 따라 걷는 중 (끝내기)';
+    $('followBar').classList.add('show'); $('fMain').textContent = L('내 위치를 찾는 중이에요…', '正在查找我的位置…'); $('fSub').textContent = '';
+    $('followBtn').classList.add('on'); $('followBtn').textContent = L('📍 따라 걷는 중 (끝내기)', '📍 正在跟着走（点击结束）');
     fw.watch = navigator.geolocation.watchPosition(fwOnPos, fwOnErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
     try { if (navigator.wakeLock) fw.wake = await navigator.wakeLock.request('screen'); } catch (e) {}   // 걷는 동안 화면 꺼짐 방지
     fw.drag = () => { if (fw) fw.auto = false; };
@@ -772,7 +841,7 @@
     if (fw.drag) kakao.maps.event.removeListener(map, 'dragstart', fw.drag);
     fw = null;
     $('followBar').classList.remove('show'); $('fAlert').className = 'alert';
-    $('followBtn').classList.remove('on'); $('followBtn').textContent = '📍 내 위치로 따라 걷기';
+    $('followBtn').classList.remove('on'); $('followBtn').textContent = L('📍 내 위치로 따라 걷기', '📍 用我的位置跟着走');
     stripLeave();
   }
   $('followBtn').onclick = () => fw ? stopFollow() : startFollow();
@@ -787,7 +856,7 @@
     if (fw) stopFollow();
     Object.values(layers).forEach(l => l.clear()); if (popup) popup.setMap(null); stripLeave();
     document.body.classList.add('has-result');
-    document.body.classList.remove('show-intro'); $('helpBtn').textContent = '처음이세요?';
+    document.body.classList.remove('show-intro'); $('helpBtn').textContent = L('처음이세요?', '使用说明');
     $('result').style.display = 'block';
     const isLoop = d.mode === 'loop', q = d.query || {};
 
@@ -804,31 +873,39 @@
       else if (String(d.theme_key || '').startsWith('custom:')) { got.push('__custom'); $('customInput').value = d.theme_key.slice(7); }
     });
     setThemes([...new Set(got)]);
+    const sN = nm(d.start.name), eN = isLoop ? '' : nm(d.end.name);
     $('sumText').innerHTML = isLoop
-      ? `<b>${esc(d.start.name)}</b>에서 ${d.loop ? d.loop.minutes + '분 ' : ''}산책<br>${esc(d.theme_name)}`
-      : `<b>${esc(d.start.name)}</b> → <b>${esc(d.end.name)}</b><br>${esc(d.theme_name)}`;
+      ? L(`<b>${esc(sN)}</b>에서 ${d.loop ? d.loop.minutes + '분 ' : ''}산책<br>${esc(d.theme_name)}`,
+          `从 <b>${esc(sN)}</b> 出发${d.loop ? '散步 ' + d.loop.minutes + ' 分钟' : '散步'}<br>${esc(tz(d.theme_name))}`)
+      : `<b>${esc(sN)}</b> → <b>${esc(eN)}</b><br>${esc(tz(d.theme_name))}`;
 
-    $('rTitle').textContent = isLoop ? `${d.start.name}에서 한 바퀴` : `${d.start.name} → ${d.end.name}`;
-    $('rTheme').textContent = d.theme_name;
+    $('rTitle').textContent = isLoop ? L(`${sN}에서 한 바퀴`, `从${sN}出发绕一圈`) : `${sN} → ${eN}`;
+    $('rTheme').textContent = tz(d.theme_name);
     $('sDist').textContent = fmtM(d.route.distance_m);
-    $('sTime').textContent = d.route.time_min + '분';
+    $('sTime').textContent = d.route.time_min + L('분', '分钟');
     const s = d.safety || {};
     $('sScore').textContent = Math.round(s.score ?? 0);
     renderStrip(d);
 
     let reason = d.reason || '';
-    $('rReason').textContent = reason;
-    $('rNotice').textContent = d.notice || '';
-    $('rSource').textContent = d.source ? '장소 정보: ' + ({ kakao: '카카오 장소 검색', tmap: '티맵 장소 검색', local: '공공데이터 파일' }[d.source] || d.source) : '';
+    if (ZH && reason) {      // 길 설명은 서버가 한국어로 만듦 → 중국어 요약 + 한국어 원문
+      const zhR = /가장 빠른 길로 안내|가장 빠른 길을 선택/.test(reason) ? '没有找到更符合条件的路，按最快的路线导航。'
+                : `比较了多条路线，选出最符合“${tz(d.theme_name)}”的一条。`;
+      $('rReason').innerHTML = esc(zhR) + `<span class="ko-orig">韩文说明：${esc(reason)}</span>`;
+    } else $('rReason').textContent = reason;
+    $('rNotice').textContent = ZH && d.notice ? (/먼 편/.test(d.notice) ? '步行距离较远，建议考虑乘坐公交。' : d.notice) : (d.notice || '');
+    $('rSource').textContent = d.source ? L('장소 정보: ', '地点信息：') + ((ZH ? { kakao: 'Kakao 地点搜索', tmap: 'T map 地点搜索', local: '公共数据文件' } : { kakao: '카카오 장소 검색', tmap: '티맵 장소 검색', local: '공공데이터 파일' })[d.source] || d.source) : '';
 
     const sg = d.nearby_suggestion, box = $('rSuggest');
     if (sg) {
-      const extra = sg.extra_m != null ? `들렀다 가면 약 <b>${sg.extra_min}분</b>(${fmtM(sg.extra_m)}) 더 걸려요.` : '';
-      box.innerHTML = `가장 가까운 곳은 <b>${esc(sg.name)}</b>${sg.category ? ' (' + esc(sg.category) + ')' : ''}이에요.<br>` +
-        `경로에서 약 ${fmtM(sg.dist_from_route_m)} 떨어져 있어요. ${extra}<br><button id="viaBtn" type="button">여기 들렀다 가기</button>`;
+      const extra = sg.extra_m != null ? L(`들렀다 가면 약 <b>${sg.extra_min}분</b>(${fmtM(sg.extra_m)}) 더 걸려요.`, `顺路去的话大约多走 <b>${sg.extra_min} 分钟</b>（${fmtM(sg.extra_m)}）。`) : '';
+      box.innerHTML = L(`가장 가까운 곳은 <b>${esc(sg.name)}</b>${sg.category ? ' (' + esc(sg.category) + ')' : ''}이에요.<br>` +
+        `경로에서 약 ${fmtM(sg.dist_from_route_m)} 떨어져 있어요. ${extra}<br><button id="viaBtn" type="button">여기 들렀다 가기</button>`,
+        `最近的是 <b>${esc(sg.name)}</b>${sg.category ? '（' + esc(sg.category) + '）' : ''}。<br>` +
+        `离路线约 ${fmtM(sg.dist_from_route_m)}。${extra}<br><button id="viaBtn" type="button">顺路去这里</button>`);
       box.style.display = 'block';
       $('viaBtn').onclick = () => runSearch({ ...q, via_xy: sg.xy, via_name: sg.name }, $('viaBtn'));
-      layers.ends.add(pin(sg.lat, sg.lng, '★', css('--stop'), placePopup(sg) + '<br><small>들렀다 갈 수 있는 곳</small>', 900, 'stop'));
+      layers.ends.add(pin(sg.lat, sg.lng, '★', css('--stop'), placePopup(sg) + `<br><small>${L('들렀다 갈 수 있는 곳', '可以顺路去的地方')}</small>`, 900, 'stop'));
     } else { box.style.display = 'none'; box.innerHTML = ''; }
 
     if (isLoop) {
@@ -841,12 +918,12 @@
     stopList.innerHTML = '';
     $('stopsSection').style.display = stops.length ? 'block' : 'none';
     stops.forEach((p, i) => {
-      const hrs = p.hours ? `영업시간(티맵): ${esc(p.hours)}` : '영업시간 정보가 없어요. 가기 전에 확인해 주세요';
+      const hrs = p.hours ? L(`영업시간(티맵): ${esc(p.hours)}`, `营业时间（T map）：${esc(p.hours)}`) : L('영업시간 정보가 없어요. 가기 전에 확인해 주세요', '没有营业时间信息，去之前请先确认');
       const mk = layers.ends.add(pin(p.lat, p.lng, stops.length > 1 ? String(i + 1) : '★', css('--stop'),
-        `<b>들를 곳 ${i + 1}. ${esc(p.name)}</b><br><small>${hrs}</small>`, 950, 'stop'));
+        `<b>${L('들를 곳', '途经地点')} ${i + 1}. ${esc(p.name)}</b><br><small>${hrs}</small>`, 950, 'stop'));
       const li = document.createElement('li');
       const loose = p.query && p.exact === false
-        ? `<span class="hours" style="color:var(--warn)">'${esc(p.query)}'(으)로 찾은 곳이에요. 다른 곳이면 주소로 다시 적어 주세요${p.address ? ' (' + esc(p.address) + ')' : ''}</span>` : '';
+        ? `<span class="hours" style="color:var(--warn)">${L(`'${esc(p.query)}'(으)로 찾은 곳이에요. 다른 곳이면 주소로 다시 적어 주세요`, `这是用“${esc(p.query)}”找到的地点。如果不对，请输入地址再试`)}${p.address ? ' (' + esc(p.address) + ')' : ''}</span>` : '';
       li.innerHTML = `<span class="n" style="background:var(--stop)">${i + 1}</span><span><b>${esc(p.name)}</b>${loose}<span class="hours">${hrs}</span></span>`;
       li.onclick = () => { zoomTo(mk.pos, 3); mk.openPopup(); };
       stopList.appendChild(li);
@@ -856,45 +933,52 @@
     const e = d.elevation;
     $('elevSection').style.display = e ? 'block' : 'none';
     if (e) {
-      let t = `<b>${esc(e.level)}</b>. 오르막 총 <b class="num">${Math.round(e.ascent_m)}m</b>, 내리막 총 <span class="num">${Math.round(e.descent_m)}m</span>`;
+      const LEVEL_ZH = { '거의 평지': '几乎平坦', '완만한 오르막': '缓坡上坡', '완만한 편': '比较平缓', '가파른 오르막 있음': '有陡坡' };
+      let t = L(`<b>${esc(e.level)}</b>. 오르막 총 <b class="num">${Math.round(e.ascent_m)}m</b>, 내리막 총 <span class="num">${Math.round(e.descent_m)}m</span>`,
+                `<b>${esc(LEVEL_ZH[e.level] || e.level)}</b>。上坡共 <b class="num">${Math.round(e.ascent_m)}m</b>，下坡共 <span class="num">${Math.round(e.descent_m)}m</span>`);
       const net = e.end_elev_m - e.start_elev_m;
       const more = [];
-      if (!isLoop && Math.abs(net) >= 15) more.push(`도착지가 출발지보다 ${Math.round(Math.abs(net))}m ${net > 0 ? '높아요' : '낮아요'}.`);
-      if (e.max_up_pct >= 3) more.push(`가장 가파른 오르막은 ${Math.round(e.max_up_pct)}%` + (e.steep_up_m >= 10 ? `, 가파른 오르막이 약 ${e.steep_up_m}m 있어요.` : '예요.'));
+      if (!isLoop && Math.abs(net) >= 15) more.push(L(`도착지가 출발지보다 ${Math.round(Math.abs(net))}m ${net > 0 ? '높아요' : '낮아요'}.`, `目的地比出发地${net > 0 ? '高' : '低'} ${Math.round(Math.abs(net))}m。`));
+      if (e.max_up_pct >= 3) more.push(L(`가장 가파른 오르막은 ${Math.round(e.max_up_pct)}%` + (e.steep_up_m >= 10 ? `, 가파른 오르막이 약 ${e.steep_up_m}m 있어요.` : '예요.'),
+                                         `最陡的上坡约 ${Math.round(e.max_up_pct)}%` + (e.steep_up_m >= 10 ? `，陡坡约 ${e.steep_up_m}m。` : '。')));
       if (more.length) t += '<br>' + more.join(' ');
-      if (d.shortest_elevation) t += `<br><span style="color:var(--sub)">최단 경로는 오르막 총 ${Math.round(d.shortest_elevation.ascent_m)}m</span>`;
+      if (d.shortest_elevation) t += `<br><span style="color:var(--sub)">${L('최단 경로는 오르막 총', '最短路线上坡共')} ${Math.round(d.shortest_elevation.ascent_m)}m</span>`;
       $('elevText').innerHTML = t;
-      $('elevRule').textContent = `높이 자료: ${e.dem_source || '국토지리정보원 수치표고모델'}${e.dem_res_m ? ` (${Math.round(e.dem_res_m)}m 간격)` : ''}. 경사는 30m 구간 기준이고, 8% 이상이면 가파른 구간으로 봐요.` +
-        (e.dem_res_m > 35 ? ' 짧은 언덕이나 골목 경사는 덜 잡힐 수 있어요.' : '');
+      $('elevRule').textContent = L(`높이 자료: ${e.dem_source || '국토지리정보원 수치표고모델'}${e.dem_res_m ? ` (${Math.round(e.dem_res_m)}m 간격)` : ''}. 경사는 30m 구간 기준이고, 8% 이상이면 가파른 구간으로 봐요.` +
+        (e.dem_res_m > 35 ? ' 짧은 언덕이나 골목 경사는 덜 잡힐 수 있어요.' : ''),
+        `高程数据：${e.dem_source || '国土地理信息院 数字高程模型'}${e.dem_res_m ? `（间隔 ${Math.round(e.dem_res_m)}m）` : ''}。坡度按每30m计算，8%以上视为陡坡。` +
+        (e.dem_res_m > 35 ? '较短的小坡或巷子坡度可能测不出来。' : ''));
     }
 
     // 안전 점수
     $('scTotal').textContent = `${s.score ?? 0} / 100`;
-    $('scLampTxt').textContent = `${s.lamp_score} / ${s.lamp_max}점 (밝기 ${s.lamp_density_score} + 끊김 없음 ${s.lamp_continuity_score})`;
-    $('scFacTxt').textContent = `${s.facility_score} / ${s.facility_max}점`;
+    $('scLampTxt').textContent = L(`${s.lamp_score} / ${s.lamp_max}점 (밝기 ${s.lamp_density_score} + 끊김 없음 ${s.lamp_continuity_score})`,
+                                   `${s.lamp_score} / ${s.lamp_max} 分（亮度 ${s.lamp_density_score} + 连续性 ${s.lamp_continuity_score}）`);
+    $('scFacTxt').textContent = `${s.facility_score} / ${s.facility_max}${L('점', ' 分')}`;
     requestAnimationFrame(() => {
       $('scLampBar').style.width = (100 * s.lamp_score / s.lamp_max) + '%';
       $('scFacBar').style.width = (100 * s.facility_score / s.facility_max) + '%';
     });
-    $('cPolice').textContent = `지구대·파출소 ${s.police}곳`;
-    $('cStore').textContent = `편의점 ${s.stores}곳`;
-    $('cSafe').textContent = `안심귀갓길 ${s.safe_paths}곳`;
-    $('cLamp').textContent = `가로등 ${s.lamp_count}개 (1km에 ${s.lamps_per_km}개)`;
-    $('scRule').textContent = s.rule ? '계산 방법: ' + s.rule : '';
+    $('cPolice').textContent = L(`지구대·파출소 ${s.police}곳`, `派出所 ${s.police} 处`);
+    $('cStore').textContent = L(`편의점 ${s.stores}곳`, `便利店 ${s.stores} 家`);
+    $('cSafe').textContent = L(`안심귀갓길 ${s.safe_paths}곳`, `安心回家路 ${s.safe_paths} 处`);
+    $('cLamp').textContent = L(`가로등 ${s.lamp_count}개 (1km에 ${s.lamps_per_km}개)`, `路灯 ${s.lamp_count} 盏（每公里 ${s.lamps_per_km} 盏）`);
+    $('scRule').textContent = s.rule ? L('계산 방법: ' + s.rule, '计算方法：路灯50分（亮度30 + 连续性20）+ 安全设施50分（派出所、便利店、女性安心回家路）。') : '';
 
     // 지도: 최단 경로(점선) → 추천 경로(바다색, 흰 테두리) → 어두운 구간(밤색)
     if (d.shortest) layers.shortest.add(line(d.shortest.coords, { color: css('--short'), weight: 5, opacity: .9, dash: true, z: 1 },
-      `최단 경로 ${fmtM(d.shortest.distance_m)}, 약 ${d.shortest.time_min}분`));
+      L(`최단 경로 ${fmtM(d.shortest.distance_m)}, 약 ${d.shortest.time_min}분`, `最短路线 ${fmtM(d.shortest.distance_m)}，约 ${d.shortest.time_min} 分钟`)));
     layers.route.add(line(d.route.coords, { color: '#FFFFFF', weight: 11, opacity: 1, z: 2 }));
     layers.route.add(line(d.route.coords, { color: css('--sea'), weight: 6, opacity: 1, z: 3 },
-      `추천 경로 ${fmtM(d.route.distance_m)}, 약 ${d.route.time_min}분`));
+      L(`추천 경로 ${fmtM(d.route.distance_m)}, 약 ${d.route.time_min}분`, `推荐路线 ${fmtM(d.route.distance_m)}，约 ${d.route.time_min} 分钟`)));
 
     const darkList = $('darkList'); darkList.innerHTML = '';
     (d.dark_sections || []).forEach(sec => {
-      const html = `<b>어두운 구간</b><br><small>출발 후 ${fmtM(sec.start_m)} ~ ${fmtM(sec.end_m)}, 주변 가로등 ${sec.lamps}개</small>`;
+      const html = L(`<b>어두운 구간</b><br><small>출발 후 ${fmtM(sec.start_m)} ~ ${fmtM(sec.end_m)}, 주변 가로등 ${sec.lamps}개</small>`,
+                     `<b>昏暗路段</b><br><small>出发后 ${fmtM(sec.start_m)} ~ ${fmtM(sec.end_m)}，附近路灯 ${sec.lamps} 盏</small>`);
       layers.dark.add(line(sec.coords, { color: css('--night'), weight: 7, opacity: 1, z: 4 }, html));
       const li = document.createElement('li');
-      li.innerHTML = `<span class="n" style="background:var(--night);color:#fff">!</span><span>출발 후 ${fmtM(sec.start_m)} ~ ${fmtM(sec.end_m)}<span class="hours">주변 가로등 ${sec.lamps}개</span></span>`;
+      li.innerHTML = `<span class="n" style="background:var(--night);color:#fff">!</span><span>${L('출발 후', '出发后')} ${fmtM(sec.start_m)} ~ ${fmtM(sec.end_m)}<span class="hours">${L(`주변 가로등 ${sec.lamps}개`, `附近路灯 ${sec.lamps} 盏`)}</span></span>`;
       li.onclick = () => {
         map.setBounds(boundsOf(sec.coords), 80, 80, 80, 80);
         const mid = sec.coords[Math.floor(sec.coords.length / 2)];
@@ -902,7 +986,7 @@
       };
       darkList.appendChild(li);
     });
-    if (!darkList.children.length) darkList.innerHTML = '<li class="empty">가로등이 특히 적은 구간이 없어요</li>';
+    if (!darkList.children.length) darkList.innerHTML = `<li class="empty">${L('가로등이 특히 적은 구간이 없어요', '没有路灯特别少的路段')}</li>`;
 
     const stepList = $('stepList'); stepList.innerHTML = '';
     (d.steps || []).forEach((st, i) => {
@@ -922,31 +1006,34 @@
     (d.safe_paths || []).forEach(p => {
       const c = new kakao.maps.Circle({ center: ll(p.lat, p.lng), radius: 150, strokeWeight: 1, strokeColor: css('--safe'),
                                         strokeOpacity: .8, fillColor: css('--safe'), fillOpacity: .12 });
-      kakao.maps.event.addListener(c, 'click', () => openPopup(ll(p.lat, p.lng), `<b>여성안심귀갓길</b><br><small>${esc(p.name)}</small>`));
+      kakao.maps.event.addListener(c, 'click', () => openPopup(ll(p.lat, p.lng), `<b>${L('여성안심귀갓길', '女性安心回家路')}</b><br><small>${esc(p.name)}</small>`));
       layers.safe.add(c);
     });
     (d.theme_places || []).forEach(p => layers.theme.add(dot(p.lat, p.lng, 9, css('--theme'), placePopup(p))));
     // [2026-10-20] 가는 길 추천 (길 따라 고르게 몇 곳) → 번호 핀 + 목록
     const recs = d.recommended_places || [], recList = $('recList'); recList.innerHTML = '';
     $('recSection').style.display = recs.length ? 'block' : 'none';
-    $('recTitle').textContent = `가는 길 추천 (${String(d.theme_name || '').replace(/(이|가|이\(가\)) 많은 길/g, '').split(' + ').find(x => !/길$/.test(x)) || '장소'})`;
+    const recWord = String(d.theme_name || '').replace(/(이|가|이\(가\)) 많은 길/g, '').split(' + ').find(x => !/길$/.test(x));
+    const REC_ZH = { '카페': '咖啡店', '음식점': '餐厅', '관광지': '景点', '옷가게': '服装店' };
+    $('recTitle').textContent = L(`가는 길 추천 (${recWord || '장소'})`, `沿途推荐（${REC_ZH[recWord] || recWord || '地点'}）`);
     recs.forEach((p, i) => {
-      const html = placePopup(p) + `<br><small>출발 후 ${fmtM(p.along_m)} · 길에서 ${p.off_route_m}m</small>`;
+      const html = placePopup(p) + `<br><small>${L(`출발 후 ${fmtM(p.along_m)} · 길에서 ${p.off_route_m}m`, `出发后 ${fmtM(p.along_m)} · 离路 ${p.off_route_m}m`)}</small>`;
       const mk = layers.theme.add(htmlMarker(p.lat, p.lng, `<div class="rec-pin">${i + 1}</div>`, html, 900));
       const li = document.createElement('li');
-      li.innerHTML = `<span class="n" style="background:var(--lamp);color:#fff">${i + 1}</span><span>${esc(p.name)}<span class="hours">${esc(p.category || '')} · 출발 후 ${fmtM(p.along_m)}, 길에서 ${p.off_route_m}m</span></span>`;
+      li.innerHTML = `<span class="n" style="background:var(--lamp);color:#fff">${i + 1}</span><span>${esc(p.name)}<span class="hours">${esc(p.category || '')} · ${L(`출발 후 ${fmtM(p.along_m)}, 길에서 ${p.off_route_m}m`, `出发后 ${fmtM(p.along_m)}，离路 ${p.off_route_m}m`)}</span></span>`;
       li.onclick = () => { zoomTo(mk.pos, 3); mk.openPopup(); };
       recList.appendChild(li);
     });
 
-    if (isLoop) layers.ends.add(pin(d.start.lat, d.start.lng, '출', css('--sea'), '출발·도착: ' + esc(d.start.name), 1000));
+    const P_S = L('출', '起'), P_E = L('도', '终');
+    if (isLoop) layers.ends.add(pin(d.start.lat, d.start.lng, P_S, css('--sea'), L('출발·도착: ', '出发·到达：') + esc(sN), 1000));
     else {
-      layers.ends.add(pin(d.start.lat, d.start.lng, '출', css('--sea'), '출발: ' + esc(d.start.name), 1000));
-      layers.ends.add(pin(d.end.lat, d.end.lng, '도', css('--lamp'), '도착: ' + esc(d.end.name), 1000));
+      layers.ends.add(pin(d.start.lat, d.start.lng, P_S, css('--sea'), L('출발: ', '出发：') + esc(sN), 1000));
+      layers.ends.add(pin(d.end.lat, d.end.lng, P_E, css('--lamp'), L('도착: ', '到达：') + esc(eN), 1000));
     }
 
     $('extraLinks').innerHTML = d.kakao_map_url
-      ? `<a href="${esc(d.kakao_map_url)}" target="_blank" rel="noopener">카카오맵에서 출발·도착 위치 열기</a>` : '';
+      ? `<a href="${esc(d.kakao_map_url)}" target="_blank" rel="noopener">${L('카카오맵에서 출발·도착 위치 열기', '在 Kakao 地图中打开出发地和目的地')}</a>` : '';
     $('panelScroll').scrollTop = 0;
     fitRoute(d.route.coords);
   }
@@ -954,19 +1041,20 @@
   // ── 검색 (결과는 서버에 저장하지 않음 → 주소에는 조건만 담고 열 때마다 다시 계산) ──
   async function runSearch(params, btn) {
     btn.disabled = true;
-    showMsg('loading', '가로등, 안전시설, 주변 장소를 살펴보고 있어요. 3~10초 걸려요.');
+    showMsg('loading', L('가로등, 안전시설, 주변 장소를 살펴보고 있어요. 3~10초 걸려요.', '正在分析路灯、安全设施和周边地点，需要3～10秒。'));
     try {
-      const clean = Object.entries(params).filter(([, v]) => v != null && v !== '');
+      const clean = Object.entries(params).filter(([k, v]) => k !== 'lang' && v != null && v !== '');
       const res = await fetch('/api/navigate?' + new URLSearchParams([...clean, ['include_map', '1']]).toString());
       const d = await res.json();
-      if (!d.success) { document.body.classList.remove('has-result'); showMsg('error', esc(d.error)); return; }
+      if (!d.success) { document.body.classList.remove('has-result'); showMsg('error', ZH ? zhError(d.error) : esc(d.error)); return; }
       const keep = new URLSearchParams(Object.entries(d.map_data.query || {}).filter(([, v]) => v != null && v !== ''));
+      if (ZH) keep.set('lang', 'zh');      // 링크를 공유해도 중국어로 열리게
       history.replaceState(null, '', '/map?' + keep.toString());
       clearMsg();
-      if (!map) { showMsg('error', '경로는 찾았지만 지도를 불러오지 못했어요. 지도 자리에 나온 안내를 확인해 주세요.'); return; }
+      if (!map) { showMsg('error', L('경로는 찾았지만 지도를 불러오지 못했어요. 지도 자리에 나온 안내를 확인해 주세요.', '已找到路线，但地图加载失败。请刷新页面再试。')); return; }
       render(d.map_data);
     } catch (err) {
-      showMsg('error', '서버에 연결하지 못했어요. 서버실행.bat이 켜져 있는지 확인해 주세요.');
+      showMsg('error', L('서버에 연결하지 못했어요. 서버실행.bat이 켜져 있는지 확인해 주세요.', '无法连接服务器，请稍后再试。'));
     } finally {
       btn.disabled = false;
     }
@@ -975,14 +1063,14 @@
   $('searchForm').addEventListener('submit', e => {
     e.preventDefault();
     if (picked.includes('__custom') && !$('customInput').value.trim()) {
-      showMsg('error', '많았으면 하는 장소를 적어 주세요. 예: 약국, 꽃집'); $('customInput').focus(); return;
+      showMsg('error', L('많았으면 하는 장소를 적어 주세요. 예: 약국, 꽃집', '请输入希望沿途多的地点，例如：药店、花店')); $('customInput').focus(); return;
     }
-    const purpose = picked.map(t => t === '__custom' ? $('customInput').value.trim() : t).join(' + ');
-    const p = { start: $('startInput').value.trim(), purpose, stops: $('stopsInput').value.trim() };
+    const purpose = picked.map(t => t === '__custom' ? toKo($('customInput').value.trim()) : t).join(' + ');
+    const p = { start: toKo($('startInput').value.trim()), purpose, stops: toKo($('stopsInput').value.trim()) };
     if (mode === 'loop') p.loop_minutes = minutes;
     else {
-      p.end = $('endInput').value.trim();
-      if (!p.end) { showMsg('error', '도착지를 적거나, 위에서 "산책"을 골라 주세요.'); $('endInput').focus(); return; }
+      p.end = toKo($('endInput').value.trim());
+      if (!p.end) { showMsg('error', L('도착지를 적거나, 위에서 "산책"을 골라 주세요.', '请输入目的地，或在上方选择“散步”。')); $('endInput').focus(); return; }
     }
     runSearch(p, $('searchBtn'));
   });
@@ -996,7 +1084,7 @@
       $('stopsInput').value = (p.via_name || p.stops || '').split('|').join(', ');
       runSearch(p, $('searchBtn'));
     } else if (params.get('id')) {
-      showMsg('error', '예전 방식의 지도 링크예요. 경로를 다시 검색해 주세요.');
+      showMsg('error', L('예전 방식의 지도 링크예요. 경로를 다시 검색해 주세요.', '这是旧版地图链接，请重新查找路线。'));
     }
   });
 </script>
