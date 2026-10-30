@@ -1170,7 +1170,9 @@
             lv.first && L(`첫차 ${lv.first}`, `首班 ${lv.first}`), lv.last && L(`막차 ${lv.last}`, `末班 ${lv.last}`), ivTxt,
             o.wait_min ? L(`기다리는 시간 평균 약 ${o.wait_min}분`, `平均等车约 ${o.wait_min} 分钟`) : ''].filter(Boolean);
   }
-  const stopLi = (icon, head, st) => `<li><span class="ic">${icon}</span><span>${head}<br><span class="stopname">${esc(stopBase(st.name))}</span>
+  // 중국어 화면: 정류장 표지판과 맞춰 보게 한국어 이름을 크게, 그 아래 중국어 이름 (제주도 정류장 번역 자료)
+  const zhStop = st => ZH && st.names && st.names.zh ? `<span style="display:block;font-size:14px;font-weight:600;color:var(--ink)">${esc(st.names.zh)}</span>` : '';
+  const stopLi = (icon, head, st) => `<li><span class="ic">${icon}</span><span>${head}<br><span class="stopname">${esc(stopBase(st.name))}</span>${zhStop(st)}
          <small>${[stopSide(st.name), st.landmark && L(`표시: ${esc(landmark(st.landmark))}`, `标志：${esc(landmark(st.landmark))}`)].filter(Boolean).join(' · ')}</small></span></li>`;
   const busLi = (o, lv) => `<li><span class="ic bus">${esc(o.route_no)}</span><span><b>${L(`<span class="busno">${esc(o.route_no)}번</span> 버스 타기`, `乘坐 <span class="busno">${esc(o.route_no)}路</span>`)}</b>
          <small>${legTexts(o, lv).map(esc).join(' · ')}</small></span></li>`;
@@ -1197,7 +1199,7 @@
     const sameStop = xfer ? [] : (d.other_options || []).filter(x => stopBase(x.board_stop.name) === stopBase(bd.name));
     const want = [first.route_no, ...sameStop.map(x => x.route_no)];
     want.ids = [first.route_id, ...sameStop.map(x => x.route_id)].filter(Boolean);
-    const items = [`<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_to_stop, L(stopBase(bd.name) + ' 정류장', '「' + stopBase(bd.name) + '」站'))}</b></span></li>`];
+    const items = [`<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_to_stop, L(stopBase(bd.name) + ' 정류장', '「' + ((bd.names || {}).zh || stopBase(bd.name)) + '」站'))}</b></span></li>`];
     legs.forEach((o, i) => {
       if (i === 0) {
         items.push(stopLi('🚏', L('여기서 타요', '在这里上车'), o.board_stop));
@@ -1208,7 +1210,7 @@
         items.push(`<li><span class="ic">🔁</span><span><b>${xw < 30
           ? L(`같은 정류장에서 ${esc(o.route_no)}번으로 갈아타요`, `在同一站换乘 ${esc(o.route_no)} 路`)
           : L(`${fmtM(xw)} 걸어서 갈아타는 정류장으로`, `步行 ${fmtM(xw)} 到换乘站`)}</b>
-          ${xw >= 30 ? `<br><span class="stopname">${esc(stopBase(o.board_stop.name))}</span><small>${[stopSide(o.board_stop.name),
+          ${xw >= 30 ? `<br><span class="stopname">${esc(stopBase(o.board_stop.name))}</span>${zhStop(o.board_stop)}<small>${[stopSide(o.board_stop.name),
             o.board_stop.landmark && L(`표시: ${esc(landmark(o.board_stop.landmark))}`, `标志：${esc(landmark(o.board_stop.landmark))}`),
             stopBase(prev.name) === stopBase(o.board_stop.name) ? L('길 건너편 같은 이름 정류장', '马路对面同名车站') : ''].filter(Boolean).join(' · ')}</small>` : ''}</span></li>`);
       }

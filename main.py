@@ -1065,6 +1065,10 @@ def search_kakao_place(query: str):
     """[수정 2026-10-14 #3] 제주 안의 결과를 우선 고르고, 제주 밖 결과만 있으면 out_of_jeju 표시를 붙여 반환
     [수정 2026-10-14 #12] 예전엔 '장소 이름 검색'만 써서 도로명 주소(예: 서광로3길 26-2)를 못 찾았음.
     → 주소처럼 생긴 입력은 '주소 검색'을 먼저, 아니면 장소 검색 후 못 찾으면 주소 검색으로 한 번 더 찾음"""
+    # [2026-10-30] 중국어·영어로 적은 정류장 이름(예: 济州国际机场（600路）)은 한국어 이름으로 바꿔서 찾음 (정류장 번역 자료)
+    if query and not re.search(r"[가-힣]", str(query)):
+        ko = bus.ko_from_foreign(query)
+        if ko: query = ko
     looks_like_address = bool(ADDRESS_PATTERN.search(str(query)))
     if looks_like_address:
         hit = _kakao_address_lookup(query)
@@ -2499,8 +2503,10 @@ def _bus_option_brief(o):
             "route_type": (o["kind"] + "버스") if o.get("kind") else (None if "kind" in o else o["route"].get("type")),
             "direction": f"{o['route'].get('start')} → {o['route'].get('end')}",
             "board_stop": {"id": o["board"].get("id"), "name": o["board"]["name"], "no": o["board"].get("no"), "lat": o["board"]["lat"], "lng": o["board"]["lng"],
+                           "names": bus.stop_names(o["board"].get("id")),
                            "landmark": bus.stop_landmark(o["board"]["id"])},
             "alight_stop": {"name": o["alight"]["name"], "no": o["alight"].get("no"), "lat": o["alight"]["lat"], "lng": o["alight"]["lng"],
+                            "names": bus.stop_names(o["alight"].get("id")),
                             "landmark": bus.stop_landmark(o["alight"]["id"])},
             "n_stops": o["n_stops"], "ride_m": o["ride_m"], "ride_min": o["ride_min"],
             "ride_min_range": o.get("ride_min_range"), "wait_min": o.get("wait_min"), "interval_text": o.get("interval_text"),

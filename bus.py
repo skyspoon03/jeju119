@@ -562,6 +562,34 @@ def _load_csv_stats():
         print(f"🚌 [버스] 노선현황 {len(ROUTE_STATS)}개, 저상버스 노선 {len(LOWFLOOR)}개 불러옴 (공공데이터 파일)")
 
 
+# [2026-10-30] 정류장 이름 번역 (제주특별자치도_버스정류장외국어번역정보_20240905, 이용허락범위 제한 없음)
+#  정류장번호(TAGO ID 의 숫자 부분) → 중국어·영어 이름. 중국어·영어로 적은 정류장 이름 → 한국어 이름 찾기에도 씀
+STOP_I18N, FOREIGN_TO_KO = {}, {}
+try:
+    with open(os.path.join(DATA_DIR, "bus_stop_names_i18n.json"), encoding="utf-8") as _f:
+        STOP_I18N = json.load(_f).get("stops", {})
+    for _v in STOP_I18N.values():
+        for _k in ("zh", "en"):
+            if _v.get(_k): FOREIGN_TO_KO.setdefault(_v[_k].strip().lower(), _v["ko"])
+    print(f"🚌 [버스] 정류장 이름 번역 {len(STOP_I18N)}개 불러옴")
+except Exception as _e:
+    print(f"⚠️ [버스] 정류장 이름 번역 파일을 읽지 못했어요: {_e}")
+
+
+def stop_names(stop_id):
+    """정류장 ID → {"zh": 중국어 이름, "en": 영어 이름} (번역 자료에 있을 때만)"""
+    import re
+    v = STOP_I18N.get(re.sub(r"\D", "", str(stop_id or ""))) or {}
+    return {k: v[k] for k in ("zh", "en") if v.get(k)}
+
+
+def ko_from_foreign(text):
+    """중국어·영어로 적은 정류장 이름 → 한국어 이름 (정확히 같을 때만). 없으면 None"""
+    t = str(text or "").strip().lower()
+    if not t: return None
+    return FOREIGN_TO_KO.get(t) or FOREIGN_TO_KO.get(t.removesuffix("站").removesuffix(" bus stop").strip())
+
+
 def stop_landmark(stop_id):
     """정류장 주변 설명 (정류소현황 파일, TAGO 정류장ID 의 숫자 부분으로 맞춤)"""
     import re
