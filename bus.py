@@ -583,6 +583,20 @@ def stop_names(stop_id):
     return {k: v[k] for k in ("zh", "en") if v.get(k)}
 
 
+def stop_from_foreign(text):
+    """중국어·영어로 적은 정류장 이름 → 그 정류장 {name(한국어), lat, lng}. 카카오 검색에 정류장 이름을 그대로 넣으면
+    '제주국제공항(600번)'처럼 괄호가 붙은 이름을 못 찾는 경우가 있어서, 정류장 좌표를 바로 씀"""
+    import re
+    t = str(text or "").strip().lower()
+    t2 = t.removesuffix("站").removesuffix(" bus stop").strip()
+    nums = [k for k, v in STOP_I18N.items() if any(str(v.get(x) or "").strip().lower() in (t, t2) for x in ("zh", "en"))]
+    if not nums or not BUS.get("ready"): return None
+    for sid, s in BUS["stops"].items():
+        if re.sub(r"\D", "", sid) in nums:
+            return {"name": STOP_I18N[re.sub(r"\D", "", sid)]["ko"] + " 정류장", "lat": s["lat"], "lng": s["lng"]}
+    return None
+
+
 def ko_from_foreign(text):
     """중국어·영어로 적은 정류장 이름 → 한국어 이름 (정확히 같을 때만). 없으면 None"""
     t = str(text or "").strip().lower()

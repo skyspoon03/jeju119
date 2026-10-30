@@ -1067,6 +1067,8 @@ def search_kakao_place(query: str):
     → 주소처럼 생긴 입력은 '주소 검색'을 먼저, 아니면 장소 검색 후 못 찾으면 주소 검색으로 한 번 더 찾음"""
     # [2026-10-30] 중국어·영어로 적은 정류장 이름(예: 济州国际机场（600路）)은 한국어 이름으로 바꿔서 찾음 (정류장 번역 자료)
     if query and not re.search(r"[가-힣]", str(query)):
+        hit = bus.stop_from_foreign(query)
+        if hit: return hit
         ko = bus.ko_from_foreign(query)
         if ko: query = ko
     looks_like_address = bool(ADDRESS_PATTERN.search(str(query)))
