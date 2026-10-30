@@ -1119,6 +1119,7 @@
   //  + 기사님·주변 사람에게 보여 줄 한국어 카드
   const SIDE_ZH = { '동': '东侧', '서': '西侧', '남': '南侧', '북': '北侧' };
   const BUS_TYPE_ZH = { '지선버스': '支线公交', '간선버스': '干线公交', '급행버스': '急行公交', '관광지순환버스': '景点循环巴士', '공항버스': '机场巴士', '리무진버스': '机场大巴' };
+  const landmark = t => String(t || '').replace(/\s*\([^)]{15,}\)\s*$/, '');   // 자료에 붙은 긴 메모(괄호) 빼기
   const stopBase = n => String(n || '').replace(/\s*\[(동|서|남|북)\]\s*$/, '');
   function stopSide(n) {
     const m = String(n || '').match(/\[(동|서|남|북)\]\s*$/);
@@ -1154,11 +1155,11 @@
     $('bSteps').innerHTML = [
       `<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_to_stop, L(stopBase(bd.name) + ' 정류장', '「' + stopBase(bd.name) + '」站'))}</b></span></li>`,
       `<li><span class="ic">🚏</span><span>${L('여기서 타요', '在这里上车')}<br><span class="stopname">${esc(stopBase(bd.name))}</span>
-         <small>${[stopSide(bd.name), bd.landmark && L(`표시: ${esc(bd.landmark)}`, `标志：${esc(bd.landmark)}`)].filter(Boolean).join(' · ')}</small></span></li>`,
+         <small>${[stopSide(bd.name), bd.landmark && L(`표시: ${esc(landmark(bd.landmark))}`, `标志：${esc(landmark(bd.landmark))}`)].filter(Boolean).join(' · ')}</small></span></li>`,
       `<li><span class="ic bus">${esc(o.route_no)}</span><span><b>${L(`<span class="busno">${esc(o.route_no)}번</span> 버스 타기`, `乘坐 <span class="busno">${esc(o.route_no)}路</span>`)}</b>
          <small>${[busDir(o), btype, L(`${o.n_stops}정거장 · 약 ${o.ride_min}분`, `坐 ${o.n_stops} 站 · 约 ${o.ride_min} 分钟`), liveTxt].filter(Boolean).map(esc).join(' · ')}</small></span></li>`,
       `<li><span class="ic">🔔</span><span>${L('여기서 내려요', '在这里下车')}<br><span class="stopname">${esc(stopBase(al.name))}</span>
-         <small>${[stopSide(al.name), al.landmark && L(`표시: ${esc(al.landmark)}`, `标志：${esc(al.landmark)}`)].filter(Boolean).join(' · ')}</small></span></li>`,
+         <small>${[stopSide(al.name), al.landmark && L(`표시: ${esc(landmark(al.landmark))}`, `标志：${esc(landmark(al.landmark))}`)].filter(Boolean).join(' · ')}</small></span></li>`,
       `<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_from_stop, eN)}</b></span></li>`,
     ].join('');
     // 기사님·주변 사람에게 보여 줄 카드 (항상 한국어)
@@ -1244,7 +1245,7 @@
     if (params.get('mode') === 'bus' && params.get('end')) {
       setMode('bus');
       $('startInput').value = params.get('start') || ''; $('endInput').value = params.get('end');
-      runBus({ start: params.get('start') || '', end: params.get('end') }, $('searchBtn'));
+      runBus({ start: toKo(params.get('start') || ''), end: toKo(params.get('end')) }, $('searchBtn'));
     } else if (params.get('start')) {
       const p = Object.fromEntries(params.entries());
       $('startInput').value = p.start || '';
