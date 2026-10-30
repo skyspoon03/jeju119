@@ -329,9 +329,10 @@ def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
             for ri, pa in BUS["at"].get(sid, []):
                 r = BUS["routes"][ri]
                 if want and _norm_no(r["no"]) != want: continue
+                if _no_board(r["stops"][pa]): continue
                 for pb, s2 in enumerate(r["stops"][pa + 1:], pa + 1):
                     w2 = e_walk.get(s2["id"])
-                    if w2 is None: continue
+                    if w2 is None or _no_alight(s2): continue
                     ride = _ride_m(r, pa, pb)
                     # 걷는 시간(분속 67m) + 타고 가는 시간(버스 종류별 속도) + 기다림(배차 간격의 절반)
                     wait, _ = _wait_min(r)
@@ -351,6 +352,91 @@ def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
         if o["kind"] != "급행" and o["ride_m"] / max(o["n_stops"], 1) >= 2000:
             o["kind"] = None          # 띄엄띄엄 서는 버스(공항 리무진 등)는 번호로 종류를 단정하지 않음
     return opts
+
+
+# ── [2026-10-30] 한 번 갈아타기 ──────────────────────────────
+#  한 번에 가는 버스가 없을 때: 출발지 근처에서 버스 A → (같은 정류장이거나 걸어서 300m 안 정류장) → 버스 B → 목적지 근처
+def _no_board(stop):     # 타면 안 되는 정류장: 내리기만 하는 곳, 시스템용 가상 정류장
+    n = stop.get("name") or ""
+    return "하차전용" in n or "가상" in n
+
+
+def _no_alight(stop):
+    return "가상" in (stop.get("name") or "")
+
+
+TRANSFER_WALK_M = 300          # 갈아탈 때 걸어서 옮겨 갈 수 있는 거리 (길 건너편 정류장 포함)
+TRANSFER_PENALTY_MIN = 5       # 갈아타기 자체의 불편(내리고 다시 타기)을 시간으로 어림
+
+
+def _leg(route, a, b, walk_before, walk_after):
+    """노선 route 를 a 번째 정류장에서 타서 b 번째에서 내리는 한 구간 (plan() 결과와 같은 모양)"""
+    ride = _ride_m(route, a, b)
+    m = ride / (_speed_kmh(route, ride, b - a) * 1000 / 60)
+    wait, iv = _wait_min(route)
+    kind = kind_of(route["no"])
+    if kind != "급행" and ride / max(b - a, 1) >= 2000: kind = None
+    return {"route": route, "board": route["stops"][a], "alight": route["stops"][b], "n_stops": b - a,
+            "ride_m": int(ride), "ride_min": max(1, int(round(m))),
+            "ride_min_range": [max(1, int(round(m * RIDE_RANGE[0]))), max(1, int(round(m * RIDE_RANGE[1])))],
+            "wait_min": wait, "interval_text": iv, "kind": kind,
+            "walk1_m": int(walk_before), "walk2_m": int(walk_after),
+            "cost": walk_before / 67.0 + m + wait + walk_after / 67.0}
+
+
+def plan_transfer(s_lat, s_lng, e_lat, e_lng, max_options=3):
+    """한 번 갈아타서 가는 방법. 반환: [{cost, legs: [첫 버스, 두 번째 버스], xfer_walk_m}] 좋은 순"""
+    if not BUS.get("ready"): return []
+    routes, stops = BUS["routes"], BUS["stops"]
+    for radius in NEAR_STOP_M:
+        near_s, near_e = _near(s_lat, s_lng, radius), _near(e_lat, e_lng, radius)
+        if not near_s or not near_e: continue
+        # 두 번째 버스: 목적지 근처 정류장 E 에 서는 노선 → 그 노선에서 E 보다 앞의 정류장 = 갈아탈 수 있는 곳
+        second = {}            # 정류장ID → [(노선 인덱스, 탈 위치, 내릴 위치, 내려서 걷는 거리)]
+        for eid, w2 in near_e:
+            for ri, pb in BUS["at"].get(eid, []):
+                if _no_alight(routes[ri]["stops"][pb]): continue
+                for pa in range(max(0, pb - 80), pb):
+                    if _no_board(routes[ri]["stops"][pa]): continue
+                    second.setdefault(routes[ri]["stops"][pa]["id"], []).append((ri, pa, pb, w2))
+        if not second: continue
+        best = {}
+        for sid, w1 in near_s:
+            for ri1, pa1 in BUS["at"].get(sid, []):
+                r1 = routes[ri1]
+                if _no_board(r1["stops"][pa1]): continue
+                for pb1 in range(pa1 + 1, min(len(r1["stops"]), pa1 + 81)):
+                    t1 = r1["stops"][pb1]
+                    if _no_alight(t1): continue
+                    # 내린 정류장에서 걸어서 갈 수 있는 정류장들 (자기 자신 포함)
+                    p = [t1["lat"] * 111195.0, t1["lng"] * 111195.0 * math.cos(math.radians(BUS["lat0"]))]
+                    for i in BUS["tree"].query_ball_point(p, r=TRANSFER_WALK_M):
+                        t2id = BUS["ids"][i]
+                        for ri2, pa2, pb2, w2 in second.get(t2id, []):
+                            r2 = routes[ri2]
+                            if _norm_no(r2["no"]) == _norm_no(r1["no"]): continue
+                            xw = _dist(t1["lat"], t1["lng"], stops[t2id]["lat"], stops[t2id]["lng"])
+                            key = (r1["no"], r2["no"])
+                            # 빠른 어림 (자세한 계산은 상위 후보만)
+                            approx = (w1 + xw + w2) / 67.0 + (pb1 - pa1 + pb2 - pa2) * 1.3
+                            if key in best and best[key][0] <= approx: continue
+                            best[key] = (approx, ri1, pa1, pb1, w1, ri2, pa2, pb2, w2, xw)
+        if not best: continue
+        cands = []
+        for approx, ri1, pa1, pb1, w1, ri2, pa2, pb2, w2, xw in sorted(best.values(), key=lambda x: x[0])[:40]:
+            l1 = _leg(routes[ri1], pa1, pb1, w1, 0)
+            l2 = _leg(routes[ri2], pa2, pb2, xw, w2)
+            cost = l1["cost"] + l2["cost"] + TRANSFER_PENALTY_MIN
+            cands.append({"cost": cost, "legs": [l1, l2], "xfer_walk_m": int(xw)})
+        cands.sort(key=lambda c: c["cost"])
+        out, seen = [], set()
+        for c in cands:              # 같은 첫 버스·같은 갈아타는 곳만 다른 후보는 하나만
+            k = (c["legs"][0]["route"]["no"], c["legs"][1]["route"]["no"])
+            if k in seen: continue
+            seen.add(k); out.append(c)
+            if len(out) >= max_options: break
+        return out
+    return []
 
 
 def stops_of_route_near(route_no, lat, lng, k=3):

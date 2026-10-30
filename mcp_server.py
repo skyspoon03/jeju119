@@ -294,6 +294,36 @@ def _dir_text(b):
     return f"{d} 방향"
 
 
+def _bus_leg_line(label, l):
+    rng = l.get("ride_min_range")
+    lm = lambda s: f"({s['landmark']})" if s.get("landmark") else ""
+    return (f"🚍 {label} {l['route_no']}번 {_bus_kind(l)}버스 ({_dir_text(l)}) — '{l['board_stop']['name']}'{lm(l['board_stop'])}에서 타서 "
+            f"{l['n_stops']}정류장 뒤 '{l['alight_stop']['name']}'{lm(l['alight_stop'])}에서 내리기 "
+            f"(약 {l['ride_m']/1000:.1f}km, " + (f"약 {rng[0]}~{rng[1]}분" if rng else f"{l['ride_min']}분") + ")\n")
+
+
+def _bus_transfer_text(res, walk_line, took):
+    """[2026-10-30] 한 번 갈아타기 안내 글"""
+    bt = res["best"]
+    l1, l2 = bt["legs"]
+    arr = res.get("arrivals") or {}
+    soon = [x for x in arr.get("buses") or [] if (x.get("route_id") == l1.get("route_id") if x.get("route_id") and l1.get("route_id") else x.get("route_no") == str(l1["route_no"]))][:2]
+    arr_str = ("   🕒 지금 이 정류장 도착 예정(실시간): " + ", ".join(f"{x['route_no']}번 약 {x['min']}분 뒤({x['stops_left']}정거장 전)" for x in soon) + "\n") if soon else ""
+    xw = bt.get("xfer_walk_m") or 0
+    xfer = (f"🔁 ③ 같은 정류장에서 {l2['route_no']}번으로 갈아타기\n" if xw < 30 else
+            f"🔁 ③ '{l2['board_stop']['name']}' 정류장까지 약 {xw}m 걸어가서 {l2['route_no']}번으로 갈아타기 (길 건너편일 수 있어요)\n")
+    out = (f"🚌 {res['start']} → {res['end']} 버스 갈아타기 안내 (한 번에 가는 버스가 없어서 한 번 갈아타요)\n"
+           f"⏰ 전체 약 {bt['total_min_est']}분 예상 (기다리는 시간·갈아타기 포함, 어림값){took}\n\n"
+           + walk_line("① 정류장까지", res.get("walk_to_stop")) + _bus_leg_line("②", l1) + arr_str + xfer
+           + _bus_leg_line("④", l2) + walk_line("⑤ 내려서 목적지까지", res.get("walk_from_stop")))
+    if res.get("other_options"):
+        out += "\n🔁 다른 방법: " + " / ".join(
+            f"{x['legs'][0]['route_no']}번 → '{x['legs'][0]['alight_stop']['name']}'에서 {x['legs'][1]['route_no']}번 (약 {x['total_min_est']}분)"
+            for x in res["other_options"]) + "\n"
+    out += f"\nℹ️ {res.get('note', '')}\n" + BUS_REPLY_GUIDE
+    return out
+
+
 # [수정 2026-10-15 #41] 버스 + 걷기 안내
 @mcp.tool(title="제주 버스 + 걷기 안내", annotations=ToolAnnotations(title="제주 버스 + 걷기 안내", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
 def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name or address)")],
@@ -351,6 +381,8 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
                     + (f"   다른 가까운 정류장: {others}\n" if others else "")
                     + live_str + walk_line("내려서 목적지까지", res.get("walk_from_stop")) + BUS_REPLY_GUIDE)
 
+        if res.get("mode") == "bus_transfer":
+            return _bus_transfer_text(res, walk_line, took)
         b = res["best"]
         # [2026-10-30] 탈 정류장 실시간 도착 (TAGO). 추천 버스·다른 후보 번호만 골라서
         arr = res.get("arrivals") or {}
@@ -385,6 +417,10 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
                     + "\n   (맛·평점은 반영하지 않음. 들르고 싶은 곳을 고르면 calculate_context_route 로 그 가게를 들렀다 가는 길을 찾으세요)\n")
         elif pe and not pe.get("items"):
             out += f"\n🍽️ 도착지 근처(500m 안)에서 {pe.get('label')}을(를) 찾지 못했어요.\n"
+        for x in res.get("transfer_options") or []:
+            a, c = x["legs"]
+            out += (f"\n⚡ 한 번 갈아타면 더 빨라요 (전체 약 {x['total_min_est']}분): {a['route_no']}번 '{a['board_stop']['name']}' → "
+                    f"'{a['alight_stop']['name']}'에서 {c['route_no']}번으로 갈아타기 → '{c['alight_stop']['name']}'\n")
         out += f"\nℹ️ {res.get('note', '')}\n"
         out += BUS_REPLY_GUIDE
         if not res.get("purpose_chosen"):

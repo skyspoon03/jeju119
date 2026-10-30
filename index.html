@@ -1158,6 +1158,22 @@
       const t = $('bArrTime'); if (t) t.textContent = new Date().toTimeString().slice(0, 5);
     } catch (e) {}
   }
+  function legTexts(o, lv) {      // 한 버스 구간의 설명 조각들
+    lv = lv || {};
+    const btype = ZH ? (BUS_TYPE_ZH[o.route_type] || o.route_type || '') : (o.route_type || '');
+    const ivTxt = lv.interval_min > 0 ? L(`약 ${lv.interval_min}분마다`, `约每 ${lv.interval_min} 分钟一班`)
+      : o.interval_text ? (/하루 (\d+)회/.test(o.interval_text) ? L(o.interval_text, `每天 ${o.interval_text.match(/\d+/)[0]} 班`)
+                                                               : L(`${o.interval_text}분마다`, `每 ${o.interval_text} 分钟一班`)) : '';
+    const rideTxt = o.ride_min_range ? L(`약 ${o.ride_min_range[0]}~${o.ride_min_range[1]}분`, `约 ${o.ride_min_range[0]}~${o.ride_min_range[1]} 分钟`)
+                                     : L(`약 ${o.ride_min}분`, `约 ${o.ride_min} 分钟`);
+    return [busDir(o), btype, L(`${o.n_stops}정거장`, `坐 ${o.n_stops} 站`) + ' · ' + rideTxt,
+            lv.first && L(`첫차 ${lv.first}`, `首班 ${lv.first}`), lv.last && L(`막차 ${lv.last}`, `末班 ${lv.last}`), ivTxt,
+            o.wait_min ? L(`기다리는 시간 평균 약 ${o.wait_min}분`, `平均等车约 ${o.wait_min} 分钟`) : ''].filter(Boolean);
+  }
+  const stopLi = (icon, head, st) => `<li><span class="ic">${icon}</span><span>${head}<br><span class="stopname">${esc(stopBase(st.name))}</span>
+         <small>${[stopSide(st.name), st.landmark && L(`표시: ${esc(landmark(st.landmark))}`, `标志：${esc(landmark(st.landmark))}`)].filter(Boolean).join(' · ')}</small></span></li>`;
+  const busLi = (o, lv) => `<li><span class="ic bus">${esc(o.route_no)}</span><span><b>${L(`<span class="busno">${esc(o.route_no)}번</span> 버스 타기`, `乘坐 <span class="busno">${esc(o.route_no)}路</span>`)}</b>
+         <small>${legTexts(o, lv).map(esc).join(' · ')}</small></span></li>`;
   function renderBus(d) {
     if (arrTimer) { clearInterval(arrTimer); arrTimer = null; }
     if (fw) stopFollow();
@@ -1166,40 +1182,46 @@
     $('helpBtn').textContent = L('처음이세요?', '使用说明');
     $('result').style.display = 'none'; $('busResult').style.display = 'block';
     $('busResult').querySelectorAll('.suggest').forEach(e => e.remove());
-    const o = d.best, bd = o.board_stop, al = o.alight_stop, sN = nm(d.start), eN = nm(d.end);
-    const btype = ZH ? (BUS_TYPE_ZH[o.route_type] || o.route_type || '') : (o.route_type || '');
-    $('sumText').innerHTML = `<b>${esc(sN)}</b> → <b>${esc(eN)}</b><br>${L('버스 + 걷기', '公交 + 步行')}`;
+    // [2026-10-30] 한 번에 가는 버스(bus) / 한 번 갈아타기(bus_transfer) 모두 '구간(legs)' 목록으로 다룸
+    const xfer = d.mode === 'bus_transfer';
+    const legs = xfer ? d.best.legs : [d.best];
+    const lives = xfer ? legs.map(l => l.live) : [d.live];
+    const first = legs[0], last = legs[legs.length - 1], bd = first.board_stop, al = last.alight_stop;
+    const sN = nm(d.start), eN = nm(d.end);
+    $('sumText').innerHTML = `<b>${esc(sN)}</b> → <b>${esc(eN)}</b><br>${xfer ? L('버스 갈아타기 + 걷기', '公交换乘 + 步行') : L('버스 + 걷기', '公交 + 步行')}`;
     $('bTitle').textContent = `${sN} → ${eN}`;
-    $('bTotal').textContent = o.total_min_est + L('분', '分钟');
-    $('bStops').textContent = o.n_stops + L('정거장', '站');
-    $('bWalk').textContent = fmtM(((d.walk_to_stop || {}).distance_m ?? o.walk_to_stop_m ?? 0) + ((d.walk_from_stop || {}).distance_m ?? o.walk_from_stop_m ?? 0));
-    const lv = d.live || {};
-    const ivTxt = lv.interval_min > 0 ? L(`약 ${lv.interval_min}분마다`, `约每 ${lv.interval_min} 分钟一班`)
-      : o.interval_text ? (/하루 (\d+)회/.test(o.interval_text) ? L(o.interval_text, `每天 ${o.interval_text.match(/\d+/)[0]} 班`)
-                                                               : L(`${o.interval_text}분마다`, `每 ${o.interval_text} 分钟一班`)) : '';
-    const liveTxt = [lv.first && L(`첫차 ${lv.first}`, `首班 ${lv.first}`), lv.last && L(`막차 ${lv.last}`, `末班 ${lv.last}`), ivTxt].filter(Boolean).join(' · ');
-    const rideTxt = o.ride_min_range ? L(`약 ${o.ride_min_range[0]}~${o.ride_min_range[1]}분`, `约 ${o.ride_min_range[0]}~${o.ride_min_range[1]} 分钟`)
-                                     : L(`약 ${o.ride_min}분`, `约 ${o.ride_min} 分钟`);
-    const waitTxt = o.wait_min ? L(`기다리는 시간 평균 약 ${o.wait_min}분`, `平均等车约 ${o.wait_min} 分钟`) : '';
-    const sameStop = (d.other_options || []).filter(x => stopBase(x.board_stop.name) === stopBase(bd.name));
-    const want = [o.route_no, ...sameStop.map(x => x.route_no)];
-    want.ids = [o.route_id, ...sameStop.map(x => x.route_id)].filter(Boolean);
-    $('bSteps').innerHTML = [
-      `<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_to_stop, L(stopBase(bd.name) + ' 정류장', '「' + stopBase(bd.name) + '」站'))}</b></span></li>`,
-      `<li><span class="ic">🚏</span><span>${L('여기서 타요', '在这里上车')}<br><span class="stopname">${esc(stopBase(bd.name))}</span>
-         <small>${[stopSide(bd.name), bd.landmark && L(`표시: ${esc(landmark(bd.landmark))}`, `标志：${esc(landmark(bd.landmark))}`)].filter(Boolean).join(' · ')}</small></span></li>`,
-      `<li><span class="ic">🕒</span><span>${L('지금 이 정류장에 오는 버스', '实时到站')} <small style="display:inline">(<span id="bArrTime">${new Date().toTimeString().slice(0, 5)}</span> ${L('기준', '更新')} · <a href="#" id="bArrRefresh">${L('새로고침', '刷新')}</a>)</small>
-         <div id="bArr">${arrivalsHtml(d.arrivals, want)}</div></span></li>`,
-      `<li><span class="ic bus">${esc(o.route_no)}</span><span><b>${L(`<span class="busno">${esc(o.route_no)}번</span> 버스 타기`, `乘坐 <span class="busno">${esc(o.route_no)}路</span>`)}</b>
-         <small>${[busDir(o), btype, L(`${o.n_stops}정거장`, `坐 ${o.n_stops} 站`) + ' · ' + rideTxt, liveTxt, waitTxt].filter(Boolean).map(esc).join(' · ')}</small></span></li>`,
-      `<li><span class="ic">🔔</span><span>${L('여기서 내려요', '在这里下车')}<br><span class="stopname">${esc(stopBase(al.name))}</span>
-         <small>${[stopSide(al.name), al.landmark && L(`표시: ${esc(landmark(al.landmark))}`, `标志：${esc(landmark(al.landmark))}`)].filter(Boolean).join(' · ')}</small></span></li>`,
-      `<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_from_stop, eN)}</b></span></li>`,
-    ].join('');
+    $('bTotal').textContent = d.best.total_min_est + L('분', '分钟');
+    $('bStops').textContent = legs.reduce((a, l) => a + l.n_stops, 0) + L('정거장', '站') + (xfer ? L(' · 환승 1번', ' · 换乘1次') : '');
+    $('bWalk').textContent = fmtM(((d.walk_to_stop || {}).distance_m ?? first.walk_to_stop_m ?? 0) + (xfer ? d.best.xfer_walk_m || 0 : 0) +
+                                  ((d.walk_from_stop || {}).distance_m ?? last.walk_from_stop_m ?? 0));
+    const sameStop = xfer ? [] : (d.other_options || []).filter(x => stopBase(x.board_stop.name) === stopBase(bd.name));
+    const want = [first.route_no, ...sameStop.map(x => x.route_no)];
+    want.ids = [first.route_id, ...sameStop.map(x => x.route_id)].filter(Boolean);
+    const items = [`<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_to_stop, L(stopBase(bd.name) + ' 정류장', '「' + stopBase(bd.name) + '」站'))}</b></span></li>`];
+    legs.forEach((o, i) => {
+      if (i === 0) {
+        items.push(stopLi('🚏', L('여기서 타요', '在这里上车'), o.board_stop));
+        items.push(`<li><span class="ic">🕒</span><span>${L('지금 이 정류장에 오는 버스', '实时到站')} <small style="display:inline">(<span id="bArrTime">${new Date().toTimeString().slice(0, 5)}</span> ${L('기준', '更新')} · <a href="#" id="bArrRefresh">${L('새로고침', '刷新')}</a>)</small>
+         <div id="bArr">${arrivalsHtml(d.arrivals, want)}</div></span></li>`);
+      } else {
+        const xw = d.best.xfer_walk_m || 0, prev = legs[i - 1].alight_stop;
+        items.push(`<li><span class="ic">🔁</span><span><b>${xw < 30
+          ? L(`같은 정류장에서 ${esc(o.route_no)}번으로 갈아타요`, `在同一站换乘 ${esc(o.route_no)} 路`)
+          : L(`${fmtM(xw)} 걸어서 갈아타는 정류장으로`, `步行 ${fmtM(xw)} 到换乘站`)}</b>
+          ${xw >= 30 ? `<br><span class="stopname">${esc(stopBase(o.board_stop.name))}</span><small>${[stopSide(o.board_stop.name),
+            o.board_stop.landmark && L(`표시: ${esc(landmark(o.board_stop.landmark))}`, `标志：${esc(landmark(o.board_stop.landmark))}`),
+            stopBase(prev.name) === stopBase(o.board_stop.name) ? L('길 건너편 같은 이름 정류장', '马路对面同名车站') : ''].filter(Boolean).join(' · ')}</small>` : ''}</span></li>`);
+      }
+      items.push(busLi(o, lives[i]));
+      items.push(stopLi('🔔', i === legs.length - 1 ? L('여기서 내려요', '在这里下车') : L('여기서 내려서 갈아타요', '在这里下车换乘'), o.alight_stop));
+    });
+    items.push(`<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_from_stop, eN)}</b></span></li>`);
+    $('bSteps').innerHTML = items.join('');
     // 기사님·주변 사람에게 보여 줄 카드 (항상 한국어)
-    $('bDriver').innerHTML = `<p>${L('기사님이나 주변 사람에게 이 화면을 보여 주세요', '可以把这张卡片给司机或路人看')}</p>
-      <div lang="ko">${esc(stopBase(bd.name))} 정류장에서 ${esc(o.route_no)}번 버스를 타고,<br>${esc(stopBase(al.name))} 정류장에서 내리려고 해요.</div>`;
-    $('bNote').textContent = L(d.note || '', '乘车时间按公交类型的平均速度估算，等车时间按发车间隔的一半估算。实际到站时间请看站牌电子屏或公交APP。');
+    const ko = legs.map((o, i) => `${esc(stopBase(o.board_stop.name))} 정류장에서 ${esc(o.route_no)}번 버스를 타고, ${esc(stopBase(o.alight_stop.name))} 정류장에서 ` +
+                                  (i < legs.length - 1 ? '내려서 갈아타고,' : '내리려고 해요.')).join('<br>');
+    $('bDriver').innerHTML = `<p>${L('기사님이나 주변 사람에게 이 화면을 보여 주세요', '可以把这张卡片给司机或路人看')}</p><div lang="ko">${ko}</div>`;
+    $('bNote').textContent = L(d.note || '', (xfer ? '没有直达的公交，所以找了换乘一次的路线。' : '') + '乘车时间按公交类型的平均速度估算，等车时间按发车间隔的一半估算。实际到站时间请看站牌电子屏或公交APP。');
     if (d.direct_m != null && d.direct_m < 1200) {     // 아주 가까우면 걷기를 먼저 권함
       const tip = document.createElement('div'); tip.className = 'suggest'; tip.style.display = 'block';
       tip.innerHTML = L(`출발지와 목적지가 직선으로 ${fmtM(d.direct_m)}밖에 안 떨어져 있어요. 걸어가는 게 더 빠를 수 있어요.`,
@@ -1208,21 +1230,31 @@
       $('bSteps').before(tip);
       tip.querySelector('button').onclick = () => { setMode('route'); runSearch({ start: d.start, end: d.end, purpose: '밝은 길' }, tip.querySelector('button')); };
     }
+    // 다른 방법: 한 번에 가는 버스 후보 / 갈아타기 후보 / (한 번에 가는 버스가 있어도) 갈아타면 훨씬 빠른 길
+    const xferLine = x => `<li><span class="busno">${esc(x.legs[0].route_no)}${L('번', '路')}</span> → <span class="busno">${esc(x.legs[1].route_no)}${L('번', '路')}</span> ` +
+      esc(L(`${stopBase(x.legs[0].alight_stop.name)}에서 갈아타기 · 전체 약 ${x.total_min_est}분`, `在「${stopBase(x.legs[0].alight_stop.name)}」换乘 · 全程约 ${x.total_min_est} 分钟`)) + '</li>';
     const others = d.other_options || [];
-    $('bOtherBlock').style.display = others.length ? 'block' : 'none';
-    $('bOthers').innerHTML = others.map(x => `<li><span class="busno">${esc(x.route_no)}${L('번', '路')}</span> ` +
+    const fast = (d.transfer_options || []).map(x => `<li>${L('⚡ 갈아타면 더 빨라요: ', '⚡ 换乘更快：')}</li>` + xferLine(x)).join('');
+    $('bOtherBlock').style.display = others.length || fast ? 'block' : 'none';
+    $('bOthers').innerHTML = (xfer ? others.map(xferLine).join('') : others.map(x => `<li><span class="busno">${esc(x.route_no)}${L('번', '路')}</span> ` +
       esc([busDir(x), L(`${x.n_stops}정거장 · 약 ${x.total_min_est}분`, `坐 ${x.n_stops} 站 · 全程约 ${x.total_min_est} 分钟`),
-           stopBase(x.board_stop.name) !== stopBase(bd.name) ? L(`${stopBase(x.board_stop.name)}에서 타기`, `在「${stopBase(x.board_stop.name)}」上车`) : ''].filter(Boolean).join(' · ')) + '</li>').join('');
+           stopBase(x.board_stop.name) !== stopBase(bd.name) ? L(`${stopBase(x.board_stop.name)}에서 타기`, `在「${stopBase(x.board_stop.name)}」上车`) : ''].filter(Boolean).join(' · ')) + '</li>').join('')) + fast;
     if (bd.id) {
       $('bArrRefresh').onclick = e => { e.preventDefault(); refreshArrivals(bd.id, want); };
       arrTimer = setInterval(() => { if (!document.hidden && $('busResult').style.display === 'block') refreshArrivals(bd.id, want); }, 30000);
     }
-    // 지도: 타는 곳 · 내리는 곳
-    const bm = layers.ends.add(pin(bd.lat, bd.lng, L('타', '上'), css('--sea'), `<b>${L('타는 곳', '上车')}</b><br>${esc(bd.name)}`, 1000));
-    layers.ends.add(pin(al.lat, al.lng, L('내', '下'), css('--lamp'), `<b>${L('내리는 곳', '下车')}</b><br>${esc(al.name)}`, 1000));
-    layers.route.add(line([[bd.lat, bd.lng], [al.lat, al.lng]], { color: css('--sea'), weight: 3, opacity: .5, dash: true, z: 1 },
-      L(`${o.route_no}번 버스 (실제 버스 길이 아니라 타는 곳과 내리는 곳을 이은 선)`, `${o.route_no}路（示意线，不是实际行驶路线）`)));
-    fitRoute([[bd.lat, bd.lng], [al.lat, al.lng]]);
+    // 지도: 타는 곳 · (갈아타는 곳) · 내리는 곳
+    const pts = [];
+    legs.forEach((o, i) => {
+      const b = o.board_stop, a = o.alight_stop;
+      layers.ends.add(pin(b.lat, b.lng, i === 0 ? L('타', '上') : L('환', '换'), i === 0 ? css('--sea') : css('--stop'),
+        `<b>${i === 0 ? L('타는 곳', '上车') : L('갈아타는 곳', '换乘')}</b><br>${esc(b.name)} · ${esc(o.route_no)}${L('번', '路')}`, 1000, i === 0 ? '' : 'stop'));
+      if (i === legs.length - 1) layers.ends.add(pin(a.lat, a.lng, L('내', '下'), css('--lamp'), `<b>${L('내리는 곳', '下车')}</b><br>${esc(a.name)}`, 1000));
+      layers.route.add(line([[b.lat, b.lng], [a.lat, a.lng]], { color: css('--sea'), weight: 3, opacity: .5, dash: true, z: 1 },
+        L(`${o.route_no}번 버스 (실제 버스 길이 아니라 타는 곳과 내리는 곳을 이은 선)`, `${o.route_no}路（示意线，不是实际行驶路线）`)));
+      pts.push([b.lat, b.lng], [a.lat, a.lng]);
+    });
+    fitRoute(pts);
     $('panelScroll').scrollTop = 0;
   }
   async function runBus(params, btn) {

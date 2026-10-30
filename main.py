@@ -2495,7 +2495,8 @@ def _places_near_end(purpose, alight, e_info, k=6):
 
 def _bus_option_brief(o):
     return {"route_no": o["route"]["no"], "route_id": o["route"]["id"],
-            "route_type": (o.get("kind") + "버스") if o.get("kind") else o["route"].get("type"),   # TAGO 종류 표시는 제주에서 틀려서 번호로 고침
+            # TAGO 종류 표시는 제주에서 틀려서 번호로 고침. 번호로도 모르면 비워 둠
+            "route_type": (o["kind"] + "버스") if o.get("kind") else (None if "kind" in o else o["route"].get("type")),
             "direction": f"{o['route'].get('start')} → {o['route'].get('end')}",
             "board_stop": {"id": o["board"].get("id"), "name": o["board"]["name"], "no": o["board"].get("no"), "lat": o["board"]["lat"], "lng": o["board"]["lng"],
                            "landmark": bus.stop_landmark(o["board"]["id"])},
@@ -2515,6 +2516,34 @@ def _bus_live(route_id):
     return {"first": hhmm(info.get("startvehicletime")), "last": hhmm(info.get("endvehicletime")),
             "interval_min": info.get("intervaltime"), "interval_sat_min": info.get("intervalsattime"),
             "interval_sun_min": info.get("intervalsuntime")} if info else {}
+
+
+def _bus_transfer_brief(x):
+    return {"legs": [_bus_option_brief(l) for l in x["legs"]], "xfer_walk_m": x["xfer_walk_m"],
+            "total_min_est": int(round(x["cost"]))}
+
+
+def _bus_transfer_result(request, s_info, e_info, xfers, purpose, t0):
+    """[2026-10-30] 한 번 갈아타기 안내 결과"""
+    best = xfers[0]
+    l1, l2 = best["legs"]
+    got = _parallel([
+        lambda: _walk_leg(request, {"name": s_info["name"], "lat": s_info["lat"], "lng": s_info["lng"]},
+                          {"name": f"{l1['board']['name']} 정류장", "lat": l1["board"]["lat"], "lng": l1["board"]["lng"]}, purpose),
+        lambda: _walk_leg(request, {"name": f"{l2['alight']['name']} 정류장", "lat": l2["alight"]["lat"], "lng": l2["alight"]["lng"]},
+                          {"name": e_info["name"], "lat": e_info["lat"], "lng": e_info["lng"]}, purpose),
+        lambda: bus.arrivals(l1["board"].get("id")),
+        lambda: _bus_live(l1["route"]["id"]),
+        lambda: _bus_live(l2["route"]["id"])])
+    b = _bus_transfer_brief(best)
+    b["legs"][0]["live"], b["legs"][1]["live"] = got[3], got[4]
+    return {"success": True, "mode": "bus_transfer", "start": s_info["name"], "end": e_info["name"],
+            "direct_m": int(haversine_distance(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"])),
+            "purpose": purpose or "빠른 길", "purpose_chosen": bool(purpose), "best": b,
+            "walk_to_stop": got[0], "walk_from_stop": got[1], "arrivals": got[2],
+            "other_options": [_bus_transfer_brief(x) for x in xfers[1:]],
+            "note": "한 번에 가는 버스가 없어서 한 번 갈아타는 길을 찾았어요. 시간은 버스 종류별 평균 속도와 배차 간격으로 어림한 값이에요 (실제 도착 시간은 정류장 안내판이나 버스 정보 앱으로 확인).",
+            "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
 
 
 @app.get("/api/bus")
@@ -2559,6 +2588,11 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
 
         # ② 출발지 → 버스 → 목적지
         opts = bus.plan(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"], route_no=route_no)
+        # [2026-10-30] 한 번에 가는 버스가 없으면 한 번 갈아타는 길 (번호를 정해 준 경우는 그 버스만)
+        xfers = [] if route_no else bus.plan_transfer(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"])
+        if not opts and xfers:
+            return _bus_transfer_result(request, s_info, e_info, xfers, purpose, t0)
+        faster_xfer = [x for x in xfers if opts and x["cost"] + 20 < opts[0]["cost"]][:2]   # 갈아타면 20분 넘게 빠를 때만 같이 알려 줌
         if not opts:
             msg = (f"{route_no}번 버스로 갈아타지 않고 가는 방법을 찾지 못했어요." if route_no else
                    "출발지와 목적지 근처(약 900m 안)를 함께 지나는 버스를 찾지 못했어요. 갈아타야 하는 거리일 수 있어요.")
@@ -2579,6 +2613,7 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
                 "purpose": purpose or "빠른 길", "purpose_chosen": bool(purpose), "best": _bus_option_brief(best), "live": legs[2],
                 "walk_to_stop": legs[0], "walk_from_stop": legs[1],
                 "arrivals": legs[4],       # [2026-10-30] 탈 정류장에 지금 오는 버스 (TAGO 실시간)
+                "transfer_options": [_bus_transfer_brief(x) for x in faster_xfer],
                 "other_options": [_bus_option_brief(o) for o in opts[1:]],
                 "note": "버스 타는 시간은 버스 종류별 평균 속도로 어림한 값이고, 기다리는 시간은 배차 간격의 절반으로 잡았어요 (실제 도착 시간은 정류장 안내판이나 버스 정보 앱으로 확인).",
                 "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
