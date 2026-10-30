@@ -354,8 +354,11 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
         b = res["best"]
         # [2026-10-30] 탈 정류장 실시간 도착 (TAGO). 추천 버스·다른 후보 번호만 골라서
         arr = res.get("arrivals") or {}
+        ids = {b.get("route_id")} | {o.get("route_id") for o in res.get("other_options") or []}
+        ids.discard(None)
         want = {str(b.get("route_no"))} | {str(o.get("route_no")) for o in res.get("other_options") or []}
-        soon = [x for x in arr.get("buses") or [] if x.get("route_no") in want][:4]
+        # 같은 번호라도 갈래(노선 ID)가 다르면 목적지로 안 갈 수 있어서 ID로 맞춤
+        soon = [x for x in arr.get("buses") or [] if (x.get("route_id") in ids if ids and x.get("route_id") else x.get("route_no") in want)][:4]
         arr_str = ("   🕒 지금 이 정류장 도착 예정(실시간): " + ", ".join(
             f"{x['route_no']}번 약 {x['min']}분 뒤({x['stops_left']}정거장 전)" for x in soon) + "\n") if soon else (
             "   🕒 지금 이 정류장으로 오는 해당 버스 실시간 정보가 없어요 (운행 전·막차 이후일 수 있음)\n" if arr.get("ok") else "")
