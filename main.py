@@ -2494,13 +2494,15 @@ def _places_near_end(purpose, alight, e_info, k=6):
 
 
 def _bus_option_brief(o):
-    return {"route_no": o["route"]["no"], "route_id": o["route"]["id"], "route_type": o["route"].get("type"),
+    return {"route_no": o["route"]["no"], "route_id": o["route"]["id"],
+            "route_type": (o.get("kind") + "버스") if o.get("kind") else o["route"].get("type"),   # TAGO 종류 표시는 제주에서 틀려서 번호로 고침
             "direction": f"{o['route'].get('start')} → {o['route'].get('end')}",
             "board_stop": {"name": o["board"]["name"], "no": o["board"].get("no"), "lat": o["board"]["lat"], "lng": o["board"]["lng"],
                            "landmark": bus.stop_landmark(o["board"]["id"])},
             "alight_stop": {"name": o["alight"]["name"], "no": o["alight"].get("no"), "lat": o["alight"]["lat"], "lng": o["alight"]["lng"],
                             "landmark": bus.stop_landmark(o["alight"]["id"])},
             "n_stops": o["n_stops"], "ride_m": o["ride_m"], "ride_min": o["ride_min"],
+            "ride_min_range": o.get("ride_min_range"), "wait_min": o.get("wait_min"), "interval_text": o.get("interval_text"),
             "walk_to_stop_m": o["walk1_m"], "walk_from_stop_m": o["walk2_m"],
             "total_min_est": int(round(o["cost"])), "stats": bus.route_stats(o["route"]["no"])}
 
@@ -2570,11 +2572,13 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
             lambda: _bus_live(best["route"]["id"]),
             lambda: _places_near_end(purpose, best["alight"], e_info)])
         return {"success": True, "mode": "bus", "start": s_info["name"], "end": e_info["name"],
+                # [2026-10-30] 출발지~목적지 직선거리: 가까우면 화면에서 '걸어가는 게 빠를 수 있어요' 안내
+                "direct_m": int(haversine_distance(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"])),
                 "places_near_end": legs[3],
                 "purpose": purpose or "빠른 길", "purpose_chosen": bool(purpose), "best": _bus_option_brief(best), "live": legs[2],
                 "walk_to_stop": legs[0], "walk_from_stop": legs[1],
                 "other_options": [_bus_option_brief(o) for o in opts[1:]],
-                "note": "버스 타는 시간은 거리로 어림한 값이에요 (실제 도착 시간은 버스 정보 앱으로 확인).",
+                "note": "버스 타는 시간은 버스 종류별 평균 속도로 어림한 값이고, 기다리는 시간은 배차 간격의 절반으로 잡았어요 (실제 도착 시간은 정류장 안내판이나 버스 정보 앱으로 확인).",
                 "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
     finally:
         _KAKAO_CACHE.clear()

@@ -353,13 +353,13 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
 
         b = res["best"]
         out = (f"🚌 {res['start']} → {res['end']} 버스 + 걷기 안내 (걷는 구간: {res.get('purpose')})\n"
-               f"⏰ 전체 약 {b['total_min_est']}분 예상 (기다리는 시간 10분 포함, 어림값){took}\n\n"
+               f"⏰ 전체 약 {b['total_min_est']}분 예상 (기다리는 시간 약 {b.get('wait_min') or 10}분 포함, 어림값){took}\n\n"
                + walk_line("① 정류장까지", res.get("walk_to_stop")) +
                f"🚍 ② {b['route_no']}번 {_bus_kind(b)}버스 ({_dir_text(b)}) — '{b['board_stop']['name']}'"
                + (f"({b['board_stop']['landmark']})" if b['board_stop'].get('landmark') else "") +
                f"에서 타서 {b['n_stops']}정류장 뒤 '{b['alight_stop']['name']}'"
                + (f"({b['alight_stop']['landmark']})" if b['alight_stop'].get('landmark') else "") +
-               f"에서 내리기 (약 {b['ride_m']/1000:.1f}km, {b['ride_min']}분)\n"
+               f"에서 내리기 (약 {b['ride_m']/1000:.1f}km, " + (f"약 {b['ride_min_range'][0]}~{b['ride_min_range'][1]}분" if b.get('ride_min_range') else f"{b['ride_min']}분") + ")\n"
                + (live_str and "   " + live_str)
                + walk_line("③ 내려서 목적지까지", res.get("walk_from_stop")))
         if res.get("other_options"):

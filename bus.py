@@ -21,7 +21,12 @@ CACHE_DAYS = 3
 #  이 파일이 있으면 켤 때 TAGO 를 부르지 않음. 새로 만들기: python tools/save_bus_snapshot.py
 SNAPSHOT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "bus_routes.json")
 RETRY_MIN = 30          # 못 받았으면 이 시간(분)마다 다시 시도 (서버를 다시 켜지 않아도 돌아오게)
-BUS_SPEED_KMH = 20.0          # 정류장 정차 포함 평균 속도(대략)
+# [수정 2026-10-30] 버스 종류마다 속도를 다르게 (예전엔 전부 20km/h 라 급행이 너무 오래 걸리게 나왔음. 공항→성산 111번이 155분)
+#  정류장 정차 포함 평균 속도의 어림값. 실제 운행 기록으로 맞춘 값이 아니라서 화면엔 '약 ○~○분' 범위로 보여 줌
+BUS_SPEED_KMH = {"급행": 32.0, "간선": 22.0, "지선": 18.0, "관광지순환": 18.0}
+BUS_SPEED_DEFAULT = 20.0
+RIDE_RANGE = (0.8, 1.3)       # 어림값 범위 (빠르면 0.8배, 막히면 1.3배)
+WAIT_DEFAULT_MIN = 10         # 배차 간격을 모를 때 기다리는 시간(대략)
 NEAR_STOP_M = (500, 900, 1300)      # 출발지·목적지에서 이 거리 안의 정류장을 찾아봄 (없으면 더 넓게)
 
 _http = requests.Session()
@@ -265,6 +270,47 @@ def _ride_m(route, a, b):
     return sum(_dist(st[i]["lat"], st[i]["lng"], st[i + 1]["lat"], st[i + 1]["lng"]) for i in range(a, b)) * 1.15
 
 
+def kind_of(route_no):
+    """버스 종류. TAGO 의 종류 표시는 제주에서 한 칸씩 밀려 있어서(100번대 급행 → '지선', 300번대 간선 → '급행') 쓰지 않음.
+    제주시 노선현황 파일의 '구분'이 있으면 그것을, 없으면 제주 번호 체계로 판단
+    (100번대 급행, 200·300·500번대 간선, 400·600·700번대 지선, 800번대 관광지순환)"""
+    import re
+    no = _norm_no(route_no)
+    official = (ROUTE_STATS.get(no) or {}).get("type")
+    if official in ("간선", "지선", "급행"): return official
+    head = re.match(r"\d+", no)
+    if not head: return None
+    h = head.group(0)
+    if len(h) == 3:
+        return {"1": "급행", "2": "간선", "3": "간선", "5": "간선", "4": "지선", "6": "지선", "7": "지선", "8": "관광지순환"}.get(h[0])
+    if len(h) == 2: return "간선"       # 43-1 등
+    return None
+
+
+def _speed_kmh(route, ride_m=None, n_stops=None):
+    """정류장 사이가 평균 2km 이상 벌어진 구간(공항 리무진처럼 띄엄띄엄 서는 버스)은 급행 속도로 봄"""
+    if ride_m and n_stops and ride_m / max(n_stops, 1) >= 2000: return BUS_SPEED_KMH["급행"]
+    return BUS_SPEED_KMH.get(kind_of(route.get("no")), BUS_SPEED_DEFAULT)
+
+
+def _wait_min(route):
+    """평균 기다리는 시간 = 배차 간격의 절반 (노선현황 파일에 배차 간격이 있을 때). 없으면 10분.
+    하루 몇 번 안 다니는 버스가 '가장 빠른 버스'로 먼저 추천되지 않게 하려는 것"""
+    import re
+    st = ROUTE_STATS.get(_norm_no(route.get("no"))) or {}
+    iv = str(st.get("interval") or "").strip()
+    if iv and "회" not in iv:                       # 예: "25~60" (분)
+        nums = [int(x) for x in re.findall(r"\d+", iv)]
+        avg = sum(nums) / len(nums) if nums else None
+    else:                                           # 예: "1일 10회" → 하루 운행 횟수로 간격 어림 (하루 약 16시간 운행)
+        runs = re.findall(r"\d+", iv.split("일")[-1]) if iv else []
+        runs = int(runs[0]) if runs else (int(st["daily_runs"]) if str(st.get("daily_runs") or "").isdigit() else 0)
+        avg = 960 / runs if runs else None
+        if runs: iv = f"하루 {runs}회"
+    if not avg: return WAIT_DEFAULT_MIN, None
+    return int(round(min(max(avg / 2, 3), 60))), iv
+
+
 def _norm_no(x):
     return str(x or "").replace("번", "").replace(" ", "").strip()
 
@@ -287,8 +333,9 @@ def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
                     w2 = e_walk.get(s2["id"])
                     if w2 is None: continue
                     ride = _ride_m(r, pa, pb)
-                    # 걷는 시간(분속 67m) + 타고 가는 시간 + 기다림(대략 10분)
-                    cost = (w1 + w2) / 67.0 + ride / (BUS_SPEED_KMH * 1000 / 60) + 10.0
+                    # 걷는 시간(분속 67m) + 타고 가는 시간(버스 종류별 속도) + 기다림(배차 간격의 절반)
+                    wait, _ = _wait_min(r)
+                    cost = (w1 + w2) / 67.0 + ride / (_speed_kmh(r, ride, pb - pa) * 1000 / 60) + wait
                     key = r["no"]
                     if key not in best or cost < best[key]["cost"]:
                         best[key] = {"cost": cost, "route": r, "board": r["stops"][pa], "alight": s2,
@@ -296,7 +343,13 @@ def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
         if best: break
     opts = sorted(best.values(), key=lambda o: o["cost"])[:max_options]
     for o in opts:
-        o["ride_min"] = max(1, int(round(o["ride_m"] / (BUS_SPEED_KMH * 1000 / 60))))
+        m = o["ride_m"] / (_speed_kmh(o["route"], o["ride_m"], o["n_stops"]) * 1000 / 60)
+        o["ride_min"] = max(1, int(round(m)))
+        o["ride_min_range"] = [max(1, int(round(m * RIDE_RANGE[0]))), max(1, int(round(m * RIDE_RANGE[1])))]
+        o["wait_min"], o["interval_text"] = _wait_min(o["route"])
+        o["kind"] = kind_of(o["route"]["no"])
+        if o["kind"] != "급행" and o["ride_m"] / max(o["n_stops"], 1) >= 2000:
+            o["kind"] = None          # 띄엄띄엄 서는 버스(공항 리무진 등)는 번호로 종류를 단정하지 않음
     return opts
 
 
