@@ -352,6 +352,13 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
                     + live_str + walk_line("내려서 목적지까지", res.get("walk_from_stop")) + BUS_REPLY_GUIDE)
 
         b = res["best"]
+        # [2026-10-30] 탈 정류장 실시간 도착 (TAGO). 추천 버스·다른 후보 번호만 골라서
+        arr = res.get("arrivals") or {}
+        want = {str(b.get("route_no"))} | {str(o.get("route_no")) for o in res.get("other_options") or []}
+        soon = [x for x in arr.get("buses") or [] if x.get("route_no") in want][:4]
+        arr_str = ("   🕒 지금 이 정류장 도착 예정(실시간): " + ", ".join(
+            f"{x['route_no']}번 약 {x['min']}분 뒤({x['stops_left']}정거장 전)" for x in soon) + "\n") if soon else (
+            "   🕒 지금 이 정류장으로 오는 해당 버스 실시간 정보가 없어요 (운행 전·막차 이후일 수 있음)\n" if arr.get("ok") else "")
         out = (f"🚌 {res['start']} → {res['end']} 버스 + 걷기 안내 (걷는 구간: {res.get('purpose')})\n"
                f"⏰ 전체 약 {b['total_min_est']}분 예상 (기다리는 시간 약 {b.get('wait_min') or 10}분 포함, 어림값){took}\n\n"
                + walk_line("① 정류장까지", res.get("walk_to_stop")) +
@@ -360,6 +367,7 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
                f"에서 타서 {b['n_stops']}정류장 뒤 '{b['alight_stop']['name']}'"
                + (f"({b['alight_stop']['landmark']})" if b['alight_stop'].get('landmark') else "") +
                f"에서 내리기 (약 {b['ride_m']/1000:.1f}km, " + (f"약 {b['ride_min_range'][0]}~{b['ride_min_range'][1]}분" if b.get('ride_min_range') else f"{b['ride_min']}분") + ")\n"
+               + arr_str
                + (live_str and "   " + live_str)
                + walk_line("③ 내려서 목적지까지", res.get("walk_from_stop")))
         if res.get("other_options"):

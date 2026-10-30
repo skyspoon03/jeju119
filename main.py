@@ -2497,7 +2497,7 @@ def _bus_option_brief(o):
     return {"route_no": o["route"]["no"], "route_id": o["route"]["id"],
             "route_type": (o.get("kind") + "버스") if o.get("kind") else o["route"].get("type"),   # TAGO 종류 표시는 제주에서 틀려서 번호로 고침
             "direction": f"{o['route'].get('start')} → {o['route'].get('end')}",
-            "board_stop": {"name": o["board"]["name"], "no": o["board"].get("no"), "lat": o["board"]["lat"], "lng": o["board"]["lng"],
+            "board_stop": {"id": o["board"].get("id"), "name": o["board"]["name"], "no": o["board"].get("no"), "lat": o["board"]["lat"], "lng": o["board"]["lng"],
                            "landmark": bus.stop_landmark(o["board"]["id"])},
             "alight_stop": {"name": o["alight"]["name"], "no": o["alight"].get("no"), "lat": o["alight"]["lat"], "lng": o["alight"]["lng"],
                             "landmark": bus.stop_landmark(o["alight"]["id"])},
@@ -2570,18 +2570,28 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
             lambda: _walk_leg(request, {"name": f"{best['alight']['name']} 정류장", "lat": best["alight"]["lat"], "lng": best["alight"]["lng"]},
                               {"name": e_info["name"], "lat": e_info["lat"], "lng": e_info["lng"]}, purpose),
             lambda: _bus_live(best["route"]["id"]),
-            lambda: _places_near_end(purpose, best["alight"], e_info)])
+            lambda: _places_near_end(purpose, best["alight"], e_info),
+            lambda: bus.arrivals(best["board"].get("id"))])
         return {"success": True, "mode": "bus", "start": s_info["name"], "end": e_info["name"],
                 # [2026-10-30] 출발지~목적지 직선거리: 가까우면 화면에서 '걸어가는 게 빠를 수 있어요' 안내
                 "direct_m": int(haversine_distance(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"])),
                 "places_near_end": legs[3],
                 "purpose": purpose or "빠른 길", "purpose_chosen": bool(purpose), "best": _bus_option_brief(best), "live": legs[2],
                 "walk_to_stop": legs[0], "walk_from_stop": legs[1],
+                "arrivals": legs[4],       # [2026-10-30] 탈 정류장에 지금 오는 버스 (TAGO 실시간)
                 "other_options": [_bus_option_brief(o) for o in opts[1:]],
                 "note": "버스 타는 시간은 버스 종류별 평균 속도로 어림한 값이고, 기다리는 시간은 배차 간격의 절반으로 잡았어요 (실제 도착 시간은 정류장 안내판이나 버스 정보 앱으로 확인).",
                 "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
     finally:
         _KAKAO_CACHE.clear()
+
+
+@app.get("/api/bus/arrivals")
+def bus_arrivals(node_id: str = Query(...)):
+    """[2026-10-30] 정류장 실시간 도착 정보 (화면의 '새로고침' 버튼용)"""
+    if not re.match(r"^[A-Za-z0-9_]{4,30}$", node_id or ""):
+        return {"ok": False, "reason": "정류장 ID 형식 오류"}
+    return bus.arrivals(node_id)
 
 
 @app.get("/api/bus/status")

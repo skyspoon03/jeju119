@@ -932,6 +932,7 @@
     document.body.classList.add('has-result');
     document.body.classList.remove('show-intro'); $('helpBtn').textContent = L('처음이세요?', '使用说明');
     $('result').style.display = 'block'; $('busResult').style.display = 'none';
+    if (arrTimer) { clearInterval(arrTimer); arrTimer = null; }
     const isLoop = d.mode === 'loop', q = d.query || {};
 
     // 접힌 검색 요약 + 입력칸도 지금 경로에 맞춰 둠
@@ -1137,7 +1138,26 @@
     return L(`${m} 걸어서 ${esc(toName)}${w.time_min ? ` (약 ${w.time_min}분)` : ''}`,
              `步行 ${m} 到 ${esc(toName)}${w.time_min ? `（约 ${w.time_min} 分钟）` : ''}`) + link;
   }
+  // [2026-10-30] 탈 정류장 실시간 도착 (TAGO). 추천 버스·다른 후보 번호를 먼저 보여 주고, 30초마다 새로 받음
+  let arrTimer = null;
+  function arrivalsHtml(arr, want) {
+    if (!arr || !arr.ok) return `<small>${L('실시간 도착 정보를 지금 받을 수 없어요. 정류장 안내판을 확인해 주세요.', '暂时无法获取实时到站信息，请看站牌电子屏。')}</small>`;
+    const mine = (arr.buses || []).filter(b => want.includes(b.route_no)).slice(0, 4);
+    if (!mine.length) return `<small>${L(`지금 이 정류장으로 오는 ${want.join('·')}번 버스 정보가 없어요 (운행 전이거나 막차가 지났을 수 있어요).`,
+                                         `目前没有 ${want.join('、')} 路即将到站的信息（可能还没发车或已过末班）。`)}</small>`;
+    return mine.map(b => `<div style="margin-top:4px"><span class="busno">${esc(b.route_no)}${L('번', '路')}</span> ` +
+      (b.min <= 1 ? `<b>${L('곧 도착', '即将到站')}</b>` : `<b>${L(`약 ${b.min}분 뒤`, `约 ${b.min} 分钟后`)}</b>`) +
+      ` <span style="color:var(--sub)">${L(`${b.stops_left}정거장 전`, `还有 ${b.stops_left} 站`)}${b.lowfloor ? L(' · 저상버스', ' · 低地板') : ''}</span></div>`).join('');
+  }
+  async function refreshArrivals(nodeId, want) {
+    try {
+      const a = await (await fetch('/api/bus/arrivals?node_id=' + encodeURIComponent(nodeId))).json();
+      const el = $('bArr'); if (el) el.innerHTML = arrivalsHtml(a, want);
+      const t = $('bArrTime'); if (t) t.textContent = new Date().toTimeString().slice(0, 5);
+    } catch (e) {}
+  }
   function renderBus(d) {
+    if (arrTimer) { clearInterval(arrTimer); arrTimer = null; }
     if (fw) stopFollow();
     Object.values(layers).forEach(l => l.clear()); if (popup) popup.setMap(null); stripLeave();
     document.body.classList.add('has-result'); document.body.classList.remove('show-intro');
@@ -1159,10 +1179,13 @@
     const rideTxt = o.ride_min_range ? L(`약 ${o.ride_min_range[0]}~${o.ride_min_range[1]}분`, `约 ${o.ride_min_range[0]}~${o.ride_min_range[1]} 分钟`)
                                      : L(`약 ${o.ride_min}분`, `约 ${o.ride_min} 分钟`);
     const waitTxt = o.wait_min ? L(`기다리는 시간 평균 약 ${o.wait_min}분`, `平均等车约 ${o.wait_min} 分钟`) : '';
+    const want = [o.route_no, ...(d.other_options || []).filter(x => stopBase(x.board_stop.name) === stopBase(bd.name)).map(x => x.route_no)];
     $('bSteps').innerHTML = [
       `<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_to_stop, L(stopBase(bd.name) + ' 정류장', '「' + stopBase(bd.name) + '」站'))}</b></span></li>`,
       `<li><span class="ic">🚏</span><span>${L('여기서 타요', '在这里上车')}<br><span class="stopname">${esc(stopBase(bd.name))}</span>
          <small>${[stopSide(bd.name), bd.landmark && L(`표시: ${esc(landmark(bd.landmark))}`, `标志：${esc(landmark(bd.landmark))}`)].filter(Boolean).join(' · ')}</small></span></li>`,
+      `<li><span class="ic">🕒</span><span>${L('지금 이 정류장에 오는 버스', '实时到站')} <small style="display:inline">(<span id="bArrTime">${new Date().toTimeString().slice(0, 5)}</span> ${L('기준', '更新')} · <a href="#" id="bArrRefresh">${L('새로고침', '刷新')}</a>)</small>
+         <div id="bArr">${arrivalsHtml(d.arrivals, want)}</div></span></li>`,
       `<li><span class="ic bus">${esc(o.route_no)}</span><span><b>${L(`<span class="busno">${esc(o.route_no)}번</span> 버스 타기`, `乘坐 <span class="busno">${esc(o.route_no)}路</span>`)}</b>
          <small>${[busDir(o), btype, L(`${o.n_stops}정거장`, `坐 ${o.n_stops} 站`) + ' · ' + rideTxt, liveTxt, waitTxt].filter(Boolean).map(esc).join(' · ')}</small></span></li>`,
       `<li><span class="ic">🔔</span><span>${L('여기서 내려요', '在这里下车')}<br><span class="stopname">${esc(stopBase(al.name))}</span>
@@ -1186,6 +1209,10 @@
     $('bOthers').innerHTML = others.map(x => `<li><span class="busno">${esc(x.route_no)}${L('번', '路')}</span> ` +
       esc([busDir(x), L(`${x.n_stops}정거장 · 약 ${x.total_min_est}분`, `坐 ${x.n_stops} 站 · 全程约 ${x.total_min_est} 分钟`),
            stopBase(x.board_stop.name) !== stopBase(bd.name) ? L(`${stopBase(x.board_stop.name)}에서 타기`, `在「${stopBase(x.board_stop.name)}」上车`) : ''].filter(Boolean).join(' · ')) + '</li>').join('');
+    if (bd.id) {
+      $('bArrRefresh').onclick = e => { e.preventDefault(); refreshArrivals(bd.id, want); };
+      arrTimer = setInterval(() => { if (!document.hidden && $('busResult').style.display === 'block') refreshArrivals(bd.id, want); }, 30000);
+    }
     // 지도: 타는 곳 · 내리는 곳
     const bm = layers.ends.add(pin(bd.lat, bd.lng, L('타', '上'), css('--sea'), `<b>${L('타는 곳', '上车')}</b><br>${esc(bd.name)}`, 1000));
     layers.ends.add(pin(al.lat, al.lng, L('내', '下'), css('--lamp'), `<b>${L('내리는 곳', '下车')}</b><br>${esc(al.name)}`, 1000));

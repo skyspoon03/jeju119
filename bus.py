@@ -386,6 +386,50 @@ def route_live_info(route_id):
         return {}
 
 
+# ── [2026-10-30] 실시간 도착 정보 (국토교통부 TAGO 버스도착정보, 2026-10-30 활용 승인) ──
+#  정류장에 '지금 몇 분 뒤, 몇 정거장 전'에 오는지. 사용자가 버스 안내를 물을 때만 그 정류장 하나를 조회하고,
+#  같은 정류장은 30초 동안 다시 묻지 않음(하루 호출 한도 아끼기). 받은 정보는 화면에 보여 주는 데만 쓰고 저장하지 않음
+ARR_BASE = "https://apis.data.go.kr/1613000/ArvlInfoInqireService"
+ARR_CACHE_SEC = 30
+_arr_cache = {}
+
+
+def arrivals(node_id):
+    """정류장 도착 예정 버스 목록 [{route_no, route_id, min, stops_left, lowfloor}] (빨리 오는 순).
+    키가 아직 승인 전이거나 TAGO 가 응답하지 않으면 {"ok": False, "reason": ...}"""
+    if not node_id: return {"ok": False, "reason": "정류장 ID 없음"}
+    now = time.time()
+    hit = _arr_cache.get(node_id)
+    if hit and now - hit[0] < ARR_CACHE_SEC: return hit[1]
+    try:
+        r = _http.get(f"{ARR_BASE}/getSttnAcctoArvlPrearngeInfoList", timeout=6,
+                      params=dict(serviceKey=_key(), _type="json", cityCode=BUS.get("city", 39), nodeId=node_id, numOfRows=40, pageNo=1))
+        try:
+            js = r.json()
+        except ValueError:      # 키 오류는 json 대신 XML 로 옴 (예: SERVICE_KEY_IS_NOT_REGISTERED_ERROR)
+            import re
+            m = re.search(r"<returnAuthMsg>(.*?)</returnAuthMsg>|<resultMsg>(.*?)</resultMsg>", r.text or "")
+            return {"ok": False, "reason": (m.group(1) or m.group(2)) if m else f"응답 형식 오류 ({r.status_code})"}
+        head = (js.get("response") or {}).get("header") or {}
+        if head and str(head.get("resultCode")) not in ("00", "0"):
+            return {"ok": False, "reason": f"TAGO {head.get('resultCode')}: {head.get('resultMsg')}"}
+        items, _ = _items(js)
+        buses = []
+        for it in items:
+            try: sec = int(it.get("arrtime") or 0)
+            except (TypeError, ValueError): sec = 0
+            buses.append({"route_no": str(it.get("routeno") or "").strip(), "route_id": it.get("routeid"),
+                          "min": max(0, int(round(sec / 60))), "stops_left": int(it.get("arrprevstationcnt") or 0),
+                          "lowfloor": "저상" in str(it.get("vehicletp") or "")})
+        out = {"ok": True, "buses": sorted(buses, key=lambda b: b["min"])}
+        _arr_cache[node_id] = (now, out)
+        if len(_arr_cache) > 500:
+            for k in [k for k, v in _arr_cache.items() if now - v[0] > ARR_CACHE_SEC]: _arr_cache.pop(k, None)
+        return out
+    except Exception as e:
+        return {"ok": False, "reason": f"{type(e).__name__}"}
+
+
 # ── 함께 쓰는 공공데이터 파일 (data 폴더, 이용허락범위 제한 없음) ──
 #  - 제주시내버스노선현황(2025-12-31): 노선별 하루 운행 횟수·배차간격·운행 대수·운행 구간
 #  - 저상버스운행노선현황(2024-12-31): 노선별 저상버스(휠체어·유모차 타기 쉬운 버스) 대수
