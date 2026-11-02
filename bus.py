@@ -386,7 +386,8 @@ def _tt_dir(route):
     tt = TIMETABLES.get(_norm_no(route.get("no")))
     if not tt: return None, None
     start = _ns(route.get("start"))
-    cands = [d for d in tt["dirs"] if _ns(d["from"]) in start]
+    first2 = [s.get("name") or "" for s in route["stops"][:2]]     # 출발지가 '가상정류소'면 두 번째 정류장으로
+    cands = [d for d in tt["dirs"] if _ns(d["from"]) in start or match_stop_idx(d["from"], first2) is not None]
     return tt, (max(cands, key=lambda d: len(d["from"])) if cands else None)
 
 
