@@ -361,24 +361,50 @@ def _ns(x):
     return re.sub(r"\s+", "", str(x or ""))
 
 
+def match_tier(key, name):
+    """시간표 칸 이름(key)이 정류장 이름(name)과 얼마나 잘 맞는지 (0 = 안 맞음, 클수록 잘 맞음).
+    짧은 마을 이름('화순', '서광')이 다른 정류장 이름의 괄호 안 목록 '(대정,화순,일주서로)'에 걸리지 않게 괄호 밖 이름을 먼저 봄.
+    ① 이름이 같거나 '○○리'·'○○리사무소' ② 환승정류장 ③ 그 이름으로 시작 ④ 그 이름이 들어 있음 ⑤ 괄호 안 이름('(운진항)').
+    내리기만 하는 정류장('하차전용')은 조금 낮게"""
+    k, full = _ns(key), _ns(name)
+    if not k: return 0
+    base = re.sub(r"\[.*?\]|\(.*?\)", "", full)
+    if base in (k, k + "리", k + "리사무소"): t = 5
+    elif k in base and "환승" in base: t = 4
+    elif base.startswith(k): t = 3
+    elif k in base: t = 2
+    elif k in full and not re.search(r"\([^)]*,[^)]*" + re.escape(k) + r"|\([^)]*" + re.escape(k) + r"[^)]*,", full): t = 1
+    else: return 0
+    return t - (0.5 if "하차전용" in full else 0)
+
+
 def match_stop_idx(key, names):
-    """시간표 칸 이름(key) → 노선 정류장 목록(names)에서 가장 알맞은 정류장 순번 하나.
-    짧은 마을 이름('화순', '서광')이 다른 정류장 이름의 괄호 안 글자에 걸리지 않게 괄호 밖 이름으로 맞추고,
-    ① 이름이 같거나 '○○리'·'○○리사무소' ② 환승정류장 ③ 그 이름으로 시작 ④ 그 이름이 들어 있음 순으로 고름 (같은 등급이면 앞 정류장)"""
-    k = _ns(key)
-    base = [re.sub(r"\[.*?\]|\(.*?\)", "", _ns(n)) for n in names]
-    full = [_ns(n) for n in names]
-    in_list = lambda i: re.search(r"\([^)]*,[^)]*" + re.escape(k) + r"|\([^)]*" + re.escape(k) + r"[^)]*,", full[i])
-    tiers = [lambda i: base[i] in (k, k + "리", k + "리사무소"),
-             lambda i: k in base[i] and "환승" in base[i],
-             lambda i: base[i].startswith(k),
-             lambda i: k in base[i],
-             lambda i: k in full[i] and not in_list(i)]     # '(운진항)'은 되고 '(대정,화순,일주서로)'의 화순은 안 됨
-    for only_board in (True, False):      # 내리기만 하는 정류장('하차전용')은 다른 데가 없을 때만
-        for t in tiers:
-            hit = [i for i in range(len(names)) if t(i) and (not only_board or "하차전용" not in full[i])]
-            if hit: return hit[0]
-    return None
+    """칸 이름 하나 → 가장 잘 맞는 정류장 순번 (같은 점수면 앞 정류장)"""
+    sc = [match_tier(key, n) for n in names]
+    best = max(sc, default=0)
+    return sc.index(best) if best > 0 else None
+
+
+def align_keys(keys, names):
+    """시간표 칸들(노선 순서) ↔ 노선 정류장들(순서)을 순서를 지키며 가장 잘 맞게 짝지음 (글자 맞추기 점수의 합이 가장 크게).
+    한 칸이 멀리 뒤쪽 정류장에 잘못 걸려 나머지 칸이 모두 빠지는 일을 막음. 반환: 칸마다 정류장 순번 또는 None"""
+    K, N = len(keys), len(names)
+    sc = [[match_tier(k, n) for n in names] for k in keys]
+    dp = [[0.0] * (N + 1) for _ in range(K + 1)]
+    for a in range(1, K + 1):
+        for b in range(1, N + 1):
+            m = dp[a - 1][b - 1] + sc[a - 1][b - 1] if sc[a - 1][b - 1] > 0 else -1
+            dp[a][b] = max(dp[a - 1][b], dp[a][b - 1], m)
+    out, a, b = [None] * K, K, N
+    while a > 0 and b > 0:
+        s_ = sc[a - 1][b - 1]
+        if s_ > 0 and dp[a][b] == dp[a - 1][b - 1] + s_ and dp[a][b] > dp[a - 1][b]:
+            out[a - 1] = b - 1; a -= 1; b -= 1
+        elif dp[a][b] == dp[a][b - 1] and b > 1:
+            b -= 1
+        else:
+            a -= 1
+    return out
 
 
 def _tt_dir(route):
@@ -397,11 +423,9 @@ def _tt_matrix(route, d):
     if ck in _TT_CACHE: return _TT_CACHE[ck]
     names = [s.get("name") or "" for s in route["stops"]]
     keys = [None] * len(names)
-    pos = 0                                   # 시간표 칸은 노선 순서대로라서, 앞 칸이 맞은 곳 뒤에서만 찾음
-    for k in d["stops"]:                      # 같은 정류장을 두 번 지나는 순환 노선은 '위미리@2'처럼 적어 둠
-        i = match_stop_idx(re.sub(r"@\d+$", "", k), names[pos:])
-        if i is not None and keys[pos + i] is None:
-            keys[pos + i] = k; pos += i + 1
+    ks = list(d["stops"])                     # 같은 정류장을 두 번 지나는 순환 노선은 '위미리@2'처럼 적어 둠
+    for k, i in zip(ks, align_keys([re.sub(r"@\d+$", "", k) for k in ks], names)):
+        if i is not None: keys[i] = k
     n_trips = len(next(iter(d["stops"].values())))
     mat = [[(None, False)] * n_trips for _ in route["stops"]]
     for k in range(n_trips):
@@ -422,8 +446,9 @@ def _tt_matrix(route, d):
 
 def _runs_today(tt):
     from datetime import datetime, timezone, timedelta
-    if tt.get("days") == "weekday":               # 토·일 운행 안 함 (공휴일은 날짜 자료가 없어 안내 글로만)
-        return datetime.now(timezone(timedelta(hours=9))).weekday() < 5
+    wd = datetime.now(timezone(timedelta(hours=9))).weekday()
+    if wd in (tt.get("skip_weekdays") or []): return False     # 예: 시티투어 월요일 쉼
+    if tt.get("days") == "weekday": return wd < 5                # 토·일 운행 안 함 (공휴일은 날짜 자료가 없어 안내 글로만)
     return True
 
 

@@ -304,14 +304,14 @@ def _tt_line(l):
     """[2026-11-02] 노선별 시간표가 있는 버스: 이 정류장 출발 시각과 다음 버스"""
     tt = l.get("timetable")
     if not tt: return ""
-    src = f"{_asof_label(tt.get('as_of'))} 시행 시간표" + ("" if tt.get("exact") else ", 시간표에 없는 정류장은 앞뒤 시각으로 어림")
+    src = (f"{_asof_label(tt.get('as_of'))} 시행 시간표" if tt.get("as_of") else "시간표(시행일 표시 없음)") + ("" if tt.get("exact") else ", 시간표에 없는 정류장은 앞뒤 시각으로 어림")
     times = tt.get("times") or []
     if len(times) > 8:      # 자주 다니는 노선은 다음 버스 몇 개만
         line = f"   🗓️ 이 정류장 다음 버스({src}): {', '.join((tt.get('next') or [])[:6]) or '없음'} (하루 {len(times)}회)"
     else:
         line = f"   🗓️ 이 정류장 출발 시각({src}): {', '.join(times)}"
     if tt.get("next"): line += f" → 다음 버스 {tt['next'][0]}" if len(times) <= 8 else ""
-    elif not tt.get("runs_today"): line += " → 오늘(토·일)은 운행 안 함"
+    elif not tt.get("runs_today"): line += " → 오늘은 운행 안 하는 날"
     else: line += " → 오늘은 더 없어요"
     extras = [tt.get("note"), "공휴일·방학 운행은 시간표 비고 확인" if tt.get("weekday_only") else None,
               f"문의 {tt['operator']}" if tt.get("operator") else None]

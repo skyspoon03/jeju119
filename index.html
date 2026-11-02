@@ -1176,11 +1176,13 @@
         ? L(`이 정류장 다음 버스 ${(tt.next || []).slice(0, 5).join(', ') || '오늘은 없음'}`, `本站下一班 ${(tt.next || []).slice(0, 5).join(', ') || '今天没有了'}`)
         : L(`이 정류장 출발 ${tt.times.join(', ')}`, `本站发车 ${tt.times.join(', ')}`) + ' → ' +
           (tt.next && tt.next.length ? L(`다음 버스 ${tt.next[0]}`, `下一班 ${tt.next[0]}`)
-                                     : tt.runs_today ? L('오늘은 더 없어요', '今天没有了') : L('오늘(주말) 운행 안 함', '今天（周末）不运行')))
-        + L(` (${asOf(tt.as_of)} 시간표${tt.exact ? '' : ', 어림'})`, `（${asOf(tt.as_of)}时刻表${tt.exact ? '' : '，估算'}）`);
+                                     : tt.runs_today ? L('오늘은 더 없어요', '今天没有了') : L('오늘은 운행 안 하는 날', '今天不运行')))
+        + (tt.as_of ? L(` (${asOf(tt.as_of)} 시간표${tt.exact ? '' : ', 어림'})`, `（${asOf(tt.as_of)}时刻表${tt.exact ? '' : '，估算'}）`)
+                    : L(` (시간표${tt.exact ? '' : ', 어림'})`, `（时刻表${tt.exact ? '' : '，估算'}）`));
+    const ttNote2 = tt && tt.note && !tt.weekday_only ? tt.note : '';
     const ttNote = tt && tt.weekday_only ? L('토·공휴일 운행 안 함', '周六、公休日停运') : '';
     return [o.off_hours && L('⚠️ 지금은 운행 시간(첫차~막차)이 아닐 수 있어요', '⚠️ 现在可能不在运营时间（首班~末班）'),
-            ttTxt, ttNote, busDir(o), btype, L(`${o.n_stops}정거장`, `坐 ${o.n_stops} 站`) + ' · ' + rideTxt,
+            ttTxt, ttNote, ZH ? '' : ttNote2, busDir(o), btype, L(`${o.n_stops}정거장`, `坐 ${o.n_stops} 站`) + ' · ' + rideTxt,
             fst && L(`첫차 ${fst}`, `首班 ${fst}`), lst && L(`막차 ${lst}`, `末班 ${lst}`) + (fromBook ? L(`(${asOf(st.schedule_as_of)} 시간표 기준)`, `（${asOf(st.schedule_as_of)}时刻表）`) : ''), ivTxt,
             o.wait_min ? L(`기다리는 시간 평균 약 ${o.wait_min}분`, `平均等车约 ${o.wait_min} 分钟`) : ''].filter(Boolean);
   }
