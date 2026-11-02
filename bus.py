@@ -414,12 +414,20 @@ def _tt_dir(route):
     start = _ns(route.get("start"))
     first2 = [s.get("name") or "" for s in route["stops"][:2]]     # 출발지가 '가상정류소'면 두 번째 정류장으로
     cands = [d for d in tt["dirs"] if _ns(d["from"]) in start or match_stop_idx(d["from"], first2) is not None]
+    if any(d.get("day_type") for d in cands):     # 평일·휴일 시간표가 따로 있으면 오늘에 맞는 것
+        today = "holiday" if _weekend() else "weekday"
+        cands = [d for d in cands if d.get("day_type") in (None, today)] or cands
     return tt, (max(cands, key=lambda d: len(d["from"])) if cands else None)
+
+
+def _weekend():
+    from datetime import datetime, timezone, timedelta
+    return datetime.now(timezone(timedelta(hours=9))).weekday() >= 5
 
 
 def _tt_matrix(route, d):
     """정류장 순서마다 [버스 회차별 (시각(분), 시간표에 그대로 있는 값인지)] — 노선·방향별로 한 번만 계산"""
-    ck = (route.get("id"), d["from"])
+    ck = (route.get("id"), d["from"], d.get("day_type"))
     if ck in _TT_CACHE: return _TT_CACHE[ck]
     names = [s.get("name") or "" for s in route["stops"]]
     keys = [None] * len(names)
@@ -448,6 +456,7 @@ def _runs_today(tt):
     from datetime import datetime, timezone, timedelta
     wd = datetime.now(timezone(timedelta(hours=9))).weekday()
     if wd in (tt.get("skip_weekdays") or []): return False     # 예: 시티투어 월요일 쉼
+    if tt.get("skip_first_friday") and wd == 4 and datetime.now(timezone(timedelta(hours=9))).day <= 7: return False
     if tt.get("days") == "weekday": return wd < 5                # 토·일 운행 안 함 (공휴일은 날짜 자료가 없어 안내 글로만)
     return True
 
@@ -460,8 +469,11 @@ def board_sched(route, a, b=None, after_min=0.0):
     mat = _tt_matrix(route, d)
     notes = d.get("trip_notes") or []
     trips = []
+    wkend = _weekend()
     for k, (ta, exact) in enumerate(mat[a]):
         if ta is None: continue
+        nt = notes[k] if k < len(notes) else ""
+        if wkend and re.search(r"토.{0,6}운행\s*안", nt): continue     # 이 회차만 주말에 안 다님
         tb = mat[b][k][0] if b is not None else None
         trips.append({"dep": ta, "arr": tb, "exact": exact, "note": notes[k] if k < len(notes) else ""})
     if not trips: return None
