@@ -1208,7 +1208,9 @@
     return [o.off_hours && L('⚠️ 지금은 운행 시간(첫차~막차)이 아닐 수 있어요', '⚠️ 现在可能不在运营时间（首班~末班）'),
             ttTxt, ttNote, ZH ? '' : ttNote2, busDir(o), btype, L(`${o.n_stops}정거장`, `坐 ${o.n_stops} 站`) + ' · ' + rideTxt,
             fst && L(`첫차 ${fst}`, `首班 ${fst}`), lst && L(`막차 ${lst}`, `末班 ${lst}`) + (fromBook ? L(`(${asOf(st.schedule_as_of)} 시간표 기준)`, `（${asOf(st.schedule_as_of)}时刻表）`) : ''), ivTxt,
-            o.wait_min ? L(`기다리는 시간 평균 약 ${o.wait_min}분`, `平均等车约 ${o.wait_min} 分钟`) : ''].filter(Boolean);
+            o.wait_min == null ? '' : (tt && tt.next && tt.next.length)      // 시간표가 있으면 평균이 아니라 다음 버스까지
+              ? L(`다음 버스까지 약 ${o.wait_min}분`, `离下一班约 ${o.wait_min} 分钟`)
+              : o.wait_min ? L(`기다리는 시간 평균 약 ${o.wait_min}분`, `平均等车约 ${o.wait_min} 分钟`) : ''].filter(Boolean);
   }
   // 중국어 화면: 정류장 표지판과 맞춰 보게 한국어 이름을 크게, 그 아래 중국어 이름 (제주도 정류장 번역 자료)
   const zhStop = st => ZH && st.names && st.names.zh ? `<span style="display:block;font-size:14px;font-weight:600;color:var(--ink)">${esc(st.names.zh)}</span>` : '';
