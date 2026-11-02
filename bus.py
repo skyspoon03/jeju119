@@ -407,17 +407,32 @@ def align_keys(keys, names):
     return out
 
 
+_TT_DIR_CACHE = {}
+
+
 def _tt_dir(route):
-    """이 노선(TAGO 노선 하나 = 한 방향)에 맞는 시간표 방향. 출발지 이름으로 맞춤"""
+    """이 노선(TAGO 노선 하나 = 한 방향)에 맞는 시간표 방향 (노선·요일 종류별로 한 번만 계산)"""
     tt = TIMETABLES.get(_norm_no(route.get("no")))
     if not tt: return None, None
+    ck = (route.get("id"), route.get("start"), _weekend())
+    if ck not in _TT_DIR_CACHE: _TT_DIR_CACHE[ck] = _tt_dir_find(route, tt)
+    return tt, _TT_DIR_CACHE[ck]
+
+
+def _tt_dir_find(route, tt):
     start = _ns(route.get("start"))
     first2 = [s.get("name") or "" for s in route["stops"][:2]]     # 출발지가 '가상정류소'면 두 번째 정류장으로
     cands = [d for d in tt["dirs"] if _ns(d["from"]) in start or match_stop_idx(d["from"], first2) is not None]
+    today = "holiday" if _weekend() else "weekday"
     if any(d.get("day_type") for d in cands):     # 평일·휴일 시간표가 따로 있으면 오늘에 맞는 것
-        today = "holiday" if _weekend() else "weekday"
         cands = [d for d in cands if d.get("day_type") in (None, today)] or cands
-    return tt, (max(cands, key=lambda d: len(d["from"])) if cands else None)
+    if not cands:       # 중간에서 출발하는 갈래 노선: 정류장 순서가 가장 많이 맞는 방향의 시간표를 씀
+        names = [s.get("name") or "" for s in route["stops"]]
+        pool = [d for d in tt["dirs"] if d.get("day_type") in (None, today)] or tt["dirs"]
+        sc = [(sum(i is not None for i in align_keys([re.sub(r"@\d+$", "", k) for k in d["stops"]], names)), d) for d in pool]
+        sc.sort(key=lambda x: -x[0])
+        if sc and sc[0][0] >= 2 and (len(sc) == 1 or sc[0][0] > sc[1][0]): cands = [sc[0][1]]
+    return max(cands, key=lambda d: len(d["from"])) if cands else None
 
 
 def _weekend():
