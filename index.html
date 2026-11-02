@@ -478,7 +478,11 @@
   const nm = ko => ZH && KO_PLACES[ko] ? `${ko}（${KO_PLACES[ko]}）` : ko;   // 지도 결과 이름 옆에 중국어 이름
   const THEME_ZH = { '빠른 길': '最快的路', '밝은 길': '明亮的路', '평지 길': '平坦的路', '언덕 길': '坡路', '새로운 길': '新路线', '바닷가 길': '海边的路',
                      '카페가 많은 길': '咖啡店多的路', '음식점이 많은 길': '餐厅多的路', '관광지가 많은 길': '景点多的路', '옷가게가 많은 길': '服装店多的路' };
-  const tz = name => ZH ? String(name || '').split(' + ').map(t => THEME_ZH[t] || t).join(' + ') : (name || '');
+  // [2026-11-02] 직접 고른 장소·음식 종류 길도 중국어로 ('약국이(가) 많은 길' → '药店多的路')
+  const FOOD_ZH = { '국물 요리집': '汤类餐厅', '고기집': '烤肉店', '해산물집': '海鲜店', '면 요리집': '面馆', '분식집': '小吃店' };
+  const wordZh = w => FOOD_ZH[w] || Object.keys(ZH_WORDS).find(z => ZH_WORDS[z] === w) || w;
+  const tz = name => ZH ? String(name || '').split(' + ').map(t => THEME_ZH[t]
+      || (t.match(/^(.+?)(?:이\(가\)|이|가) 많은 길$/) ? `${wordZh(t.match(/^(.+?)(?:이\(가\)|이|가) 많은 길$/)[1])}多的路` : t)).join(' + ') : (name || '');
   function zhError(ko) {        // 서버 오류 문장(한국어)을 중국어 안내로
     const m = [
       [/위치를 찾(을 수 없|지 못)/, '找不到这个地点。请输入韩文地名或地址，或从输入框的下拉列表中选择常见景点。'],
@@ -492,6 +496,8 @@
       [/버스 노선 자료/, '公交数据正在加载，请1～2分钟后再试。'],
       [/지나는 버스를 찾지 못했|갈아타지 않고/, '附近没有可以直达的公交（可能需要换乘）。可以试试出租车，或换一个出发地。'],
       [/예전 방식/, '这是旧版地图链接，请重新查找路线。'],
+      [/입력값이 올바르지/, '链接里的参数有误，请重新查找路线。'],
+      [/제주 밖/, '这个地点不在济州岛内。'],
     ].find(([re]) => re.test(ko || ''));
     return (m ? m[1] : '出错了，请稍后再试。') + `<span class="ko-orig">韩文原文：${esc(ko)}</span>`;
   }
@@ -517,7 +523,9 @@
     if ((m = seg.match(/^(?:(.+?) 후 )?(?:(.+?)(?:를|을) 따라 )?(\d+)m 이동$/))) {
       const act = m[1] ? zhAct(m[1]) : '';
       if (act == null) return null;
-      const road = m[2] ? `沿「${ROAD_ZH[m[2]] || m[2]}」` : '';
+      const roadName = r => { const d = String(r).match(/^(\d+)시 방향\s*(.+)$/);       // '10시 방향 보행자도로'
+        return d ? `${d[1]}点钟方向的${ROAD_ZH[d[2]] || d[2]}` : (ROAD_ZH[r] || r); };
+      const road = m[2] ? `沿「${roadName(m[2])}」` : '';
       if (act === '直行') return pre + road + `直行 ${m[3]}m` + tail;
       return pre + (act ? act + '，然后' : '') + road + `走 ${m[3]}m` + tail;
     }
@@ -871,7 +879,9 @@
     const left = Math.max(0, total - fw.along);
     if (left < 30 && pr.off < 60) {
       $('fMain').textContent = L('도착했어요! 🎉', '到达了！🎉'); $('fSub').textContent = L('안내를 끝낼게요', '导航即将结束');
-      fwSay('arrive', L('수고했어요. 조심히 들어가세요!', '辛苦了，注意安全！'), 'info'); setTimeout(stopFollow, 6000); return;
+      fwSay('arrive', L('수고했어요. 조심히 들어가세요!', '辛苦了，注意安全！'), 'info');
+      if (!fw.ending) { const me = fw; fw.ending = true; setTimeout(() => { if (fw === me) stopFollow(); }, 6000); }   // 새로 시작한 따라 걷기는 끄지 않게
+      return;
     }
     $('fMain').textContent = L(`남은 거리 ${fmtM(left)} · 약 ${Math.max(1, Math.round(left / 67))}분`, `剩余 ${fmtM(left)} · 约 ${Math.max(1, Math.round(left / 67))} 分钟`);
     $('fSub').textContent = L(`출발 후 ${fmtM(fw.along)} 지점`, `出发后 ${fmtM(fw.along)}`) + (accuracy ? L(` · 위치 정확도 약 ${Math.round(accuracy)}m`, ` · 定位精度约 ${Math.round(accuracy)}m`) : '');
@@ -893,7 +903,7 @@
               : err.code === 3 ? L('위치를 찾는 데 시간이 오래 걸려요. 하늘이 보이는 곳에서 다시 시도해 주세요', '定位时间较长，请到能看到天空的地方再试')
               : L('위치를 찾지 못했어요. 휴대폰의 위치(GPS)가 켜져 있는지 확인해 주세요', '无法定位，请确认手机的定位（GPS）已打开');
     $('fMain').textContent = L('내 위치를 쓸 수 없어요', '无法使用我的位置'); $('fSub').textContent = why;
-    if (err.code === 1) setTimeout(stopFollow, 8000);
+    if (err.code === 1 && !fw.ending) { const me = fw; fw.ending = true; setTimeout(() => { if (fw === me) stopFollow(); }, 8000); }
   }
   async function startFollow() {
     if (!stripState || !map) return;
@@ -902,7 +912,11 @@
     $('followBar').classList.add('show'); $('fMain').textContent = L('내 위치를 찾는 중이에요…', '正在查找我的位置…'); $('fSub').textContent = '';
     $('followBtn').classList.add('on'); $('followBtn').textContent = L('📍 따라 걷는 중 (끝내기)', '📍 正在跟着走（点击结束）');
     fw.watch = navigator.geolocation.watchPosition(fwOnPos, fwOnErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
-    try { if (navigator.wakeLock) fw.wake = await navigator.wakeLock.request('screen'); } catch (e) {}   // 걷는 동안 화면 꺼짐 방지
+    const me = fw;
+    let wl = null;
+    try { if (navigator.wakeLock) wl = await navigator.wakeLock.request('screen'); } catch (e) {}   // 걷는 동안 화면 꺼짐 방지
+    if (fw !== me) { if (wl) wl.release().catch(() => {}); return; }   // 기다리는 사이에 '끝내기'를 눌렀으면 바로 풀기
+    fw.wake = wl;
     fw.drag = () => { if (fw) fw.auto = false; };
     kakao.maps.event.addListener(map, 'dragstart', fw.drag);
     if (window.innerWidth < 760) window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -943,7 +957,12 @@
     if (isLoop && d.loop) { minutes = String(d.loop.minutes); press('#minuteChips', 'data-min', minutes); }
     const chipVals = [...document.querySelectorAll('#themeChips [data-theme]')].map(b => b.dataset.theme);
     const got = [];
-    String(d.theme_name || '').split(' + ').forEach(nm => {
+    // [2026-11-02] 사용자가 보낸 조건(purpose)을 그대로 되살림 — '국밥'처럼 직접 쓴 말이 '밝은 길'로 바뀌던 문제
+    if (q.purpose) String(q.purpose).split(/\s*\+\s*/).filter(Boolean).forEach(nm => {
+      if (chipVals.includes(nm)) got.push(nm);
+      else { got.push('__custom'); $('customInput').value = nm; }
+    });
+    else String(d.theme_name || '').split(' + ').forEach(nm => {
       if (chipVals.includes(nm)) got.push(nm);
       else if (String(d.theme_key || '').startsWith('custom:')) { got.push('__custom'); $('customInput').value = d.theme_key.slice(7); }
     });
@@ -968,7 +987,9 @@
                 : `比较了多条路线，选出最符合“${tz(d.theme_name)}”的一条。`;
       $('rReason').innerHTML = esc(zhR) + `<span class="ko-orig">韩文说明：${esc(reason)}</span>`;
     } else $('rReason').textContent = reason;
-    $('rNotice').textContent = ZH && d.notice ? (/먼 편/.test(d.notice) ? '步行距离较远，建议考虑乘坐公交。' : d.notice) : (d.notice || '');
+    $('rNotice').textContent = ZH && d.notice ? (/먼 편/.test(d.notice) ? '步行距离较远，建议考虑乘坐公交。'
+      : /차이가 있는 코스/.test(d.notice) ? '这条散步路线的长度和你选的时间有些差别。'
+      : `（韩文提示）${d.notice}`) : (d.notice || '');
     $('rSource').textContent = d.source ? L('장소 정보: ', '地点信息：') + ((ZH ? { kakao: 'Kakao 地点搜索', tmap: 'T map 地点搜索', local: '公共数据文件' } : { kakao: '카카오 장소 검색', tmap: '티맵 장소 검색', local: '공공데이터 파일' })[d.source] || d.source) : '';
 
     const sg = d.nearby_suggestion, box = $('rSuggest');
@@ -1092,7 +1113,7 @@
     $('recSection').style.display = recs.length ? 'block' : 'none';
     const recWord = String(d.theme_name || '').replace(/(이|가|이\(가\)) 많은 길/g, '').split(' + ').find(x => !/길$/.test(x));
     const REC_ZH = { '카페': '咖啡店', '음식점': '餐厅', '관광지': '景点', '옷가게': '服装店' };
-    $('recTitle').textContent = L(`가는 길 추천 (${recWord || '장소'})`, `沿途推荐（${REC_ZH[recWord] || recWord || '地点'}）`);
+    $('recTitle').textContent = L(`가는 길 추천 (${recWord || '장소'})`, `沿途推荐（${REC_ZH[recWord] || (recWord && wordZh(recWord)) || '地点'}）`);
     recs.forEach((p, i) => {
       const html = placePopup(p) + `<br><small>${L(`출발 후 ${fmtM(p.along_m)} · 길에서 ${p.off_route_m}m`, `出发后 ${fmtM(p.along_m)} · 离路 ${p.off_route_m}m`)}</small>`;
       const mk = layers.theme.add(htmlMarker(p.lat, p.lng, `<div class="rec-pin">${i + 1}</div>`, html, 900));
@@ -1168,13 +1189,16 @@
                                      : L(`약 ${o.ride_min}분`, `约 ${o.ride_min} 分钟`);
     // 첫차·막차: 실시간(TAGO)이 없으면 노선 안내책자(2024.3) 값
     const st = o.stats || {}, tt = o.timetable;
+    // 시간표 회차 메모(한국어) → 중국어
+    const NOTE_ZH = [[/한라병원까지만/, '只到汉拿医院'], [/방학/, '放假期间停运'], [/토.*운행 안/, '周末及公休日停运'], [/공항 미경유|공항 하차/, '无人下车时不经停机场']];
+    const noteZh = t => String(t).replace(/\(([^)]*)\)$/, (m, n) => { const f = NOTE_ZH.find(([re]) => re.test(n)); return `（${f ? f[1] : n}）`; });
     const fst = st.timetable ? st.first : lv.first || st.first, lst = st.timetable ? st.last : lv.last || st.last;
     const fromBook = (st.timetable || (!lv.first && !lv.last)) && (st.first || st.last) && st.schedule_as_of;
     const asOf = a => String(a || '').split('-').map(x => +x).join('.');
     // [2026-11-02] 노선별 시간표가 있는 버스: 이 정류장 출발 시각, 다음 버스
     const ttTxt = !tt ? '' : (tt.times.length > 8
         ? L(`이 정류장 다음 버스 ${(tt.next || []).slice(0, 5).join(', ') || '오늘은 없음'}`, `本站下一班 ${(tt.next || []).slice(0, 5).join(', ') || '今天没有了'}`)
-        : L(`이 정류장 출발 ${tt.times.join(', ')}`, `本站发车 ${tt.times.join(', ')}`) + ' → ' +
+        : L(`이 정류장 출발 ${tt.times.join(', ')}`, `本站发车 ${tt.times.map(noteZh).join(', ')}`) + ' → ' +
           (tt.next && tt.next.length ? L(`다음 버스 ${tt.next[0]}`, `下一班 ${tt.next[0]}`)
                                      : tt.runs_today ? L('오늘은 더 없어요', '今天没有了') : L('오늘은 운행 안 하는 날', '今天不运行')))
         + (tt.as_of ? L(` (${asOf(tt.as_of)} 시간표${tt.exact ? '' : ', 어림'})`, `（${asOf(tt.as_of)}时刻表${tt.exact ? '' : '，估算'}）`)
@@ -1269,7 +1293,7 @@
         `<b>${i === 0 ? L('타는 곳', '上车') : L('갈아타는 곳', '换乘')}</b><br>${esc(b.name)} · ${esc(o.route_no)}${L('번', '路')}`, 1000, i === 0 ? '' : 'stop'));
       if (i === legs.length - 1) layers.ends.add(pin(a.lat, a.lng, L('내', '下'), css('--lamp'), `<b>${L('내리는 곳', '下车')}</b><br>${esc(a.name)}`, 1000));
       layers.route.add(line([[b.lat, b.lng], [a.lat, a.lng]], { color: css('--sea'), weight: 3, opacity: .5, dash: true, z: 1 },
-        L(`${o.route_no}번 버스 (실제 버스 길이 아니라 타는 곳과 내리는 곳을 이은 선)`, `${o.route_no}路（示意线，不是实际行驶路线）`)));
+        L(`${esc(o.route_no)}번 버스 (실제 버스 길이 아니라 타는 곳과 내리는 곳을 이은 선)`, `${esc(o.route_no)}路（示意线，不是实际行驶路线）`)));
       pts.push([b.lat, b.lng], [a.lat, a.lng]);
     });
     fitRoute(pts);
@@ -1281,7 +1305,8 @@
     try {
       const res = await fetch('/api/bus?' + new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString());
       const d = await res.json();
-      if (!d.success) { document.body.classList.remove('has-result'); showMsg('error', ZH ? zhError(d.error) : esc(d.error)); return; }
+      if (!d.success) { document.body.classList.remove('has-result'); const er = d.error || (d.detail ? '입력값이 올바르지 않아요. 경로를 다시 찾아 주세요.' : '알 수 없는 오류가 났어요. 잠시 뒤 다시 시도해 주세요.');
+        showMsg('error', ZH ? zhError(er) : esc(er)); return; }
       const keep = new URLSearchParams({ mode: 'bus', start: params.start, end: params.end });
       if (ZH) keep.set('lang', 'zh');
       history.replaceState(null, '', '/map?' + keep.toString());
@@ -1301,7 +1326,8 @@
       const clean = Object.entries(params).filter(([k, v]) => k !== 'lang' && v != null && v !== '');
       const res = await fetch('/api/navigate?' + new URLSearchParams([...clean, ['include_map', '1']]).toString());
       const d = await res.json();
-      if (!d.success) { document.body.classList.remove('has-result'); showMsg('error', ZH ? zhError(d.error) : esc(d.error)); return; }
+      if (!d.success) { document.body.classList.remove('has-result'); const er = d.error || (d.detail ? '입력값이 올바르지 않아요. 경로를 다시 찾아 주세요.' : '알 수 없는 오류가 났어요. 잠시 뒤 다시 시도해 주세요.');
+        showMsg('error', ZH ? zhError(er) : esc(er)); return; }
       const keep = new URLSearchParams(Object.entries(d.map_data.query || {}).filter(([, v]) => v != null && v !== ''));
       if (ZH) keep.set('lang', 'zh');      // 링크를 공유해도 중국어로 열리게
       history.replaceState(null, '', '/map?' + keep.toString());

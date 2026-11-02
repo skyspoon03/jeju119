@@ -127,8 +127,7 @@ def local_dataset_for(word):
             return key
     return None
 
-# [수정사항 6] Kakao 검색 결과 캐시 (크기 제한 적용을 위한 딕셔너리)
-_KAKAO_CACHE = {}
+# (카카오·티맵 장소 검색 캐시는 요청마다 따로: 아래 _kcache())
 
 def reset_domestic_population_stats():
     global domestic_population_stats
@@ -219,11 +218,10 @@ def find_exact_lat_lon_cols(df):
         for c in df.columns:
             vals = df[c].map(_parse_coordinate_value).dropna()
             if len(vals) == 0: continue
-            sample = vals[(vals > 120) & (vals < 140)]
-            if len(sample) == 0: continue
-            mean_val = sample.mean()
-            if 33.0 <= mean_val <= 34.5 and not lat_col: lat_col = c
-            elif 126.0 <= mean_val <= 127.5 and not lon_col: lon_col = c
+            # [2026-11-02] 예전엔 120~140 사이 값만 골라 평균을 내서 위도(33~34) 열을 영영 못 찾았음
+            lat_s, lon_s = vals[(vals > 32.5) & (vals < 35)], vals[(vals > 120) & (vals < 140)]
+            if len(lat_s) >= len(vals) * 0.8 and 33.0 <= lat_s.mean() <= 34.5 and not lat_col: lat_col = c
+            elif len(lon_s) >= len(vals) * 0.8 and 126.0 <= lon_s.mean() <= 127.5 and not lon_col: lon_col = c
 
     return lat_col, lon_col
 
@@ -624,11 +622,9 @@ def init_spatial_databases():
                         check_rows.append({"주소": addr, "관할": station, "위도": None, "경도": None, "매칭장소": None, "검색어": None, "결과": "실패"})
                         print(f"     ✗ {addr} → 좌표를 못 찾아 제외")
 
-                # 지도에 찍어서 눈으로 확인할 수 있도록 결과 파일 저장
-                try:
-                    pd.DataFrame(check_rows).to_csv(os.path.join(base_path, "safe_path_geocode_check.csv"), index=False, encoding="utf-8-sig")
-                except Exception as e:
-                    print(f"  ⚠️ 지오코딩 확인 파일 저장 실패: {e}")
+                # [2026-11-02] 예전엔 확인용으로 결과(카카오가 준 좌표·장소 이름)를 CSV 파일로 저장했는데,
+                #  카카오 검색 결과는 저장하지 않기로 해서 개수만 화면에 남김
+                print(f"  🛡️ [안심귀갓길] 좌표 찾음 {len(ok_rows)}곳, 못 찾음 {len(check_rows) - len(ok_rows)}곳")
 
                 if ok_rows:
                     valid_df = pd.DataFrame(ok_rows, columns=['name', 'lat', 'lon'])
@@ -847,6 +843,18 @@ def resample_polyline_at_intervals(polyline, interval_m=20.0):
 import threading
 _tmap_state = threading.local()
 
+
+def _set_tmap_error(msg):
+    """티맵 실패 이유 저장. 병렬로 부른 경우(_parallel)에도 요청 쪽에서 읽을 수 있게 요청별 상자(_req_state.tmap_err)에도 넣음"""
+    _tmap_state.last_error = msg
+    box = getattr(_req_state, "tmap_err", None)
+    if msg and isinstance(box, dict): box["last"] = msg
+
+
+def _last_tmap_error():
+    box = getattr(_req_state, "tmap_err", None)
+    return (box or {}).get("last") or getattr(_tmap_state, "last_error", None)
+
 # [수정 2026-10-15 #34] 티맵 무료 한도(하루 1,000건)를 넘기지 않게 하루 호출 수를 셈 (TMAP_DAILY_LIMIT)
 _tmap_quota = {"day": None, "count": 0}
 _TMAP_SLOTS = threading.BoundedSemaphore(int(os.environ.get("TMAP_CONCURRENCY", "8")))
@@ -874,7 +882,7 @@ def fetch_tmap_pedestrian_route_advanced(s_lat, s_lng, e_lat, e_lng, search_opti
 
     _tmap_state.last_error = None
     if not _tmap_quota_ok():
-        _tmap_state.last_error = "오늘 사용할 수 있는 티맵 길찾기 횟수를 모두 썼어요. 내일 다시 시도해 주세요."
+        _set_tmap_error("오늘 사용할 수 있는 티맵 길찾기 횟수를 모두 썼어요. 내일 다시 시도해 주세요.")
         return None, 0, 0, [], []
     try:
         with _TMAP_SLOTS:      # 한 번에 너무 많이 보내지 않게 (동시에 최대 TMAP_CONCURRENCY개)
@@ -883,7 +891,7 @@ def fetch_tmap_pedestrian_route_advanced(s_lat, s_lng, e_lat, e_lng, search_opti
             # [수정 2026-10-14 #3] Tmap이 알려준 실제 실패 이유를 저장 (예: 거리 초과, 키 오류)
             err = res.get("error") if isinstance(res, dict) else None
             msg = (err.get("message") or err.get("code")) if isinstance(err, dict) else None
-            _tmap_state.last_error = msg or "Tmap 응답에 경로 정보가 없습니다."
+            _set_tmap_error(msg or "Tmap 응답에 경로 정보가 없습니다.")
         if "features" in res:
             features = res["features"]
             total_dist = features[0]["properties"].get("totalDistance", 0)
@@ -909,10 +917,10 @@ def fetch_tmap_pedestrian_route_advanced(s_lat, s_lng, e_lat, e_lng, search_opti
 
             return unique_poly, total_dist, total_time, filter_pure_road_names(raw_names), steps
     except requests.exceptions.Timeout:
-        _tmap_state.last_error = "Tmap 서버 응답 시간 초과"
+        _set_tmap_error("Tmap 서버 응답 시간 초과")
         print("⚠️ [Tmap API] 시간 초과")
     except Exception as e:
-        _tmap_state.last_error = f"Tmap 호출 중 오류 ({type(e).__name__})"
+        _set_tmap_error(f"Tmap 호출 중 오류 ({type(e).__name__})")
         print(f"⚠️ [Tmap API] 예외: {e}")
     return None, 0, 0, [], []
 
@@ -1080,7 +1088,7 @@ def search_place_candidates(query: str, limit: int = 4):
 @app.get("/api/places")
 def find_places(start: str = Query(...), end: str = Query(None), stops: str = Query(None)):
     """[수정 2026-10-14 #17 / 2026-10-15 #29] 출발지·도착지·들를 곳 후보 (검색 결과는 저장하지 않음)"""
-    _KAKAO_CACHE.clear()
+    _new_kcache()
     s_c = search_place_candidates(start)
     out = {"success": True, "start": {"query": start, "candidates": s_c}}
     if end and end.strip() and end.strip() != start.strip():
@@ -1158,7 +1166,7 @@ THEME_POI_RULES = {
         {"type": "category", "code": "PO3", "require": ["경찰", "지구대", "파출소", "치안센터"]},
     ],
     # [수정 2026-10-14 #5] 정해진 테마만 받도록 목록화. 업종이 분명한 테마는 카테고리 검색 사용
-    "음식점": [{"type": "category", "code": "FD6"}],
+    "음식점": [{"type": "category", "code": "FD6", "exclude_categories": ("술집",)}],   # [2026-11-02] 호프·주점은 음식점 길에서 뺌
     "카페": [{"type": "category", "code": "CE7"}],
     "관광지": [{"type": "category", "code": "AT4"}, {"type": "category", "code": "CT1"}],
     # 카카오에 '옷가게' 카테고리 코드가 없어서 키워드 검색 + 업종(패션·의류) 확인으로 거름
@@ -1439,6 +1447,29 @@ def multi_theme_detail(best, base, themes):
 # ---------------------------------------------------------------------------
 _req_state = threading.local()          # 요청마다 따로 쓰는 임시 규칙 (동시에 여러 요청이 와도 섞이지 않게)
 
+
+def _kcache():
+    """[2026-11-02] 카카오·티맵 장소 검색 결과를 '이 요청 안에서만' 다시 쓰는 캐시.
+    예전엔 모든 요청이 전역 캐시 하나를 같이 쓰고 요청마다 비워서, 동시에 들어온 다른 요청의 캐시를 지우거나
+    지우는 순간 오류가 나 결과를 버리는 일이 있었음. 이제 요청마다 새 상자를 만들고(_new_kcache),
+    _parallel 이 일하는 스레드에 같은 상자를 넘겨 줌"""
+    c = getattr(_req_state, "kcache", None)
+    if c is None:
+        c = _req_state.kcache = {}
+    return c
+
+
+def _new_kcache():
+    _req_state.kcache = {}
+
+
+def _kcache_put(key, value):
+    c = _kcache()
+    if len(c) > 1000:
+        try: c.pop(next(iter(c)))
+        except (StopIteration, KeyError, RuntimeError): pass
+    c[key] = value
+
 # [수정 2026-10-15 #40] 속도 개선: 서로 상관없는 티맵·카카오 요청을 한꺼번에 보냄
 #  (예전엔 하나 끝나면 다음 것을 보내서, 들를 곳이 있으면 결과까지 20~30초 걸렸음)
 #  요청마다 따로 쓰는 정보(_req_state)도 일하는 쪽에 그대로 넘겨 줌
@@ -1584,16 +1615,16 @@ def probe_custom_sources(word, lat, lng):
     return [], None, [], info
 
 def _tmap_poi_worker(lat, lng, radius_m, rule):
-    cache_key = (round(lat, 3), round(lng, 3), ("tmap", rule.get("query")), radius_m)
-    if cache_key in _KAKAO_CACHE: return _KAKAO_CACHE[cache_key]
+    cache_key = (round(lat, 4), round(lng, 4), ("tmap", rule.get("query"), tuple(sorted(rule.get("accept_categories") or ())), rule.get("accept_word")), radius_m)
+    _hit = _kcache().get(cache_key)
+    if _hit is not None: return _hit
     items, ok = _tmap_poi_search(rule.get("query", ""), lat, lng, radius_km=max(1, math.ceil(radius_m / 1000)))
     if not ok: return ([], False, False)
     acc, word = set(rule.get("accept_categories") or []), rule.get("accept_word") or ""
     items = [p for p in items if (p.get("category") in acc or (word and word in (p.get("full_category") or "")))
              and haversine_distance(lat, lng, p["lat"], p["lng"]) <= radius_m]
     result = (items, len(items) >= 200, True)
-    if len(_KAKAO_CACHE) > 1000: _KAKAO_CACHE.pop(next(iter(_KAKAO_CACHE)))
-    _KAKAO_CACHE[cache_key] = result
+    _kcache_put(cache_key, result)
     return result
 
 def get_theme_poi_rules(purpose):
@@ -1625,7 +1656,8 @@ def fetch_kakao_poi_worker(lat, lng, radius_m, rule):
     # [수정 2026-10-16] 같은 카테고리라도 이름표(label)·조건이 다르면 따로 저장 (편의점 길 + 안전 점수가 섞여 편의점이 파출소로 세지던 문제)
     rule_id = (rule.get("type"), rule.get("code") or rule.get("query"), rule.get("label"), tuple(rule.get("require") or ()))
     cache_key = (round(lat, 4), round(lng, 4), rule_id, radius_m)
-    if cache_key in _KAKAO_CACHE: return _KAKAO_CACHE[cache_key]
+    _hit = _kcache().get(cache_key)
+    if _hit is not None: return _hit
 
     if rule.get("type") == "category":
         url = "https://dapi.kakao.com/v2/local/search/category.json"
@@ -1676,8 +1708,7 @@ def fetch_kakao_poi_worker(lat, lng, radius_m, rule):
             })
             
         result = (valid_pois, not is_end, True)
-        if len(_KAKAO_CACHE) > 1000: _KAKAO_CACHE.pop(next(iter(_KAKAO_CACHE)))
-        _KAKAO_CACHE[cache_key] = result
+        _kcache_put(cache_key, result)
         return result
     except:
         return ([], False, False)
@@ -1969,7 +2000,14 @@ def _pick_theme_waypoints(p_short, theme):
     같은 종류 장소가 '몰려 있는' 곳(먹자골목, 카페거리 등)을 경유지로 고름.
     경로 앞쪽 절반, 뒤쪽 절반에서 하나씩 (예전엔 그냥 첫 번째 장소를 골라서 오히려 장소가 적은 길이 나왔음)"""
     wide, _ = fetch_time_aware_active_pois_parallel(p_short, theme, radius_m=400, sample_m=400.0)
-    off = [p for p in wide if 120.0 <= p['_dist'] <= 400.0]
+    # [2026-11-02] '_dist'는 400m 간격 검색 지점까지의 거리라, 길 위에 있는 가게도 200m 떨어진 것처럼 보였음
+    #  → 촘촘히(20m) 나눈 길까지의 실제 거리로 다시 잼
+    if wide:
+        dense = resample_polyline_at_intervals(p_short, interval_m=20.0)
+        line_tree = cKDTree(np.array([to_meters(a, b) for a, b in dense]))
+        for p in wide:
+            p['_line_dist'] = float(line_tree.query(to_meters(p['lat'], p['lng']))[0])
+    off = [p for p in wide if 120.0 <= p.get('_line_dist', p['_dist']) <= 400.0]
     if not off: return []
     pts = np.array([to_meters(p['lat'], p['lng']) for p in off])
     tree = cKDTree(pts)
@@ -2087,16 +2125,16 @@ def tidy_steps(steps, min_m=40, max_chain=3):
         if dist is not None and dist < min_m:
             action = re.sub(r'\s*(후)?\s*(?:\S+(?:를|을) 따라 )?\d+m 이동$', '', t).strip()
             action = re.sub(r'\s*후$', '', action)
-            pending_m += dist
             if action and action != '직진' and (not pending or pending[-1] != action):
                 pending.append(action)
+            if pending: pending_m += dist      # [2026-11-02] 붙일 동작이 생긴 뒤의 거리만 셈 (앞의 짧은 직진 거리가 섞이던 문제)
             if len(pending) >= max_chain:
                 out.append(dict(s, text=' → '.join(pending) + f" (약 {pending_m}m)"))
                 pending, pending_m = [], 0
             continue
         if pending:
             t = ' → '.join(pending) + ' → ' + t
-            pending, pending_m = [], 0
+        pending, pending_m = [], 0
         out.append(dict(s, text=t))
     if pending:
         out.append({"text": ' → '.join(pending)})
@@ -2483,7 +2521,9 @@ def _resolve_stops(via_xy, via_name, stops, near):
         names = (via_name or "").split("|")
         for i, xy in enumerate(str(via_xy).split("|")):
             p = _parse_xy(xy)
-            if p: out.append({"name": (names[i] if i < len(names) and names[i] else f"들를 곳 {i + 1}"), "lat": p[0], "lng": p[1]})
+            nm = names[i] if i < len(names) and names[i] else f"들를 곳 {i + 1}"
+            if p: out.append({"name": nm, "lat": p[0], "lng": p[1]})
+            else: out.append({"name": nm, "missing": True})     # [2026-11-02] 좌표가 틀렸거나 제주 밖이면 조용히 빼지 않고 알림
     elif stops:
         names = [x.strip() for x in str(stops).split(",") if x.strip()][:4]
         found = _parallel([(lambda q=nm: search_place_candidates(q, limit=5)) for nm in names])
@@ -2508,12 +2548,13 @@ def navigate(request: Request, start: str = Query(...), end: str = Query(None), 
              loop_minutes: int = Query(None), variant: int = Query(0), avoid_roads: str = Query(None),
              include_map: int = Query(0)):
     # [수정 2026-10-15 #26] 카카오 검색 결과는 이 요청 안에서만 쓰고 끝나면 지움
-    _KAKAO_CACHE.clear()
+    _new_kcache()
+    _req_state.tmap_err = {}
     try:
         return _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_name, stops,
                               loop_minutes, variant, avoid_roads, include_map)
     finally:
-        _KAKAO_CACHE.clear()
+        _new_kcache()
 
 
 # ---------------------------------------------------------------------------
@@ -2564,6 +2605,18 @@ def _places_near_end(purpose, alight, e_info, k=6):
                        "from_end_m": int(haversine_distance(e_info["lat"], e_info["lng"], p["lat"], p["lng"]))} for p in items]}
 
 
+def _bus_stats_for(o):
+    """노선 정보(배차·첫차·막차). 시간표가 있는 노선은 '이 정류장·이 방향'의 첫 버스·마지막 버스 시각으로 바꿈
+    ([2026-11-02] 예전엔 양쪽 방향 출발 시각을 섞어 막차를 실제보다 늦게 알려 주는 경우가 있었음)"""
+    st = dict(bus.route_stats(o["route"]["no"]))
+    tt = o.get("timetable")
+    if tt and tt.get("times"):
+        ts = [t[:5] for t in tt["times"]]
+        st["first"], st["last"] = ts[0], ts[-1]
+        st["first_last_at_stop"] = True
+    return st
+
+
 def _bus_option_brief(o):
     return {"route_no": o["route"]["no"], "route_id": o["route"]["id"],
             # TAGO 종류 표시는 제주에서 틀려서 번호로 고침. 번호로도 모르면 비워 둠
@@ -2578,9 +2631,9 @@ def _bus_option_brief(o):
             "n_stops": o["n_stops"], "ride_m": o["ride_m"], "ride_min": o["ride_min"],
             "ride_min_range": o.get("ride_min_range"), "wait_min": o.get("wait_min"), "interval_text": o.get("interval_text"),
             "walk_to_stop_m": o["walk1_m"], "walk_from_stop_m": o["walk2_m"],
-            "total_min_est": int(round(o["cost"])), "stats": bus.route_stats(o["route"]["no"]),
-            "off_hours": bool(o.get("off_hours")),
-            "timetable": o.get("timetable")}     # [2026-11-02] 노선별 시간표가 있으면: 이 정류장 출발 시각·다음 버스     # [2026-11-02] 지금이 첫차~막차 밖이면 True (2024.3 안내책자 기준)
+            "total_min_est": int(round(o["cost"])), "stats": _bus_stats_for(o),
+            "off_hours": bool(o.get("off_hours")),      # [2026-11-02] 지금(갈아타는 버스는 도착할 무렵)이 첫차~막차 밖이면 True
+            "timetable": o.get("timetable")}            # [2026-11-02] 노선별 시간표가 있으면: 이 정류장 출발 시각·다음 버스
 
 
 def _bus_live(route_id):
@@ -2625,7 +2678,9 @@ def _bus_transfer_result(request, s_info, e_info, xfers, purpose, t0):
 def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), route_no: str = Query(None),
              purpose: str = Query(None), start_xy: str = Query(None), end_xy: str = Query(None)):
     """출발지 → 버스 → 목적지 안내. start 가 없으면 '그 번호 버스에서 어디서 내리면 되는지'만 안내"""
-    _KAKAO_CACHE.clear()
+    _new_kcache()
+    _req_state.rules = {}          # [2026-11-02] 앞 요청이 같은 스레드에 남긴 장소 규칙을 쓰지 않게
+    route_no = route_no.replace("번", "").strip() if route_no else route_no
     try:
         t0 = datetime.now()
         if not bus.BUS.get("ready"):
@@ -2642,6 +2697,10 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
             return {"success": False, "error": f"목적지 '{end}'의 위치를 찾지 못했어요."}
         if start and not s_info:
             return {"success": False, "error": f"출발지 '{start}'의 위치를 찾지 못했어요."}
+        # [2026-11-02] 제주 밖으로 찾아진 곳(예: 서울역)은 버스 안내를 하지 않음
+        for nm_, info_ in (("목적지", e_info), ("출발지", s_info)):
+            if info_ and (info_.get("out_of_jeju") or not is_in_jeju(info_["lat"], info_["lng"])):
+                return {"success": False, "error": f"{nm_} '{info_.get('name')}'은(는) 제주 밖이라 버스 안내를 할 수 없어요. 제주 안의 장소를 알려 주세요."}
         if route_no and route_no.replace("번", "").strip() not in {n.replace("번", "") for n in bus.route_numbers()}:
             return {"success": False, "error": f"제주 버스 노선에서 '{route_no}'번을 찾지 못했어요. 번호를 다시 확인해 주세요."}
 
@@ -2694,7 +2753,7 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
                 "note": "버스 타는 시간은 버스 종류별 평균 속도로 어림한 값이고, 기다리는 시간은 배차 간격의 절반으로 잡았어요 (실제 도착 시간은 정류장 안내판이나 버스 정보 앱으로 확인).",
                 "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
     finally:
-        _KAKAO_CACHE.clear()
+        _new_kcache()
 
 
 @app.get("/api/bus/arrivals")
@@ -2882,7 +2941,7 @@ def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3):
 
 def _spot_xy(query):
     """[수정 2026-10-24] 보고서 장소 이름 → 좌표. 카카오 약관대로 서버에 오래 기억하지 않고
-    매 요청마다 찾음 (같은 요청 안에서는 _KAKAO_CACHE 로 한 번만 찾고, 요청이 끝나면 지움)"""
+    매 요청마다 찾음 (같은 요청 안에서는 _kcache() 로 한 번만 찾고, 요청이 끝나면 지움)"""
     hit = search_kakao_place(query)
     if not hit or hit.get("out_of_jeju"):
         return None
@@ -2947,7 +3006,8 @@ def _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=""):
 def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(None), start_xy: str = Query(None),
             radius_m: int = Query(None), end: str = Query(None), end_xy: str = Query(None), k: int = Query(4)):
     """애매한 목적지 → 후보 몇 곳 (가는 방법 포함)"""
-    _KAKAO_CACHE.clear()
+    _new_kcache()
+    _req_state.rules = {}
     try:
         t0 = datetime.now()
         sxy = _parse_xy(start_xy) if start_xy else None
@@ -2961,6 +3021,10 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
         c_info = found[1] if area_q else s_info
         if area_q and not c_info:
             return {"success": False, "error": f"'{area}' 지역을 찾지 못했어요. 동네 이름을 다시 알려 주세요."}
+        # [2026-11-02] 제주 밖으로 찾아진 출발지·지역(예: 강남역)은 받지 않음
+        for nm_, info_ in ((f"출발지 '{start}'", s_info), (f"'{area}' 지역", c_info if area_q else None)):
+            if info_ and (info_.get("out_of_jeju") or not is_in_jeju(info_["lat"], info_["lng"])):
+                return {"success": False, "error": f"{nm_}이(가) 제주 밖으로 찾아졌어요. 제주 안의 장소를 알려 주세요."}
         kind = _want_kind(want)
         c_lat, c_lng = c_info["lat"], c_info["lng"]
         cands, note = [], None
@@ -3033,7 +3097,7 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                 "candidates": cands, "note": note, "error": (note if not cands else None),
                 "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
     finally:
-        _KAKAO_CACHE.clear()
+        _new_kcache()
 
 
 def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_name, stops,
@@ -3092,6 +3156,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
 
     # ── 일반 길안내 (출발 → 도착) ──
     pre_runs = {}
+    _req_state.tmap_err = {}
     if stop_list:      # 들를 곳이 있으면 최단 경로와 '들를 곳 경유' 기본 3가지를 한꺼번에 받음
         pts = [S] + [(p["lat"], p["lng"]) for p in stop_list] + [E]
         opts3 = (0, 4, 30)
@@ -3102,7 +3167,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         short = _route(s_info, e_info, search_option=30)
     p_short, d_short, t_short_sec, r_short, steps_short = short
     if not p_short:
-        why = getattr(_tmap_state, "last_error", None) or "알 수 없는 원인"
+        why = _last_tmap_error() or "알 수 없는 원인"
         return {"success": False, "error": f"Tmap 보행자 경로를 받지 못했습니다 (원인: {why})"}
     if d_short > WALK_MAX_M:
         return {"success": False, "too_far": True, "bus_ready": bool(bus.BUS.get("ready")),
@@ -3205,6 +3270,9 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         floor = base["lamps_per_km"] * 0.8
         allowed = [c for c in allowed if c is base or c["lamps_per_km"] >= floor] or allowed
     target_word = _theme_word(theme)
+    # [2026-11-02] 다른 길을 못 고를 때 돌아갈 '기준 길'. 최단 경로가 피하고 싶은 도로를 지나면,
+    #  그 도로를 피하는 길 중 가장 짧은 길을 기준으로 (예전엔 최단 경로로 되돌아가 피하기가 풀렸음)
+    ref = base if any(c is base for c in allowed) else min(allowed, key=lambda c: c["distance_m"])
 
     def poi_score(c):
         detour = max(0.0, (c["distance_m"] - d_short) / max(d_short, 1.0) * 100.0)
@@ -3219,20 +3287,18 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         best = max(allowed, key=lambda c: (c["score"], -c["distance_m"]))
     elif theme == "평지":
         with_slope = [c for c in allowed if c.get("slope")]
-        best = min(with_slope, key=lambda c: flat_effort(c, d_short)) if with_slope else base
+        best = min(with_slope, key=lambda c: flat_effort(c, d_short)) if with_slope else ref
     elif theme == "언덕":
         with_slope = [c for c in allowed if c.get("slope")]
-        best = max(with_slope, key=lambda c: hill_gain(c, d_short)) if with_slope else base
+        best = max(with_slope, key=lambda c: hill_gain(c, d_short)) if with_slope else ref
     elif theme == "새로운길":
         fresh = [c for c in allowed if c is not base and c["overlap"] <= NEW_ROAD_MAX_OVERLAP]
         best = min(fresh, key=lambda c: (c["overlap"], -c["score"])) if fresh else (
-            min(allowed, key=lambda c: c["overlap"]) if stop_list else base)
+            min(allowed, key=lambda c: c["overlap"]) if stop_list else ref)
     else:
         best = max(allowed, key=lambda c: (poi_score(c), -c["distance_m"]))
-        if not stop_list and best is not base and not (poi_score(best) > poi_score(base) and len(best["pois"]) > len(base["pois"])):
-            best = base
-    if base["avoided_hit"] and best is base and not stop_list and len(allowed) == 1 and allowed[0] is base:
-        pass
+        if not stop_list and best is not ref and not (poi_score(best) > poi_score(ref) and len(best["pois"]) > len(ref["pois"])):
+            best = ref
     has_alt = best is not base
 
     # 이유 문구
@@ -3397,11 +3463,12 @@ def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_mi
                 jobs.append((f"바닷가({a['name']}) 한 바퀴", [S, (a["lat"], a["lng"]), w2, S], b))
 
     # [수정 2026-10-24] 정해진 시간 안에 받은 코스만 비교 (하나도 없으면 첫 코스까지는 기다림)
+    _req_state.tmap_err = {}
     got = _parallel([(lambda pts=pts: _route_points(pts, 0)) for nm, pts, b in jobs], workers=6,
                     deadline=_budget_left(t0, keep=ROUTE_EVAL_RESERVE_S), fail=(None, 0, 0, [], []), min_done=1)
     raw = [_cand(nm, r, bearing=b) for (nm, pts, b), r in zip(jobs, got) if r[0]]
     if not raw:
-        why = getattr(_tmap_state, "last_error", None) or "알 수 없는 원인"
+        why = _last_tmap_error() or "알 수 없는 원인"
         return {"success": False, "error": f"산책 코스를 만들지 못했습니다 (원인: {why}). 출발지를 큰길 근처로 바꿔 보세요."}
 
     kept = []
@@ -3520,7 +3587,7 @@ def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, r
 
     try:
         # [수정 2026-10-15 #39] 공개 서버에서는 사용자가 입력한 장소를 파일에 남기지 않음 (ROUTE_DEBUG_LOG=0)
-        if os.environ.get("ROUTE_DEBUG_LOG", "1") != "1":
+        if os.environ.get("ROUTE_DEBUG_LOG", "0") != "1":     # [2026-11-02] 기본은 끔 (켤 때만 ROUTE_DEBUG_LOG=1)
             raise StopIteration
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "route_debug_log.jsonl"), "a", encoding="utf-8") as fp:
             fp.write(json.dumps({"time": t0.strftime("%H:%M"), "mode": mode, "start_input": query.get("start"), "end_input": query.get("end"),

@@ -9,6 +9,7 @@
 """
 import json
 import os
+import threading
 
 _DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "tourism")
 _DONGS = None      # [(이름, 시, [(minx,miny,maxx,maxy), 링 목록])]
@@ -16,11 +17,23 @@ STATS = {}
 SPOTS = {}
 
 
+_LOCK = threading.Lock()
+
+
 def _load():
+    """[2026-11-02] 여러 요청이 동시에 처음 부를 때 반쯤 읽은 목록을 보지 않게, 다 읽은 뒤에 한 번에 바꿈"""
     global _DONGS, STATS, SPOTS
     if _DONGS is not None:
         return
-    _DONGS = []
+    with _LOCK:
+        if _DONGS is not None:
+            return
+        _load_files()
+
+
+def _load_files():
+    global _DONGS, STATS, SPOTS
+    dongs = []
     try:
         with open(os.path.join(_DIR, "jeju_admin_dong.geojson"), encoding="utf-8") as fp:
             geo = json.load(fp)
@@ -31,14 +44,16 @@ def _load():
             for poly in polys:
                 xs = [p[0] for p in poly[0]]; ys = [p[1] for p in poly[0]]
                 parts.append(((min(xs), min(ys), max(xs), max(ys)), poly))
-            _DONGS.append((f["properties"]["name"], f["properties"].get("city"), parts))
+            dongs.append((f["properties"]["name"], f["properties"].get("city"), parts))
         with open(os.path.join(_DIR, "region_stats.json"), encoding="utf-8") as fp:
             STATS = json.load(fp)
         with open(os.path.join(_DIR, "spots.json"), encoding="utf-8") as fp:
             SPOTS = json.load(fp)
-        print(f"✅ 관광 데이터(제주관광빅데이터플랫폼): 행정동 {len(_DONGS)}개, 지표 {len(STATS.get('regions', {}))}곳")
+        print(f"✅ 관광 데이터(제주관광빅데이터플랫폼): 행정동 {len(dongs)}개, 지표 {len(STATS.get('regions', {}))}곳")
     except Exception as e:
         print(f"⚠️ 관광 데이터를 읽지 못함 (이 기능만 꺼짐): {e}")
+        dongs = []
+    _DONGS = dongs
 
 
 def ready():

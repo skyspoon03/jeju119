@@ -35,6 +35,12 @@ _lock = threading.Lock()
 BUS = {"ready": False, "error": None, "loading": False}
 
 
+def _scrub(text):
+    """[2026-11-02] 오류 글에서 API 키 지우기 (requests 오류 글에는 serviceKey=… 가 든 주소가 그대로 들어감)"""
+    import re
+    return re.sub(r"(serviceKey=)[^&\s)'\"]+", r"\1***", str(text or ""), flags=re.I)
+
+
 def _key():
     return os.environ.get("TAGO_API_KEY", "").strip()
 
@@ -105,7 +111,7 @@ def _download():
             items = _get_all("getRouteAcctoThrghSttnList", cityCode=city, routeId=rid)
             return rid, (items if len(items) >= 2 else None)    # 빈 목록도 거절로 보고 다시 물어봄
         except Exception as e:
-            last_err[0] = str(e)
+            last_err[0] = _scrub(e)
             return rid, None          # 실패 (나중에 다시 시도)
 
     # 먼저 몇 개만 물어봐서 다 실패하면(하루 한도 초과·키 문제) 나머지 1,000번을 헛되이 부르지 않음
@@ -226,8 +232,8 @@ def load(background=True):
                     pass
             _build(data)
         except Exception as e:
-            BUS.update(ready=False, error=str(e), failed_at=time.time())
-            print(f"⚠️ [버스] 버스 노선을 불러오지 못했어요: {e} → {RETRY_MIN}분 뒤 다시 시도")
+            BUS.update(ready=False, error=_scrub(e), failed_at=time.time())
+            print(f"⚠️ [버스] 버스 노선을 불러오지 못했어요: {_scrub(e)} → {RETRY_MIN}분 뒤 다시 시도")
             if _key():
                 t = threading.Timer(RETRY_MIN * 60, load)
                 t.daemon = True
@@ -452,12 +458,16 @@ def _tt_matrix(route, d):
     n_trips = len(next(iter(d["stops"].values())))
     mat = [[(None, False)] * n_trips for _ in route["stops"]]
     for k in range(n_trips):
-        known, last = [], -1
+        known, last, skip = [], -1, set()
         for i, key in enumerate(keys):
-            v = d["stops"][key][k] if key else None
-            if v and _tm(v) >= last:              # 시각이 거꾸로 가는 값(순환 노선의 마지막 '공항' 등)은 빼기
+            if not key: continue
+            v = d["stops"][key][k]
+            if v == "~": continue                 # '●' 서지만 시각 없음 → 앞뒤로 어림
+            if not v: skip.add(i); continue       # 빈칸·X = 이 회차는 이 정류장에 안 섬
+            if _tm(v) >= last:                    # 시각이 거꾸로 가는 값(순환 노선의 마지막 '공항' 등)은 빼기
                 known.append((i, _tm(v))); last = _tm(v)
         for i in range(len(keys)):
+            if i in skip: continue
             before = [x for x in known if x[0] <= i]
             after = [x for x in known if x[0] >= i]
             if not before or not after: continue  # 이 회차가 지나지 않는 구간
@@ -488,8 +498,9 @@ def board_sched(route, a, b=None, after_min=0.0):
     for k, (ta, exact) in enumerate(mat[a]):
         if ta is None: continue
         nt = notes[k] if k < len(notes) else ""
-        if wkend and re.search(r"토.{0,6}운행\s*안", nt): continue     # 이 회차만 주말에 안 다님
+        if wkend and re.search(r"(토|주말)[^,]{0,12}(운행|운영)\s*안", nt): continue     # 이 회차만 주말에 안 다님
         tb = mat[b][k][0] if b is not None else None
+        if b is not None and (tb is None or tb <= ta): continue      # 내릴 정류장까지 안 가는 회차(예: '한라병원까지만 감')
         trips.append({"dep": ta, "arr": tb, "exact": exact, "note": notes[k] if k < len(notes) else ""})
     if not trips: return None
     trips.sort(key=lambda t: t["dep"])
@@ -586,7 +597,8 @@ def _leg(route, a, b, walk_before, walk_after, start_after_min=0.0):
     m = ride / (_speed_kmh(route, ride, b - a) * 1000 / 60)
     rng = [max(1, int(round(m * RIDE_RANGE[0]))), max(1, int(round(m * RIDE_RANGE[1])))]
     wait, iv = _wait_min(route)
-    off = off_hours(route["no"])
+    # [2026-11-02] 갈아탈 버스는 '지금'이 아니라 그 정류장에 도착할 무렵에 다니는지로 봄
+    off = off_hours(route["no"], (_now_kst_min() + start_after_min + walk_before / 67.0) % 1440)
     bs = board_sched(route, a, b, after_min=start_after_min + walk_before / 67.0) if _norm_no(route["no"]) in TIMETABLES else None
     if bs:
         off = bs["wait_min"] is None
@@ -731,8 +743,9 @@ def arrivals(node_id):
                           "lowfloor": "저상" in str(it.get("vehicletp") or "")})
         out = {"ok": True, "buses": sorted(buses, key=lambda b: b["min"])}
         _arr_cache[node_id] = (now, out)
-        if len(_arr_cache) > 500:
-            for k in [k for k, v in _arr_cache.items() if now - v[0] > ARR_CACHE_SEC]: _arr_cache.pop(k, None)
+        if len(_arr_cache) > 500:          # [2026-11-02] 다른 요청이 동시에 넣어도 안 깨지게 복사본으로 훑음
+            for k, v in list(_arr_cache.items()):
+                if now - v[0] > ARR_CACHE_SEC: _arr_cache.pop(k, None)
         return out
     except Exception as e:
         return {"ok": False, "reason": f"{type(e).__name__}"}

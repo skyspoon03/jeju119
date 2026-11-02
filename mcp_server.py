@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import requests
 import time
@@ -326,7 +327,18 @@ def _bus_leg_line(label, l):
             f"{l['n_stops']}정류장 뒤 '{l['alight_stop']['name']}'{lm(l['alight_stop'])}에서 내리기 "
             f"(약 {l['ride_m']/1000:.1f}km, " + (f"약 {rng[0]}~{rng[1]}분" if rng else f"{l['ride_min']}분") + ")\n"
             + ("   ⚠️ 지금은 이 버스가 다니는 시간(첫차~막차)이 아닐 수 있어요 (시간표 기준). 택시 등 다른 방법도 함께 알려 주세요\n" if l.get("off_hours") else "")
-            + _tt_line(l))
+            + (_tt_line(l) or _leg_stats_line(l)))
+
+
+def _leg_stats_line(l):
+    """[2026-11-02] 갈아타기 안내에서도 구간마다 배차간격·첫차·막차 (시간표가 없는 노선)"""
+    st = l.get("stats") or {}
+    parts = []
+    iv = str(st.get("interval") or l.get("interval_text") or "")
+    if iv: parts.append(f"배차간격 {iv}분" if "회" not in iv else re.sub(r"\s+", " ", iv.replace("1일", "하루 ")) + " 운행")
+    if st.get("first"): parts.append(f"첫차 {st['first']}")
+    if st.get("last"): parts.append(f"막차 {st['last']}" + (f"({_asof_label(st['schedule_as_of'])} 시간표 기준)" if st.get("schedule_as_of") else ""))
+    return ("   ⏱️ " + ", ".join(parts) + "\n") if parts else ""
 
 
 def _bus_transfer_text(res, walk_line, took):
@@ -392,7 +404,9 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
         if stats.get("daily_runs"): parts.append(f"평일 하루 {stats['daily_runs']}회")
         if stats.get("interval"):
             iv = str(stats["interval"])
-            parts.append(f"{iv.replace('1일', '하루 ')} 운행" if "회" in iv else f"배차간격 {iv}분")
+            if "회" not in iv: parts.append(f"배차간격 {iv}분")
+            elif not stats.get("daily_runs"):        # [2026-11-02] '하루 21회'와 '하루 10회'가 같이 나오지 않게
+                parts.append(re.sub(r"\s+", " ", iv.replace("1일", "하루 ")) + " 운행")
         elif live.get("interval_min"): parts.append(f"배차간격 평일 {live['interval_min']}분")
         # 첫차·막차: 노선별 시간표가 있으면 그것, 없으면 실시간 노선정보(TAGO), 그것도 없으면 노선 안내책자(2024.3)
         from_stats = stats.get("timetable") or (not live.get("first") and not live.get("last"))
@@ -427,7 +441,7 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
             f"{x['route_no']}번 약 {x['min']}분 뒤({x['stops_left']}정거장 전)" for x in soon) + "\n") if soon else (
             "   🕒 지금 이 정류장으로 오는 해당 버스 실시간 정보가 없어요 (운행 전·막차 이후일 수 있음)\n" if arr.get("ok") else "")
         out = (f"🚌 {res['start']} → {res['end']} 버스 + 걷기 안내 (걷는 구간: {res.get('purpose')})\n"
-               f"⏰ 전체 약 {b['total_min_est']}분 예상 (기다리는 시간 약 {b.get('wait_min') or 10}분 포함, 어림값){took}\n\n"
+               f"⏰ 전체 약 {b['total_min_est']}분 예상 (기다리는 시간 약 {10 if b.get('wait_min') is None else b['wait_min']}분 포함, 어림값){took}\n\n"
                + walk_line("① 정류장까지", res.get("walk_to_stop")) +
                f"🚍 ② {b['route_no']}번 {_bus_kind(b)}버스 ({_dir_text(b)}) — '{b['board_stop']['name']}'"
                + (f"({b['board_stop']['landmark']})" if b['board_stop'].get('landmark') else "") +
