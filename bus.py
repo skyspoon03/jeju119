@@ -7,7 +7,7 @@
   - 이용허락범위 제한 없음 (공공데이터포털) 이라 저장해서 써도 됨
   - 키: 환경변수 TAGO_API_KEY (공공데이터포털 '일반 인증키')
 """
-import os, json, math, time, threading
+import os, re, json, math, time, threading
 import numpy as np
 import requests
 from requests.adapters import HTTPAdapter
@@ -339,6 +339,120 @@ def _norm_no(x):
     return str(x or "").replace("번", "").replace(" ", "").strip()
 
 
+# ── [2026-11-02] 노선별 운행시간표 (정류장마다 출발 시각) ─────────────────
+#  하루 몇 번만 다니는 수요맞춤형·통학 버스는 '평균 기다리는 시간'이 의미가 없어서,
+#  시간표로 '이 정류장에 다음 버스가 몇 시에 오는지'와 타고 가는 시간을 직접 계산함.
+#  시간표에 없는 중간 정류장은 앞뒤 정류장 시각으로 어림(거리 대신 정류장 순서 비율).
+TIMETABLES, _TT_CACHE = {}, {}
+try:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "bus_timetables.json"), encoding="utf-8") as _f:
+        TIMETABLES = json.load(_f).get("routes", {})
+    print(f"🚌 [버스] 노선별 시간표 {len(TIMETABLES)}개 노선 불러옴 ({', '.join(TIMETABLES)})")
+except FileNotFoundError:
+    pass
+except Exception as _e:
+    print(f"⚠️ [버스] 노선별 시간표를 읽지 못했어요: {_e}")
+
+_tm = lambda x: int(x[:2]) * 60 + int(x[3:5])
+_hhmm = lambda m: f"{int(m) // 60 % 24:02d}:{int(m) % 60:02d}"
+
+
+def _ns(x):
+    return re.sub(r"\s+", "", str(x or ""))
+
+
+def match_stop_idx(key, names):
+    """시간표 칸 이름(key) → 노선 정류장 목록(names)에서 가장 알맞은 정류장 순번 하나.
+    짧은 마을 이름('화순', '서광')이 다른 정류장 이름의 괄호 안 글자에 걸리지 않게 괄호 밖 이름으로 맞추고,
+    ① 이름이 같거나 '○○리'·'○○리사무소' ② 환승정류장 ③ 그 이름으로 시작 ④ 그 이름이 들어 있음 순으로 고름 (같은 등급이면 앞 정류장)"""
+    k = _ns(key)
+    base = [re.sub(r"\[.*?\]|\(.*?\)", "", _ns(n)) for n in names]
+    full = [_ns(n) for n in names]
+    in_list = lambda i: re.search(r"\([^)]*,[^)]*" + re.escape(k) + r"|\([^)]*" + re.escape(k) + r"[^)]*,", full[i])
+    tiers = [lambda i: base[i] in (k, k + "리", k + "리사무소"),
+             lambda i: k in base[i] and "환승" in base[i],
+             lambda i: base[i].startswith(k),
+             lambda i: k in base[i],
+             lambda i: k in full[i] and not in_list(i)]     # '(운진항)'은 되고 '(대정,화순,일주서로)'의 화순은 안 됨
+    for only_board in (True, False):      # 내리기만 하는 정류장('하차전용')은 다른 데가 없을 때만
+        for t in tiers:
+            hit = [i for i in range(len(names)) if t(i) and (not only_board or "하차전용" not in full[i])]
+            if hit: return hit[0]
+    return None
+
+
+def _tt_dir(route):
+    """이 노선(TAGO 노선 하나 = 한 방향)에 맞는 시간표 방향. 출발지 이름으로 맞춤"""
+    tt = TIMETABLES.get(_norm_no(route.get("no")))
+    if not tt: return None, None
+    start = _ns(route.get("start"))
+    cands = [d for d in tt["dirs"] if _ns(d["from"]) in start]
+    return tt, (max(cands, key=lambda d: len(d["from"])) if cands else None)
+
+
+def _tt_matrix(route, d):
+    """정류장 순서마다 [버스 회차별 (시각(분), 시간표에 그대로 있는 값인지)] — 노선·방향별로 한 번만 계산"""
+    ck = (route.get("id"), d["from"])
+    if ck in _TT_CACHE: return _TT_CACHE[ck]
+    names = [s.get("name") or "" for s in route["stops"]]
+    keys = [None] * len(names)
+    pos = 0                                   # 시간표 칸은 노선 순서대로라서, 앞 칸이 맞은 곳 뒤에서만 찾음
+    for k in d["stops"]:                      # 같은 정류장을 두 번 지나는 순환 노선은 '위미리@2'처럼 적어 둠
+        i = match_stop_idx(re.sub(r"@\d+$", "", k), names[pos:])
+        if i is not None and keys[pos + i] is None:
+            keys[pos + i] = k; pos += i + 1
+    n_trips = len(next(iter(d["stops"].values())))
+    mat = [[(None, False)] * n_trips for _ in route["stops"]]
+    for k in range(n_trips):
+        known, last = [], -1
+        for i, key in enumerate(keys):
+            v = d["stops"][key][k] if key else None
+            if v and _tm(v) >= last:              # 시각이 거꾸로 가는 값(순환 노선의 마지막 '공항' 등)은 빼기
+                known.append((i, _tm(v))); last = _tm(v)
+        for i in range(len(keys)):
+            before = [x for x in known if x[0] <= i]
+            after = [x for x in known if x[0] >= i]
+            if not before or not after: continue  # 이 회차가 지나지 않는 구간
+            (i0, t0), (i1, t1) = before[-1], after[0]
+            mat[i][k] = (t0 if i0 == i1 else t0 + (t1 - t0) * (i - i0) / (i1 - i0), i0 == i1 == i)
+    _TT_CACHE[ck] = mat
+    return mat
+
+
+def _runs_today(tt):
+    from datetime import datetime, timezone, timedelta
+    if tt.get("days") == "weekday":               # 토·일 운행 안 함 (공휴일은 날짜 자료가 없어 안내 글로만)
+        return datetime.now(timezone(timedelta(hours=9))).weekday() < 5
+    return True
+
+
+def board_sched(route, a, b=None, after_min=0.0):
+    """시간표가 있는 노선: a 번째 정류장에서 (지금 + after_min분 뒤부터) 탈 수 있는 버스 시각, b 번째 정류장 도착 시각.
+    시간표가 없거나 이 방향·정류장이 시간표 구간 밖이면 None"""
+    tt, d = _tt_dir(route)
+    if not d: return None
+    mat = _tt_matrix(route, d)
+    notes = d.get("trip_notes") or []
+    trips = []
+    for k, (ta, exact) in enumerate(mat[a]):
+        if ta is None: continue
+        tb = mat[b][k][0] if b is not None else None
+        trips.append({"dep": ta, "arr": tb, "exact": exact, "note": notes[k] if k < len(notes) else ""})
+    if not trips: return None
+    trips.sort(key=lambda t: t["dep"])
+    today = _runs_today(tt)
+    now = _now_kst_min() + after_min
+    nxt = [t for t in trips if t["dep"] >= now - 1] if today else []
+    first = nxt[0] if nxt else None
+    return {"as_of": d.get("as_of") or tt.get("as_of"), "note": tt.get("note"), "operator": tt.get("operator"),
+            "weekday_only": tt.get("days") == "weekday", "runs_today": today, "exact": all(t["exact"] for t in trips),
+            "times": [_hhmm(round(t["dep"])) + (f"({t['note']})" if t["note"] else "") for t in trips],
+            "next": [_hhmm(round(t["dep"])) for t in nxt],
+            "wait_min": max(0, int(round(first["dep"] - now))) if first else None,
+            "ride_min": int(round(first["arr"] - first["dep"])) if first and first["arr"] is not None and first["arr"] > first["dep"] else None,
+            "trips_per_day": len(trips)}
+
+
 def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
     """출발지 → (걸어서) 탈 정류장 → 버스 → 내릴 정류장 → (걸어서) 목적지. 환승 없는 경우만.
     route_no 를 주면 그 번호 버스만 봄. 반환: 좋은 순서대로 안을 최대 max_options개"""
@@ -354,18 +468,27 @@ def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
                 r = BUS["routes"][ri]
                 if want and _norm_no(r["no"]) != want: continue
                 if _no_board(r["stops"][pa]): continue
+                has_tt = _norm_no(r["no"]) in TIMETABLES
                 for pb, s2 in enumerate(r["stops"][pa + 1:], pa + 1):
                     w2 = e_walk.get(s2["id"])
                     if w2 is None or _no_alight(s2): continue
                     ride = _ride_m(r, pa, pb)
                     # 걷는 시간(분속 67m) + 타고 가는 시간(버스 종류별 속도) + 기다림(배차 간격의 절반)
                     wait, _ = _wait_min(r)
-                    cost = (w1 + w2) / 67.0 + ride / (_speed_kmh(r, ride, pb - pa) * 1000 / 60) + wait
-                    rank = cost + (OFF_HOURS_PENALTY_MIN if off_hours(r["no"]) else 0)
+                    ride_t = ride / (_speed_kmh(r, ride, pb - pa) * 1000 / 60)
+                    off = off_hours(r["no"])
+                    bs = board_sched(r, pa, pb, after_min=w1 / 67.0) if has_tt else None
+                    if bs:      # 시간표가 있으면 다음 버스까지 실제로 기다리는 시간과 시간표상 타는 시간
+                        off = bs["wait_min"] is None
+                        if not off: wait = bs["wait_min"]
+                        if bs["ride_min"]: ride_t = bs["ride_min"]
+                    cost = (w1 + w2) / 67.0 + ride_t + wait
+                    rank = cost + (OFF_HOURS_PENALTY_MIN if off else 0)
                     key = r["no"]
                     if key not in best or rank < best[key]["rank"]:
                         best[key] = {"cost": cost, "rank": rank, "route": r, "board": r["stops"][pa], "alight": s2,
-                                     "n_stops": pb - pa, "walk1_m": int(w1), "walk2_m": int(w2), "ride_m": int(ride)}
+                                     "n_stops": pb - pa, "walk1_m": int(w1), "walk2_m": int(w2), "ride_m": int(ride),
+                                     "_bs": bs, "_off": off, "_wait": wait}
         if best: break
     opts = sorted(best.values(), key=lambda o: o["rank"])[:max_options]
     for o in opts:
@@ -374,7 +497,15 @@ def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
         o["ride_min_range"] = [max(1, int(round(m * RIDE_RANGE[0]))), max(1, int(round(m * RIDE_RANGE[1])))]
         o["wait_min"], o["interval_text"] = _wait_min(o["route"])
         o["kind"] = kind_of(o["route"]["no"])
-        o["off_hours"] = off_hours(o["route"]["no"])
+        o["off_hours"] = o.pop("_off")
+        bs = o.pop("_bs"); wt = o.pop("_wait")
+        if bs:
+            o["timetable"] = bs
+            o["wait_min"] = wt
+            o["interval_text"] = f"하루 {bs['trips_per_day']}회"
+            if bs["ride_min"]:
+                o["ride_min"] = bs["ride_min"]
+                o["ride_min_range"] = [bs["ride_min"], int(round(bs["ride_min"] * 1.15)) + 1]
         if o["kind"] not in ("급행", "공항리무진") and o["ride_m"] / max(o["n_stops"], 1) >= 2000:
             o["kind"] = None          # 띄엄띄엄 서는데 종류를 모르는 버스는 번호로 단정하지 않음 (안내책자에 있으면 그 값)
     return opts
@@ -395,19 +526,30 @@ TRANSFER_WALK_M = 300          # 갈아탈 때 걸어서 옮겨 갈 수 있는 �
 TRANSFER_PENALTY_MIN = 5       # 갈아타기 자체의 불편(내리고 다시 타기)을 시간으로 어림
 
 
-def _leg(route, a, b, walk_before, walk_after):
-    """노선 route 를 a 번째 정류장에서 타서 b 번째에서 내리는 한 구간 (plan() 결과와 같은 모양)"""
+def _leg(route, a, b, walk_before, walk_after, start_after_min=0.0):
+    """노선 route 를 a 번째 정류장에서 타서 b 번째에서 내리는 한 구간 (plan() 결과와 같은 모양).
+    start_after_min: 지금부터 이 구간의 출발 정류장으로 걸어가기 시작할 때까지 걸리는 시간 (갈아탈 때 두 번째 버스용)"""
     ride = _ride_m(route, a, b)
     m = ride / (_speed_kmh(route, ride, b - a) * 1000 / 60)
+    rng = [max(1, int(round(m * RIDE_RANGE[0]))), max(1, int(round(m * RIDE_RANGE[1])))]
     wait, iv = _wait_min(route)
+    off = off_hours(route["no"])
+    bs = board_sched(route, a, b, after_min=start_after_min + walk_before / 67.0) if _norm_no(route["no"]) in TIMETABLES else None
+    if bs:
+        off = bs["wait_min"] is None
+        if not off: wait = bs["wait_min"]
+        iv = f"하루 {bs['trips_per_day']}회"
+        if bs["ride_min"]:
+            m = bs["ride_min"]; rng = [m, int(round(m * 1.15)) + 1]
     kind = kind_of(route["no"])
     if kind not in ("급행", "공항리무진") and ride / max(b - a, 1) >= 2000: kind = None
-    return {"route": route, "board": route["stops"][a], "alight": route["stops"][b], "n_stops": b - a,
-            "ride_m": int(ride), "ride_min": max(1, int(round(m))),
-            "ride_min_range": [max(1, int(round(m * RIDE_RANGE[0]))), max(1, int(round(m * RIDE_RANGE[1])))],
-            "wait_min": wait, "interval_text": iv, "kind": kind, "off_hours": off_hours(route["no"]),
-            "walk1_m": int(walk_before), "walk2_m": int(walk_after),
-            "cost": walk_before / 67.0 + m + wait + walk_after / 67.0}
+    out = {"route": route, "board": route["stops"][a], "alight": route["stops"][b], "n_stops": b - a,
+           "ride_m": int(ride), "ride_min": max(1, int(round(m))), "ride_min_range": rng,
+           "wait_min": wait, "interval_text": iv, "kind": kind, "off_hours": off,
+           "walk1_m": int(walk_before), "walk2_m": int(walk_after),
+           "cost": walk_before / 67.0 + m + wait + walk_after / 67.0}
+    if bs: out["timetable"] = bs
+    return out
 
 
 def plan_transfer(s_lat, s_lng, e_lat, e_lng, max_options=3):
@@ -451,7 +593,7 @@ def plan_transfer(s_lat, s_lng, e_lat, e_lng, max_options=3):
         cands = []
         for approx, ri1, pa1, pb1, w1, ri2, pa2, pb2, w2, xw in sorted(best.values(), key=lambda x: x[0])[:40]:
             l1 = _leg(routes[ri1], pa1, pb1, w1, 0)
-            l2 = _leg(routes[ri2], pa2, pb2, xw, w2)
+            l2 = _leg(routes[ri2], pa2, pb2, xw, w2, start_after_min=w1 / 67.0 + l1["wait_min"] + l1["ride_min"])
             cost = l1["cost"] + l2["cost"] + TRANSFER_PENALTY_MIN
             rank = cost + OFF_HOURS_PENALTY_MIN * (l1["off_hours"] + l2["off_hours"])
             cands.append({"cost": cost, "rank": rank, "legs": [l1, l2], "xfer_walk_m": int(xw)})
@@ -661,6 +803,14 @@ def route_stats(route_no):
     for k in ("first", "last", "interval"):          # 노선현황 파일에 없는 값은 안내책자 값으로
         if sc.get(k) and not out.get(k): out[k] = sc[k]
     if sc: out["schedule_as_of"] = SCHEDULE_AS_OF
+    tt = TIMETABLES.get(no)
+    if tt:          # 노선별 시간표가 있으면 첫차·막차는 그것으로 (각 방향 출발지 기준)
+        deps = [t for d in tt["dirs"] for t in (next(iter(d["stops"].values())) or []) if t]
+        if deps:
+            out["first"], out["last"] = min(deps), max(deps)
+            out["schedule_as_of"] = max((d.get("as_of") or tt.get("as_of") or "") for d in tt["dirs"]) or tt.get("as_of")
+            out["timetable"] = True
+            if tt.get("note"): out["note"] = tt["note"]
     return out
 
 

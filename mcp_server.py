@@ -294,13 +294,39 @@ def _dir_text(b):
     return f"{d} 방향"
 
 
+def _asof_label(a):
+    """'2024-03' → '2024.3', '2026-03-13' → '2026.3.13'"""
+    try: return ".".join(str(int(x)) for x in str(a).split("-"))
+    except ValueError: return str(a)
+
+
+def _tt_line(l):
+    """[2026-11-02] 노선별 시간표가 있는 버스: 이 정류장 출발 시각과 다음 버스"""
+    tt = l.get("timetable")
+    if not tt: return ""
+    src = f"{_asof_label(tt.get('as_of'))} 시행 시간표" + ("" if tt.get("exact") else ", 시간표에 없는 정류장은 앞뒤 시각으로 어림")
+    times = tt.get("times") or []
+    if len(times) > 8:      # 자주 다니는 노선은 다음 버스 몇 개만
+        line = f"   🗓️ 이 정류장 다음 버스({src}): {', '.join((tt.get('next') or [])[:6]) or '없음'} (하루 {len(times)}회)"
+    else:
+        line = f"   🗓️ 이 정류장 출발 시각({src}): {', '.join(times)}"
+    if tt.get("next"): line += f" → 다음 버스 {tt['next'][0]}" if len(times) <= 8 else ""
+    elif not tt.get("runs_today"): line += " → 오늘(토·일)은 운행 안 함"
+    else: line += " → 오늘은 더 없어요"
+    extras = [tt.get("note"), "공휴일·방학 운행은 시간표 비고 확인" if tt.get("weekday_only") else None,
+              f"문의 {tt['operator']}" if tt.get("operator") else None]
+    extras = [x for x in extras if x]
+    return line + (f" ({', '.join(extras)})" if extras else "") + "\n"
+
+
 def _bus_leg_line(label, l):
     rng = l.get("ride_min_range")
     lm = lambda s: f"({s['landmark']})" if s.get("landmark") else ""
     return (f"🚍 {label} {l['route_no']}번 {_bus_kind(l)}버스 ({_dir_text(l)}) — '{l['board_stop']['name']}'{lm(l['board_stop'])}에서 타서 "
             f"{l['n_stops']}정류장 뒤 '{l['alight_stop']['name']}'{lm(l['alight_stop'])}에서 내리기 "
             f"(약 {l['ride_m']/1000:.1f}km, " + (f"약 {rng[0]}~{rng[1]}분" if rng else f"{l['ride_min']}분") + ")\n"
-            + ("   ⚠️ 지금은 이 버스가 다니는 시간(첫차~막차)이 아닐 수 있어요 (2024.3 노선 안내책자 기준). 택시 등 다른 방법도 함께 알려 주세요\n" if l.get("off_hours") else ""))
+            + ("   ⚠️ 지금은 이 버스가 다니는 시간(첫차~막차)이 아닐 수 있어요 (시간표 기준). 택시 등 다른 방법도 함께 알려 주세요\n" if l.get("off_hours") else "")
+            + _tt_line(l))
 
 
 def _bus_transfer_text(res, walk_line, took):
@@ -368,9 +394,11 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
             iv = str(stats["interval"])
             parts.append(f"{iv.replace('1일', '하루 ')} 운행" if "회" in iv else f"배차간격 {iv}분")
         elif live.get("interval_min"): parts.append(f"배차간격 평일 {live['interval_min']}분")
-        first, last = live.get("first") or stats.get("first"), live.get("last") or stats.get("last")
+        # 첫차·막차: 노선별 시간표가 있으면 그것, 없으면 실시간 노선정보(TAGO), 그것도 없으면 노선 안내책자(2024.3)
+        from_stats = stats.get("timetable") or (not live.get("first") and not live.get("last"))
+        first, last = (stats.get("first"), stats.get("last")) if stats.get("timetable") else (live.get("first") or stats.get("first"), live.get("last") or stats.get("last"))
         if first: parts.append(f"첫차 {first}")
-        if last: parts.append(f"막차 {last}" + ("(2024.3 노선 안내책자 기준)" if not live.get("first") and not live.get("last") else ""))
+        if last: parts.append(f"막차 {last}" + (f"({_asof_label(stats['schedule_as_of'])} 시간표 기준)" if from_stats and stats.get("schedule_as_of") else ""))
         if stats.get("lowfloor"): parts.append(f"저상버스 {stats['lowfloor']}대 운행(휠체어·유모차 타기 쉬움)")
         live_str = ("⏱️ " + ", ".join(parts) + "\n") if parts else ""
 
@@ -407,7 +435,8 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
                + (f"({b['alight_stop']['landmark']})" if b['alight_stop'].get('landmark') else "") +
                f"에서 내리기 (약 {b['ride_m']/1000:.1f}km, " + (f"약 {b['ride_min_range'][0]}~{b['ride_min_range'][1]}분" if b.get('ride_min_range') else f"{b['ride_min']}분") + ")\n"
                + arr_str
-               + ("   ⚠️ 지금은 이 버스가 다니는 시간(첫차~막차)이 아닐 수 있어요 (2024.3 노선 안내책자 기준). 택시 등 다른 방법도 함께 알려 주세요\n" if b.get("off_hours") else "")
+               + ("   ⚠️ 지금은 이 버스가 다니는 시간(첫차~막차)이 아닐 수 있어요 (시간표 기준). 택시 등 다른 방법도 함께 알려 주세요\n" if b.get("off_hours") else "")
+               + _tt_line(b)
                + (live_str and "   " + live_str)
                + walk_line("③ 내려서 목적지까지", res.get("walk_from_stop")))
         if res.get("other_options"):

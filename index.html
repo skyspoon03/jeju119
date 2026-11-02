@@ -1167,10 +1167,21 @@
     const rideTxt = o.ride_min_range ? L(`약 ${o.ride_min_range[0]}~${o.ride_min_range[1]}분`, `约 ${o.ride_min_range[0]}~${o.ride_min_range[1]} 分钟`)
                                      : L(`약 ${o.ride_min}분`, `约 ${o.ride_min} 分钟`);
     // 첫차·막차: 실시간(TAGO)이 없으면 노선 안내책자(2024.3) 값
-    const st = o.stats || {}, fst = lv.first || st.first, lst = lv.last || st.last, fromBook = !lv.first && !lv.last && (st.first || st.last);
+    const st = o.stats || {}, tt = o.timetable;
+    const fst = st.timetable ? st.first : lv.first || st.first, lst = st.timetable ? st.last : lv.last || st.last;
+    const fromBook = (st.timetable || (!lv.first && !lv.last)) && (st.first || st.last) && st.schedule_as_of;
+    const asOf = a => String(a || '').split('-').map(x => +x).join('.');
+    // [2026-11-02] 노선별 시간표가 있는 버스: 이 정류장 출발 시각, 다음 버스
+    const ttTxt = !tt ? '' : (tt.times.length > 8
+        ? L(`이 정류장 다음 버스 ${(tt.next || []).slice(0, 5).join(', ') || '오늘은 없음'}`, `本站下一班 ${(tt.next || []).slice(0, 5).join(', ') || '今天没有了'}`)
+        : L(`이 정류장 출발 ${tt.times.join(', ')}`, `本站发车 ${tt.times.join(', ')}`) + ' → ' +
+          (tt.next && tt.next.length ? L(`다음 버스 ${tt.next[0]}`, `下一班 ${tt.next[0]}`)
+                                     : tt.runs_today ? L('오늘은 더 없어요', '今天没有了') : L('오늘(주말) 운행 안 함', '今天（周末）不运行')))
+        + L(` (${asOf(tt.as_of)} 시간표${tt.exact ? '' : ', 어림'})`, `（${asOf(tt.as_of)}时刻表${tt.exact ? '' : '，估算'}）`);
+    const ttNote = tt && tt.weekday_only ? L('토·공휴일 운행 안 함', '周六、公休日停运') : '';
     return [o.off_hours && L('⚠️ 지금은 운행 시간(첫차~막차)이 아닐 수 있어요', '⚠️ 现在可能不在运营时间（首班~末班）'),
-            busDir(o), btype, L(`${o.n_stops}정거장`, `坐 ${o.n_stops} 站`) + ' · ' + rideTxt,
-            fst && L(`첫차 ${fst}`, `首班 ${fst}`), lst && L(`막차 ${lst}`, `末班 ${lst}`) + (fromBook ? L('(2024.3 노선도 기준)', '（2024年3月时刻表）') : ''), ivTxt,
+            ttTxt, ttNote, busDir(o), btype, L(`${o.n_stops}정거장`, `坐 ${o.n_stops} 站`) + ' · ' + rideTxt,
+            fst && L(`첫차 ${fst}`, `首班 ${fst}`), lst && L(`막차 ${lst}`, `末班 ${lst}`) + (fromBook ? L(`(${asOf(st.schedule_as_of)} 시간표 기준)`, `（${asOf(st.schedule_as_of)}时刻表）`) : ''), ivTxt,
             o.wait_min ? L(`기다리는 시간 평균 약 ${o.wait_min}분`, `平均等车约 ${o.wait_min} 分钟`) : ''].filter(Boolean);
   }
   // 중국어 화면: 정류장 표지판과 맞춰 보게 한국어 이름을 크게, 그 아래 중국어 이름 (제주도 정류장 번역 자료)

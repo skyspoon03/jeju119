@@ -2514,7 +2514,8 @@ def _bus_option_brief(o):
             "ride_min_range": o.get("ride_min_range"), "wait_min": o.get("wait_min"), "interval_text": o.get("interval_text"),
             "walk_to_stop_m": o["walk1_m"], "walk_from_stop_m": o["walk2_m"],
             "total_min_est": int(round(o["cost"])), "stats": bus.route_stats(o["route"]["no"]),
-            "off_hours": bool(o.get("off_hours"))}     # [2026-11-02] 지금이 첫차~막차 밖이면 True (2024.3 안내책자 기준)
+            "off_hours": bool(o.get("off_hours")),
+            "timetable": o.get("timetable")}     # [2026-11-02] 노선별 시간표가 있으면: 이 정류장 출발 시각·다음 버스     # [2026-11-02] 지금이 첫차~막차 밖이면 True (2024.3 안내책자 기준)
 
 
 def _bus_live(route_id):
