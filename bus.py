@@ -23,7 +23,7 @@ SNAPSHOT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data",
 RETRY_MIN = 30          # 못 받았으면 이 시간(분)마다 다시 시도 (서버를 다시 켜지 않아도 돌아오게)
 # [수정 2026-10-30] 버스 종류마다 속도를 다르게 (예전엔 전부 20km/h 라 급행이 너무 오래 걸리게 나왔음. 공항→성산 111번이 155분)
 #  정류장 정차 포함 평균 속도의 어림값. 실제 운행 기록으로 맞춘 값이 아니라서 화면엔 '약 ○~○분' 범위로 보여 줌
-BUS_SPEED_KMH = {"급행": 32.0, "간선": 22.0, "지선": 18.0, "관광지순환": 18.0}
+BUS_SPEED_KMH = {"급행": 32.0, "공항리무진": 32.0, "간선": 22.0, "지선": 18.0, "관광지순환": 18.0}
 BUS_SPEED_DEFAULT = 20.0
 RIDE_RANGE = (0.8, 1.3)       # 어림값 범위 (빠르면 0.8배, 막히면 1.3배)
 WAIT_DEFAULT_MIN = 10         # 배차 간격을 모를 때 기다리는 시간(대략)
@@ -278,6 +278,8 @@ def kind_of(route_no):
     no = _norm_no(route_no)
     official = (ROUTE_STATS.get(no) or {}).get("type")
     if official in ("간선", "지선", "급행"): return official
+    booklet = (SCHEDULE.get(no) or {}).get("kind")          # 버스노선 안내책자의 구분 (공항리무진 등)
+    if booklet: return booklet
     head = re.match(r"\d+", no)
     if not head: return None
     h = head.group(0)
@@ -298,7 +300,7 @@ def _wait_min(route):
     하루 몇 번 안 다니는 버스가 '가장 빠른 버스'로 먼저 추천되지 않게 하려는 것"""
     import re
     st = ROUTE_STATS.get(_norm_no(route.get("no"))) or {}
-    iv = str(st.get("interval") or "").strip()
+    iv = str(st.get("interval") or (SCHEDULE.get(_norm_no(route.get("no"))) or {}).get("interval") or "").strip()
     if iv and "회" not in iv:                       # 예: "25~60" (분)
         nums = [int(x) for x in re.findall(r"\d+", iv)]
         avg = sum(nums) / len(nums) if nums else None
@@ -309,6 +311,28 @@ def _wait_min(route):
         if runs: iv = f"하루 {runs}회"
     if not avg: return WAIT_DEFAULT_MIN, None
     return int(round(min(max(avg / 2, 3), 60))), iv
+
+
+OFF_HOURS_PENALTY_MIN = 600     # 지금 운행 시간이 아닌 노선은 맨 뒤로 (다른 방법이 없을 때만 보이게)
+
+
+def _now_kst_min():
+    from datetime import datetime, timezone, timedelta
+    t = datetime.now(timezone(timedelta(hours=9)))
+    return t.hour * 60 + t.minute
+
+
+def off_hours(route_no, now_min=None):
+    """안내책자의 첫차·막차로 볼 때 지금 이 노선이 안 다닐 시간이면 True (둘 다 알 때만 판단).
+    첫차·막차는 출발지 기준이라, 막차 뒤 60분까지는 중간 정류장을 지나갈 수 있다고 봄"""
+    sc = SCHEDULE.get(_norm_no(route_no)) or {}
+    f, l = sc.get("first"), sc.get("last")
+    if not f or not l: return False
+    tm = lambda x: int(x[:2]) * 60 + int(x[3:5])
+    f, l = tm(f), tm(l)
+    if l < f: l += 1440                           # 자정을 넘기는 심야버스
+    n = _now_kst_min() if now_min is None else now_min
+    return not any(f - 10 <= x <= l + 60 for x in (n, n + 1440))
 
 
 def _norm_no(x):
@@ -337,20 +361,22 @@ def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
                     # 걷는 시간(분속 67m) + 타고 가는 시간(버스 종류별 속도) + 기다림(배차 간격의 절반)
                     wait, _ = _wait_min(r)
                     cost = (w1 + w2) / 67.0 + ride / (_speed_kmh(r, ride, pb - pa) * 1000 / 60) + wait
+                    rank = cost + (OFF_HOURS_PENALTY_MIN if off_hours(r["no"]) else 0)
                     key = r["no"]
-                    if key not in best or cost < best[key]["cost"]:
-                        best[key] = {"cost": cost, "route": r, "board": r["stops"][pa], "alight": s2,
+                    if key not in best or rank < best[key]["rank"]:
+                        best[key] = {"cost": cost, "rank": rank, "route": r, "board": r["stops"][pa], "alight": s2,
                                      "n_stops": pb - pa, "walk1_m": int(w1), "walk2_m": int(w2), "ride_m": int(ride)}
         if best: break
-    opts = sorted(best.values(), key=lambda o: o["cost"])[:max_options]
+    opts = sorted(best.values(), key=lambda o: o["rank"])[:max_options]
     for o in opts:
         m = o["ride_m"] / (_speed_kmh(o["route"], o["ride_m"], o["n_stops"]) * 1000 / 60)
         o["ride_min"] = max(1, int(round(m)))
         o["ride_min_range"] = [max(1, int(round(m * RIDE_RANGE[0]))), max(1, int(round(m * RIDE_RANGE[1])))]
         o["wait_min"], o["interval_text"] = _wait_min(o["route"])
         o["kind"] = kind_of(o["route"]["no"])
-        if o["kind"] != "급행" and o["ride_m"] / max(o["n_stops"], 1) >= 2000:
-            o["kind"] = None          # 띄엄띄엄 서는 버스(공항 리무진 등)는 번호로 종류를 단정하지 않음
+        o["off_hours"] = off_hours(o["route"]["no"])
+        if o["kind"] not in ("급행", "공항리무진") and o["ride_m"] / max(o["n_stops"], 1) >= 2000:
+            o["kind"] = None          # 띄엄띄엄 서는데 종류를 모르는 버스는 번호로 단정하지 않음 (안내책자에 있으면 그 값)
     return opts
 
 
@@ -375,11 +401,11 @@ def _leg(route, a, b, walk_before, walk_after):
     m = ride / (_speed_kmh(route, ride, b - a) * 1000 / 60)
     wait, iv = _wait_min(route)
     kind = kind_of(route["no"])
-    if kind != "급행" and ride / max(b - a, 1) >= 2000: kind = None
+    if kind not in ("급행", "공항리무진") and ride / max(b - a, 1) >= 2000: kind = None
     return {"route": route, "board": route["stops"][a], "alight": route["stops"][b], "n_stops": b - a,
             "ride_m": int(ride), "ride_min": max(1, int(round(m))),
             "ride_min_range": [max(1, int(round(m * RIDE_RANGE[0]))), max(1, int(round(m * RIDE_RANGE[1])))],
-            "wait_min": wait, "interval_text": iv, "kind": kind,
+            "wait_min": wait, "interval_text": iv, "kind": kind, "off_hours": off_hours(route["no"]),
             "walk1_m": int(walk_before), "walk2_m": int(walk_after),
             "cost": walk_before / 67.0 + m + wait + walk_after / 67.0}
 
@@ -427,8 +453,9 @@ def plan_transfer(s_lat, s_lng, e_lat, e_lng, max_options=3):
             l1 = _leg(routes[ri1], pa1, pb1, w1, 0)
             l2 = _leg(routes[ri2], pa2, pb2, xw, w2)
             cost = l1["cost"] + l2["cost"] + TRANSFER_PENALTY_MIN
-            cands.append({"cost": cost, "legs": [l1, l2], "xfer_walk_m": int(xw)})
-        cands.sort(key=lambda c: c["cost"])
+            rank = cost + OFF_HOURS_PENALTY_MIN * (l1["off_hours"] + l2["off_hours"])
+            cands.append({"cost": cost, "rank": rank, "legs": [l1, l2], "xfer_walk_m": int(xw)})
+        cands.sort(key=lambda c: c["rank"])
         out, seen = [], set()
         for c in cands:              # 같은 첫 버스·같은 갈아타는 곳만 다른 후보는 하나만
             k = (c["legs"][0]["route"]["no"], c["legs"][1]["route"]["no"])
@@ -562,6 +589,21 @@ def _load_csv_stats():
         print(f"🚌 [버스] 노선현황 {len(ROUTE_STATS)}개, 저상버스 노선 {len(LOWFLOOR)}개 불러옴 (공공데이터 파일)")
 
 
+# [2026-11-02] 노선별 첫차·막차·배차간격·구분 (제주특별자치도 버스노선 안내책자 2024-03-04 판에서 옮김)
+#  노선현황 파일(제주시 65개 노선)에 없는 급행·서귀포·읍면 노선의 기다리는 시간과 첫차·막차를 채우는 데 씀.
+#  2024년 3월 기준이라 그 뒤 바뀐 노선은 다를 수 있음 → 실시간 정보(TAGO)가 있으면 그것을 먼저 씀
+SCHEDULE, SCHEDULE_AS_OF = {}, None
+try:
+    with open(os.path.join(DATA_DIR, "bus_route_schedule.json"), encoding="utf-8") as _f:
+        _sj = json.load(_f)
+    SCHEDULE, SCHEDULE_AS_OF = _sj.get("routes", {}), _sj.get("as_of")
+    print(f"🚌 [버스] 노선 안내책자 시간표 {len(SCHEDULE)}개 노선 불러옴 ({SCHEDULE_AS_OF} 기준)")
+except FileNotFoundError:
+    pass
+except Exception as _e:
+    print(f"⚠️ [버스] 노선 안내책자 시간표를 읽지 못했어요: {_e}")
+
+
 # [2026-10-30] 정류장 이름 번역 (제주특별자치도_버스정류장외국어번역정보_20240905, 이용허락범위 제한 없음)
 #  정류장번호(TAGO ID 의 숫자 부분) → 중국어·영어 이름. 중국어·영어로 적은 정류장 이름 → 한국어 이름 찾기에도 씀
 STOP_I18N, FOREIGN_TO_KO = {}, {}
@@ -615,6 +657,10 @@ def route_stats(route_no):
     no = _norm_no(route_no)
     out = dict(ROUTE_STATS.get(no) or {})
     if no in LOWFLOOR: out["lowfloor"] = LOWFLOOR[no]
+    sc = SCHEDULE.get(no) or {}
+    for k in ("first", "last", "interval"):          # 노선현황 파일에 없는 값은 안내책자 값으로
+        if sc.get(k) and not out.get(k): out[k] = sc[k]
+    if sc: out["schedule_as_of"] = SCHEDULE_AS_OF
     return out
 
 

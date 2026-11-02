@@ -2513,7 +2513,8 @@ def _bus_option_brief(o):
             "n_stops": o["n_stops"], "ride_m": o["ride_m"], "ride_min": o["ride_min"],
             "ride_min_range": o.get("ride_min_range"), "wait_min": o.get("wait_min"), "interval_text": o.get("interval_text"),
             "walk_to_stop_m": o["walk1_m"], "walk_from_stop_m": o["walk2_m"],
-            "total_min_est": int(round(o["cost"])), "stats": bus.route_stats(o["route"]["no"])}
+            "total_min_est": int(round(o["cost"])), "stats": bus.route_stats(o["route"]["no"]),
+            "off_hours": bool(o.get("off_hours"))}     # [2026-11-02] 지금이 첫차~막차 밖이면 True (2024.3 안내책자 기준)
 
 
 def _bus_live(route_id):
@@ -2598,9 +2599,10 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
         opts = bus.plan(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"], route_no=route_no)
         # [2026-10-30] 한 번에 가는 버스가 없으면 한 번 갈아타는 길 (번호를 정해 준 경우는 그 버스만)
         xfers = [] if route_no else bus.plan_transfer(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"])
-        if not opts and xfers:
+        # [2026-11-02] 바로 가는 버스가 지금 운행 시간이 아니고(안내책자 첫차·막차 기준) 갈아타는 길은 다니면 그쪽을 먼저
+        if xfers and (not opts or (opts[0].get("off_hours") and xfers[0]["rank"] < opts[0]["rank"])):
             return _bus_transfer_result(request, s_info, e_info, xfers, purpose, t0)
-        faster_xfer = [x for x in xfers if opts and x["cost"] + 20 < opts[0]["cost"]][:2]   # 갈아타면 20분 넘게 빠를 때만 같이 알려 줌
+        faster_xfer = [x for x in xfers if opts and x["rank"] + 20 < opts[0]["rank"]][:2]   # 갈아타면 20분 넘게 빠를 때만 같이 알려 줌
         if not opts:
             msg = (f"{route_no}번 버스로 갈아타지 않고 가는 방법을 찾지 못했어요." if route_no else
                    "출발지와 목적지 근처(약 900m 안)를 함께 지나는 버스를 찾지 못했어요. 갈아타야 하는 거리일 수 있어요.")

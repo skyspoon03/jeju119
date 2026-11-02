@@ -1119,7 +1119,7 @@
   //  처음 온 관광객이 정류장에서 헤매지 않게: 어느 정류장(어느 쪽)에서, 몇 번을, 어느 방향으로, 몇 정거장, 어디서 내리는지
   //  + 기사님·주변 사람에게 보여 줄 한국어 카드
   const SIDE_ZH = { '동': '东侧', '서': '西侧', '남': '南侧', '북': '北侧' };
-  const BUS_TYPE_ZH = { '지선버스': '支线公交', '간선버스': '干线公交', '급행버스': '急行公交', '관광지순환버스': '景点循环巴士', '공항버스': '机场巴士', '리무진버스': '机场大巴' };
+  const BUS_TYPE_ZH = { '지선버스': '支线公交', '간선버스': '干线公交', '급행버스': '急行公交', '관광지순환버스': '景点循环巴士', '공항버스': '机场巴士', '리무진버스': '机场大巴', '공항리무진버스': '机场大巴', '심야버스': '深夜公交' };
   const landmark = t => String(t || '').replace(/\s*\([^)]{15,}\)\s*$/, '');   // 자료에 붙은 긴 메모(괄호) 빼기
   const stopBase = n => String(n || '').replace(/\s*\[(동|서|남|북)\]\s*$/, '');
   function stopSide(n) {
@@ -1166,8 +1166,11 @@
                                                                : L(`${o.interval_text}분마다`, `每 ${o.interval_text} 分钟一班`)) : '';
     const rideTxt = o.ride_min_range ? L(`약 ${o.ride_min_range[0]}~${o.ride_min_range[1]}분`, `约 ${o.ride_min_range[0]}~${o.ride_min_range[1]} 分钟`)
                                      : L(`약 ${o.ride_min}분`, `约 ${o.ride_min} 分钟`);
-    return [busDir(o), btype, L(`${o.n_stops}정거장`, `坐 ${o.n_stops} 站`) + ' · ' + rideTxt,
-            lv.first && L(`첫차 ${lv.first}`, `首班 ${lv.first}`), lv.last && L(`막차 ${lv.last}`, `末班 ${lv.last}`), ivTxt,
+    // 첫차·막차: 실시간(TAGO)이 없으면 노선 안내책자(2024.3) 값
+    const st = o.stats || {}, fst = lv.first || st.first, lst = lv.last || st.last, fromBook = !lv.first && !lv.last && (st.first || st.last);
+    return [o.off_hours && L('⚠️ 지금은 운행 시간(첫차~막차)이 아닐 수 있어요', '⚠️ 现在可能不在运营时间（首班~末班）'),
+            busDir(o), btype, L(`${o.n_stops}정거장`, `坐 ${o.n_stops} 站`) + ' · ' + rideTxt,
+            fst && L(`첫차 ${fst}`, `首班 ${fst}`), lst && L(`막차 ${lst}`, `末班 ${lst}`) + (fromBook ? L('(2024.3 노선도 기준)', '（2024年3月时刻表）') : ''), ivTxt,
             o.wait_min ? L(`기다리는 시간 평균 약 ${o.wait_min}분`, `平均等车约 ${o.wait_min} 分钟`) : ''].filter(Boolean);
   }
   // 중국어 화면: 정류장 표지판과 맞춰 보게 한국어 이름을 크게, 그 아래 중국어 이름 (제주도 정류장 번역 자료)
