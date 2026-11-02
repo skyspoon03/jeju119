@@ -2701,6 +2701,8 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
         for nm_, info_ in (("목적지", e_info), ("출발지", s_info)):
             if info_ and (info_.get("out_of_jeju") or not is_in_jeju(info_["lat"], info_["lng"])):
                 return {"success": False, "error": f"{nm_} '{info_.get('name')}'은(는) 제주 밖이라 버스 안내를 할 수 없어요. 제주 안의 장소를 알려 주세요."}
+        if route_no and route_no in bus.DISCONTINUED:
+            return {"success": False, "error": f"{route_no}번은 지금 운행을 멈춘 노선이에요 (시티투어 운행 중단). 다른 버스로 안내할게요 — 버스 번호 없이 다시 물어봐 주세요."}
         if route_no and route_no.replace("번", "").strip() not in {n.replace("번", "") for n in bus.route_numbers()}:
             return {"success": False, "error": f"제주 버스 노선에서 '{route_no}'번을 찾지 못했어요. 번호를 다시 확인해 주세요."}
 

@@ -319,6 +319,9 @@ def _wait_min(route):
     return int(round(min(max(avg / 2, 3), 60))), iv
 
 
+# [2026-11-02] 노선 자료(TAGO)에는 남아 있지만 운행을 멈춘 노선 (노선별 시간표에 '운행 중단'으로 나옴) → 안내하지 않음
+DISCONTINUED = {"1112", "1113"}
+
 OFF_HOURS_PENALTY_MIN = 600     # 지금 운행 시간이 아닌 노선은 맨 뒤로 (다른 방법이 없을 때만 보이게)
 
 
@@ -531,6 +534,7 @@ def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
             for ri, pa in BUS["at"].get(sid, []):
                 r = BUS["routes"][ri]
                 if want and _norm_no(r["no"]) != want: continue
+                if _norm_no(r["no"]) in DISCONTINUED: continue
                 if _no_board(r["stops"][pa]): continue
                 has_tt = _norm_no(r["no"]) in TIMETABLES
                 for pb, s2 in enumerate(r["stops"][pa + 1:], pa + 1):
@@ -628,7 +632,7 @@ def plan_transfer(s_lat, s_lng, e_lat, e_lng, max_options=3):
         second = {}            # 정류장ID → [(노선 인덱스, 탈 위치, 내릴 위치, 내려서 걷는 거리)]
         for eid, w2 in near_e:
             for ri, pb in BUS["at"].get(eid, []):
-                if _no_alight(routes[ri]["stops"][pb]): continue
+                if _no_alight(routes[ri]["stops"][pb]) or _norm_no(routes[ri]["no"]) in DISCONTINUED: continue
                 for pa in range(max(0, pb - 80), pb):
                     if _no_board(routes[ri]["stops"][pa]): continue
                     second.setdefault(routes[ri]["stops"][pa]["id"], []).append((ri, pa, pb, w2))
@@ -637,7 +641,7 @@ def plan_transfer(s_lat, s_lng, e_lat, e_lng, max_options=3):
         for sid, w1 in near_s:
             for ri1, pa1 in BUS["at"].get(sid, []):
                 r1 = routes[ri1]
-                if _no_board(r1["stops"][pa1]): continue
+                if _no_board(r1["stops"][pa1]) or _norm_no(r1["no"]) in DISCONTINUED: continue
                 for pb1 in range(pa1 + 1, min(len(r1["stops"]), pa1 + 81)):
                     t1 = r1["stops"][pb1]
                     if _no_alight(t1): continue
