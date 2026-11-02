@@ -999,13 +999,42 @@ def _kakao_address_lookup(query):
                 return {"name": road or doc.get('address_name') or base, "lat": lat, "lng": lng}
     return None
 
+def _name_score(query, name):
+    """[2026-11-02] 검색 결과 이름이 입력한 말과 얼마나 맞는지 (4 같음 > 3 이름이 그 말로 끝남 > 1 그 말이 들어 있음 > 0).
+    카카오 검색은 '추자항'에 '신양항'(같은 항구 분류)을 먼저 주기도 해서, 이름이 맞는 곳('상추자항')을 먼저 고르려고 씀.
+    '제주공항렌트카'처럼 그 말로 '시작'하는 가게 이름은 낮게 봄 (3점 이상일 때만 카카오 순서보다 앞으로)"""
+    q, n = re.sub(r"\s+", "", str(query or "")), re.sub(r"\s+", "", str(name or ""))
+    if not q or not n: return 0
+    if n == q: return 4
+    if n.endswith(q): return 3
+    if q in n: return 1
+    return 0
+
+
+VILLAGE_PATTERN = re.compile(r"[가-힣]{1,5}(리|동|읍|면)$")     # 예초리, 하효동, 성산읍 같은 마을·동네 이름
+
+
 def _kakao_keyword_lookup(query):
     url = "https://dapi.kakao.com/v2/local/search/keyword.json"
     try:
-        res = _HTTP.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": f"제주 {query}"}, timeout=3).json()
+        res = _HTTP.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": f"제주 {query}", "size": 15}, timeout=3).json()
     except Exception:
         return None, None
     docs = res.get('documents') or []
+    jeju = [d for d in docs if is_in_jeju(float(d['y']), float(d['x']))]
+    if jeju:
+        # [2026-11-02] 이름이 가장 잘 맞는 곳 (같은 점수면 카카오가 준 순서). 이름이 하나도 안 맞고
+        #  마을 이름(○○리·○○동)이면, 그 마을 안 아무 관광지 대신 같은 이름 정류장이나 마을 주소로
+        best = max(jeju, key=lambda d: _name_score(query, d['place_name']))
+        if _name_score(query, best['place_name']) < 3: best = jeju[0]
+        if _name_score(query, best['place_name']) == 0:
+            q = str(query).strip()
+            stop = bus.stop_by_name(q)
+            if stop: return stop, None
+            if VILLAGE_PATTERN.fullmatch(re.sub(r"\s+", "", q)):
+                addr = _kakao_address_lookup(q)
+                if addr: return addr, None
+        return {"name": best['place_name'], "lat": float(best['y']), "lng": float(best['x'])}, None
     for doc in docs:
         lat, lng = float(doc['y']), float(doc['x'])
         if is_in_jeju(lat, lng):
@@ -1018,6 +1047,7 @@ def _kakao_keyword_lookup(query):
 def search_place_candidates(query: str, limit: int = 4):
     """[수정 2026-10-14 #17] 같은 이름의 다른 장소가 많아서, 후보를 여러 개 돌려줘 사용자에게 확인받을 수 있게 함"""
     out, seen = [], set()
+    query = _ko_place_query(query)          # [2026-11-02] 중국어 관광지·정류장 이름
     def add(name, address, category, lat, lng):
         key = (round(lat, 4), round(lng, 4))
         if key in seen or not is_in_jeju(lat, lng): return
@@ -1030,8 +1060,14 @@ def search_place_candidates(query: str, limit: int = 4):
         if hit: add(hit["name"], hit["name"], "주소", hit["lat"], hit["lng"])
     try:
         url = "https://dapi.kakao.com/v2/local/search/keyword.json"
-        res = _HTTP.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": f"제주 {query}", "size": 10}, timeout=3).json()
-        for d in res.get('documents') or []:
+        res = _HTTP.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": f"제주 {query}", "size": 15}, timeout=3).json()
+        docs = res.get('documents') or []
+        # [2026-11-02] 이름이 맞는 곳을 앞으로 (카카오가 준 순서는 같은 점수 안에서 유지)
+        docs = sorted(docs, key=lambda d: -(_name_score(query, d.get('place_name')) >= 3))
+        if docs and _name_score(query, docs[0].get('place_name')) == 0:
+            stop = bus.stop_by_name(query)          # 마을 이름이 정류장 이름과 같으면 그 정류장을 첫 후보로
+            if stop: add(stop["name"], "", "버스 정류장", stop["lat"], stop["lng"])
+        for d in docs:
             add(d.get('place_name'), d.get('road_address_name') or d.get('address_name'),
                 (d.get('category_name') or '').split('>')[-1].strip(), float(d['y']), float(d['x']))
     except Exception:
@@ -1061,16 +1097,37 @@ def _parse_xy(xy):
     except Exception:
         return None
 
+# [2026-11-02] 중국어로 적은 대표 관광지 이름 → 한국어 (화면 index.html 의 ZH_PLACES 와 같은 목록).
+#  카카오 검색은 중국어 이름을 못 찾아서, MCP·API 로 '东门市场' 같은 이름이 와도 찾을 수 있게 함
+ZH_PLACE_ALIAS = {
+    '济州国际机场': '제주국제공항', '济州机场': '제주국제공항', '济州市厅': '제주시청', '济州市外巴士客运站': '제주시외버스터미널',
+    '东门市场': '제주동문시장', '东门传统市场': '제주동문시장', '塔洞广场': '탑동광장', '龙头岩': '용두암', '三姓穴': '삼성혈',
+    '济州牧官衙': '제주목관아', '七星路': '칠성로', '莲洞': '연동', '老衡洞': '노형동', '道头洞彩虹海岸路': '도두동 무지개해안도로',
+    '梨湖测雨海水浴场': '이호테우해수욕장', '咸德海水浴场': '함덕해수욕장', '挟才海水浴场': '협재해수욕장', '月汀里海水浴场': '월정리해수욕장',
+    '涯月': '애월', '城山日出峰': '성산일출봉', '涉地可支': '섭지코지', '万丈窟': '만장굴', '汉拿树木园': '한라수목원',
+    '西归浦每日偶来市场': '서귀포매일올레시장', '天地渊瀑布': '천지연폭포', '正房瀑布': '정방폭포', '中文旅游区': '중문관광단지',
+}
+
+
+def _ko_place_query(query):
+    """한글이 없는 입력(중국어·영어)을 한국어 장소 이름으로 바꿀 수 있으면 바꿈 (대표 관광지 → 정류장 번역 순)"""
+    q = str(query or "").strip()
+    if not q or re.search(r"[가-힣]", q): return q
+    return ZH_PLACE_ALIAS.get(q) or bus.ko_from_foreign(q) or q
+
+
 def search_kakao_place(query: str):
     """[수정 2026-10-14 #3] 제주 안의 결과를 우선 고르고, 제주 밖 결과만 있으면 out_of_jeju 표시를 붙여 반환
     [수정 2026-10-14 #12] 예전엔 '장소 이름 검색'만 써서 도로명 주소(예: 서광로3길 26-2)를 못 찾았음.
     → 주소처럼 생긴 입력은 '주소 검색'을 먼저, 아니면 장소 검색 후 못 찾으면 주소 검색으로 한 번 더 찾음"""
     # [2026-10-30] 중국어·영어로 적은 정류장 이름(예: 济州国际机场（600路）)은 한국어 이름으로 바꿔서 찾음 (정류장 번역 자료)
     if query and not re.search(r"[가-힣]", str(query)):
-        hit = bus.stop_from_foreign(query)
-        if hit: return hit
-        ko = bus.ko_from_foreign(query)
-        if ko: query = ko
+        if str(query).strip() in ZH_PLACE_ALIAS:
+            query = ZH_PLACE_ALIAS[str(query).strip()]
+        else:
+            hit = bus.stop_from_foreign(query)
+            if hit: return hit
+            query = _ko_place_query(query)
     looks_like_address = bool(ADDRESS_PATTERN.search(str(query)))
     if looks_like_address:
         hit = _kakao_address_lookup(query)
@@ -1468,6 +1525,7 @@ def _tmap_poi_search(word, lat, lng, radius_km=1, count=200):
             plng = float(p.get("noorLon") or p.get("frontLon"))
         except Exception:
             continue
+        if _closed_name(p.get("name")): continue
         cat = (p.get("lowerBizName") or p.get("middleBizName") or p.get("upperBizName") or p.get("detailBizName") or "").strip()
         full_cat = " > ".join([x for x in (p.get("upperBizName"), p.get("middleBizName"), p.get("lowerBizName"), p.get("detailBizName")) if x])
         addr = " ".join([x for x in (p.get("upperAddrName"), p.get("middleAddrName"), p.get("lowerAddrName"),
@@ -1476,6 +1534,11 @@ def _tmap_poi_search(word, lat, lng, radius_km=1, count=200):
                     "name": p.get("name") or word, "category": cat, "full_category": full_cat,
                     "address": addr, "lat": plat, "lng": plng})
     return out, True
+
+def _closed_name(name):
+    """가게 이름에 휴업·폐업 표시가 붙어 있으면 True (카카오 장소 이름에 '(휴업중)'처럼 붙어 나옴)"""
+    return bool(re.search(r"휴업|폐업|폐점|영업\s*종료", str(name or "")))
+
 
 def _kakao_keyword_wide(word, lat, lng, radius_m=PROBE_RADIUS_M):
     url = "https://dapi.kakao.com/v2/local/search/keyword.json"
@@ -1491,6 +1554,7 @@ def _kakao_keyword_wide(word, lat, lng, radius_m=PROBE_RADIUS_M):
             break
         for d in data.get("documents", []):
             cat_full = d.get("category_name", "")
+            if _closed_name(d.get("place_name")): continue
             out.append({"id": d.get("id"), "name": d.get("place_name"), "category": cat_full.split(">")[-1].strip(),
                         "full_category": cat_full, "address": d.get("road_address_name") or d.get("address_name"),
                         "lat": float(d["y"]), "lng": float(d["x"])})
@@ -1593,6 +1657,7 @@ def fetch_kakao_poi_worker(lat, lng, radius_m, rule):
         
         for doc in docs:
             cat_name = doc.get('category_name', '')
+            if _closed_name(doc.get('place_name')): continue      # [2026-11-02] '매거진 (휴업중)' 같은 쉬는 가게는 추천하지 않음
             if is_food and any(ex in cat_name for ex in exclude_kw): continue
             if rule.get("accept_categories") is not None:
                 last = cat_name.split('>')[-1].strip()

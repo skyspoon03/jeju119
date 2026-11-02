@@ -834,6 +834,17 @@ def stop_from_foreign(text):
     return None
 
 
+def stop_by_name(text):
+    """한국어 정류장 이름과 똑같은 정류장 {name, lat, lng} (예: '예초리'). 양쪽 정류장이 있으면 가운데 점.
+    '예초리'처럼 마을 이름을 장소 검색에 넣으면 그 마을 안 아무 관광지가 먼저 나오는 경우가 있어서 씀"""
+    import re
+    q = re.sub(r"\s+", "", str(text or ""))
+    if not q or not BUS.get("ready"): return None
+    hit = [s for s in BUS["stops"].values() if re.sub(r"\s+|\[.\]$", "", s.get("name") or "") == q]
+    if not hit: return None
+    return {"name": f"{q} 정류장", "lat": sum(s["lat"] for s in hit) / len(hit), "lng": sum(s["lng"] for s in hit) / len(hit)}
+
+
 def ko_from_foreign(text):
     """중국어·영어로 적은 정류장 이름 → 한국어 이름 (정확히 같을 때만). 없으면 None"""
     t = str(text or "").strip().lower()
