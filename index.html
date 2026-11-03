@@ -228,6 +228,20 @@
   #layerChecks label { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; }
   #layerChecks .sw { flex: none; width: 18px; display: grid; place-items: center; }
   #layerChecks .fixed { cursor: default; color: var(--sub); }
+  /* [2026-11-03] 내가 저장한 곳 (이 기기에만 저장) */
+  .saved-pin { width: 22px; height: 22px; border-radius: 50%; background: #E0A800; color: #fff; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(35,41,46,.35);
+               font-size: 12px; line-height: 1; display: grid; place-items: center; cursor: pointer; }
+  .kpop .sv-name { width: 100%; margin: 6px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--bg); color: var(--ink); }
+  .kpop button { border: 0; border-radius: 8px; padding: 6px 12px; background: var(--sea); color: #fff; font: inherit; font-weight: 700; cursor: pointer; margin: 2px 0 4px; }
+  .kpop .sv-del { background: var(--sea-soft); color: var(--sea-deep); }
+  #savedBox { border-top: 1px solid var(--line); padding: 8px 14px 10px; max-width: 240px; }
+  #savedBox .sv-head { font-weight: 700; color: var(--ink); }
+  #savedList { list-style: none; margin: 6px 0 4px; padding: 0; max-height: 150px; overflow: auto; }
+  #savedList li { padding: 4px 0; cursor: pointer; display: flex; gap: 8px; justify-content: space-between; }
+  #savedList li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #savedList li small { color: var(--faint); flex: none; }
+  #savedBox .sv-help { margin: 4px 0; color: var(--sub); font-size: 12px; line-height: 1.45; }
+  #savedClear { border: 0; background: none; color: var(--sub); font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; padding: 0; display: none; }
   #mapErr { display: none; position: absolute; inset: 0; z-index: 30; background: var(--bg); padding: 48px 40px; font-size: 14px; line-height: 1.8; overflow: auto; }
   #mapErr code { background: var(--paper); padding: 1px 5px; border-radius: 4px; }
 
@@ -439,7 +453,13 @@
 
 <div id="mapWrap">
   <div id="map"></div>
-  <details id="layerBox" open><summary data-zh="地图显示内容">지도에 보일 것</summary><div id="layerChecks"></div></details>
+  <details id="layerBox" open><summary data-zh="地图显示内容">지도에 보일 것</summary><div id="layerChecks"></div>
+    <div id="savedBox">
+      <div class="sv-head"><span data-zh="⭐ 我保存的地点">⭐ 내가 저장한 곳</span><span id="savedCount"></span></div>
+      <ul id="savedList"></ul>
+      <p class="sv-help" data-zh="点一下地图就能保存位置。只保存在这台设备里。">지도를 누르면 그 위치를 저장할 수 있어요. 이 기기 안에만 저장돼요.</p>
+      <button type="button" id="savedClear" data-zh="全部删除">모두 지우기</button>
+    </div></details>
   <div id="mapErr"></div>
   <div id="followBar" role="status" aria-live="polite">
     <div class="row"><div class="main" id="fMain" data-zh="正在查找我的位置…">내 위치를 찾는 중이에요…</div>
@@ -593,6 +613,88 @@
     el.innerHTML = html + `<span class="x" role="button" aria-label="${L('닫기', '关闭')}">✕</span>`;
     el.querySelector('.x').onclick = () => popup.setMap(null);
     popup.setContent(el); popup.setPosition(pos); popup.setMap(map);
+    popupAt = Date.now();
+    return el;
+  }
+
+  // ── [2026-11-03] 내가 저장한 곳 ─────────────────────────────
+  //  지도를 누르면 '이 위치 저장' → 이름을 붙여 저장, 별 표시로 보임.
+  //  위치정보법: 서버가 위치를 받지 않도록 이 브라우저(localStorage)에만 두고 어디로도 보내지 않음
+  const SAVED_KEY = 'jeju119_saved', SAVED_MAX = 200;
+  const savedLayer = { items: [], on: true };
+  let popupAt = 0, clearArmed = 0;
+  function loadSaved() {
+    try {
+      const v = JSON.parse(localStorage.getItem(SAVED_KEY) || '[]');
+      return Array.isArray(v) ? v.filter(s => s && Number.isFinite(s.lat) && Number.isFinite(s.lng)) : [];
+    } catch (e) { return []; }
+  }
+  function storeSaved(list) { try { localStorage.setItem(SAVED_KEY, JSON.stringify(list.slice(-SAVED_MAX))); return true; } catch (e) { return false; } }
+  const fmtTime = t => { const d = new Date(t); return isNaN(d) ? '' : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  function drawSaved() {
+    const list = loadSaved();
+    if (map) {
+      savedLayer.items.forEach(o => o.setMap(null)); savedLayer.items = [];
+      list.forEach(s => {
+        const el = document.createElement('div');
+        el.className = 'saved-pin'; el.textContent = '★'; el.title = s.name || '';
+        const pos = ll(s.lat, s.lng);
+        el.onclick = ev => { ev.stopPropagation(); openSavedPopup(s, pos); };
+        const ov = new kakao.maps.CustomOverlay({ position: pos, content: el, xAnchor: .5, yAnchor: .5, zIndex: 2400, clickable: true });
+        ov.setMap(savedLayer.on ? map : null); savedLayer.items.push(ov);
+      });
+    }
+    $('savedCount').textContent = list.length ? ` (${list.length})` : '';
+    const ul = $('savedList'); ul.innerHTML = '';
+    list.slice().reverse().slice(0, 50).forEach(s => {
+      const li = document.createElement('li');
+      li.innerHTML = `<span>${esc(s.name)}</span><small>${fmtTime(s.t)}</small>`;
+      li.onclick = () => { if (!map) return; const pos = ll(s.lat, s.lng); map.setCenter(pos); openSavedPopup(s, pos); };
+      ul.appendChild(li);
+    });
+    $('savedClear').style.display = list.length ? 'inline' : 'none';
+    clearArmed = 0; $('savedClear').textContent = L('모두 지우기', '全部删除');
+  }
+  function openSavePopup(pos) {
+    const el = openPopup(pos, `<b>${L('이 위치 저장', '保存这个位置')}</b><br>
+      <input class="sv-name" maxlength="30" placeholder="${L('이름 (예: 노을 예쁜 곳)', '名称（例：看日落的地方）')}">
+      <button type="button" class="sv-btn">${L('저장', '保存')}</button><br>
+      <small>${L('이 기기 안에만 저장되고 서버로 보내지 않아요.', '只保存在这台设备里，不会发送到服务器。')}</small>`);
+    const inp = el.querySelector('.sv-name');
+    const save = () => {
+      const list = loadSaved();
+      list.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+                  lat: +pos.getLat().toFixed(6), lng: +pos.getLng().toFixed(6),
+                  name: inp.value.trim().slice(0, 30) || L(`저장한 곳 ${list.length + 1}`, `保存的地点 ${list.length + 1}`), t: Date.now() });
+      if (!storeSaved(list)) { showMsg('error', L('이 브라우저에서는 저장할 수 없어요 (사생활 보호 모드 등).', '此浏览器无法保存（例如无痕模式）。')); return; }
+      popup.setMap(null); drawSaved();
+    };
+    el.querySelector('.sv-btn').onclick = save;
+    inp.onkeydown = e => { if (e.key === 'Enter') save(); };
+  }
+  function openSavedPopup(s, pos) {
+    const el = openPopup(pos, `<b>★ ${esc(s.name)}</b><br><small>${L('저장한 때', '保存时间')} ${fmtTime(s.t)}</small><br>
+      <button type="button" class="sv-del">${L('지우기', '删除')}</button>`);
+    el.querySelector('.sv-del').onclick = () => { storeSaved(loadSaved().filter(x => x.id !== s.id)); popup.setMap(null); drawSaved(); };
+  }
+  function setupSaved() {
+    const lb = document.createElement('label');
+    lb.innerHTML = `<input type="checkbox" checked><span class="sw"><span class="saved-pin" style="width:14px;height:14px;font-size:8px;border-width:1px">★</span></span>${L('내가 저장한 곳', '我保存的地点')}`;
+    lb.querySelector('input').onchange = e => { savedLayer.on = e.target.checked; savedLayer.items.forEach(o => o.setMap(savedLayer.on ? map : null)); };
+    $('layerChecks').appendChild(lb);
+    kakao.maps.event.addListener(map, 'click', e => {
+      const t = Date.now(), pos = e.latLng, wasOpen = !!popup.getMap();
+      setTimeout(() => {
+        if (popupAt >= t - 5) return;                       // 같은 눌림으로 경로선·장소 안내창이 열렸으면 그대로 둠
+        if (wasOpen) { popup.setMap(null); return; }       // 열린 안내창이 있었으면 닫기만
+        openSavePopup(pos);
+      }, 30);
+    });
+    $('savedClear').onclick = () => {
+      if (!clearArmed) { clearArmed = 1; $('savedClear').textContent = L('한 번 더 누르면 모두 지워져요', '再点一次全部删除'); setTimeout(() => { if (clearArmed) drawSaved(); }, 4000); return; }
+      storeSaved([]); if (popup) popup.setMap(null); drawSaved();
+    };
+    drawSaved();
   }
   function htmlMarker(lat, lng, html, popupHtml, z, yAnchor) {
     const el = document.createElement('div');
@@ -672,6 +774,7 @@
       box.appendChild(lb);
     });
     if (window.innerWidth < 760) $('layerBox').open = false;
+    setupSaved();
     return true;
   }
 
