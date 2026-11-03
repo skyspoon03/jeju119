@@ -12,10 +12,11 @@ a{color:var(--sea)}ul{padding-left:20px}.en{margin-top:40px;padding-top:20px;bor
 </nav>
 
 <h1>개인정보 처리방침</h1>
-<p class="sub">제주 SAFE-119 · 시행일 2026년 10월 15일</p>
+<p class="sub">제주 SAFE-119 · 시행일 2026년 11월 3일 (이전: 2026년 10월 15일)</p>
 
 <h2>1. 받는 정보</h2>
 <p>회원가입이나 로그인이 없고, 이름·연락처·계정 정보를 받지 않습니다. 길을 찾기 위해 사용자가 입력한 <b>출발지·도착지·들를 곳의 이름이나 주소, 좌표, 경로 종류</b>만 받습니다. 위치를 자동으로 수집하지 않습니다.</p>
+<p><b>내 위치로 따라 걷기</b>를 켜면 휴대폰의 위치(GPS)를 씁니다. 이 위치는 <b>휴대폰 브라우저 안에서만</b> 지도 표시와 남은 거리 계산에 쓰고, 서버나 다른 곳으로 보내지 않으며 저장하지 않습니다. 끝내기를 누르거나 화면을 닫으면 위치 사용이 멈춥니다.</p>
 
 <h2>2. 쓰는 목적</h2>
 <p>받은 정보는 그 요청의 걷기 경로를 계산하고 결과를 보여주는 데에만 씁니다. 광고, 마케팅, 사용자 분석에는 쓰지 않습니다.</p>
@@ -25,6 +26,7 @@ a{color:var(--sea)}ul{padding-left:20px}.en{margin-top:40px;padding-top:20px;bor
 <li>경로 계산 결과와 장소 검색 결과는 <b>저장하지 않습니다.</b> 요청 처리가 끝나면 메모리에서 지웁니다.</li>
 <li>지도 링크에는 검색 조건(장소 이름·좌표)만 들어 있고, 링크를 열 때마다 다시 계산합니다.</li>
 <li>서버를 운영하는 호스팅 업체(Render)가 접속 기록(요청 주소, 접속 시간, IP)을 일정 기간 남길 수 있습니다. 이 기록은 서버 오류 확인에만 쓰고 다른 목적으로 쓰지 않습니다.</li>
+<li><b>서버는 해외에 있습니다.</b> 호스팅 업체 Render(미국 회사)의 해외 서버에서 운영하므로, 위 접속 기록과 요청 내용(장소 이름·좌표)이 해외 서버에서 처리됩니다.</li>
 </ul>
 
 <h2>4. 다른 곳에 보내는 정보</h2>
@@ -32,17 +34,18 @@ a{color:var(--sea)}ul{padding-left:20px}.en{margin-top:40px;padding-top:20px;bor
 <ul>
 <li>카카오 로컬 API (장소·주소 검색), 카카오 지도 (지도 표시)</li>
 <li>SK open API 티맵 (보행자 경로, 장소 상세 정보)</li>
-<li>Render (서버 호스팅)</li>
+<li>국토교통부 TAGO 버스 정보 (버스 안내를 쓸 때 정류장 번호만 보냄)</li>
+<li>Render (서버 호스팅, 해외)</li>
 </ul>
 <p>그 밖의 제3자에게 정보를 팔거나 넘기지 않습니다.</p>
 
 <h2>5. 쿠키</h2>
-<p>제주 SAFE-119는 쿠키를 쓰지 않습니다. 지도 페이지의 카카오 지도는 카카오의 정책에 따라 동작합니다.</p>
+<p>제주 SAFE-119는 쿠키를 쓰지 않습니다. 지도 페이지의 카카오 지도는 카카오의 정책에 따라 동작합니다. 고른 화면 언어(한국어·중국어)와 지도 안내 카드의 ‘오늘 하루 안 보기’ 설정만 이 브라우저 안에 저장하며, 서버로 보내지 않습니다.</p>
 
 <h2>6. 문의</h2>
 <p>개인정보 관련 문의: {{CONTACT}}</p>
 
 <div class="en">
-<b>English summary.</b> No accounts or sign-in. We only receive the place names, addresses, coordinates and route type you enter, use them solely to compute the requested walking route, and do not store route or search results. Place names and coordinates are sent to Kakao Local API / Kakao Maps and SK Tmap API to compute routes; the hosting provider (Render) may keep standard access logs. We do not sell or share data with anyone else and use no cookies. Contact: {{CONTACT}}.
+<b>English summary.</b> No accounts or sign-in. We only receive the place names, addresses, coordinates and route type you enter, use them solely to compute the requested walking route, and do not store route or search results. Place names and coordinates are sent to Kakao Local API / Kakao Maps and SK Tmap API to compute routes; bus stop IDs are sent to the MOLIT TAGO bus API; the service runs on Render's servers outside Korea, and Render may keep standard access logs. "Follow along" uses your phone's GPS only inside your browser; the location is never sent to our server or stored. We do not sell or share data with anyone else and use no cookies. Contact: {{CONTACT}}.
 </div>
 </main></body></html>
