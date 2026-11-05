@@ -65,6 +65,9 @@
                  font-size: 11px; font-weight: 800; color: #fff; }
   .places input { flex: 1; border: 0; padding: 12px 0; font-size: 15px; background: transparent; min-width: 0; }
   .places input:focus { outline: none; }
+  #startHere { flex: none; border: 1px solid var(--line); background: var(--paper); color: var(--sea-deep); border-radius: 999px; padding: 5px 10px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  #startHere.on { background: var(--sea-soft); border-color: var(--sea); }
+  #followBar .pace { font-variant-numeric: tabular-nums; }
   .places label:focus-within { background: var(--sea-soft); }
   .places input::placeholder { color: var(--faint); }
   #minuteChips, #runChips { display: none; margin-top: 10px; }
@@ -134,6 +137,7 @@
   #msg { display: none; margin: 14px 22px 0; padding: 12px 14px; border-radius: 10px; font-size: 13.5px; line-height: 1.55; }
   #msg.error { display: block; background: #FCEFE6; color: var(--warn); }
   #msg.loading { display: block; background: var(--bg); color: var(--sub); }
+  #msg.ok { display: block; background: var(--sea-soft); color: var(--sea-deep); font-weight: 600; }
 
   /* 결과 */
   #result { display: none; }
@@ -302,7 +306,7 @@
           <button type="button" data-mode="run" aria-pressed="false" data-zh="跑步路线">러닝 코스</button>
         </div>
         <div class="places">
-          <label><span class="tag" style="background:var(--sea)" data-zh="起">출</span><input id="startInput" placeholder="출발지 — 장소 이름이나 도로명 주소" data-zh-placeholder="出发地（常见景点可输入中文）" required></label>
+          <label><span class="tag" style="background:var(--sea)" data-zh="起">출</span><input id="startInput" placeholder="출발지 — 장소 이름이나 도로명 주소" data-zh-placeholder="出发地（常见景点可输入中文）" required><button type="button" id="startHere" title="지금 내 위치에서 출발" data-zh-title="从我现在的位置出发" data-zh="📍 我的位置">📍 내 위치</button></label>
           <label id="endRow"><span class="tag" style="background:var(--lamp)" data-zh="终">도</span><input id="endInput" placeholder="도착지" data-zh-placeholder="目的地"></label>
           <label id="stopsRow"><span class="tag" style="background:var(--stop);color:var(--ink)">★</span><input id="stopsInput" placeholder="꼭 들를 곳 (선택, 여러 곳은 쉼표로)" data-zh-placeholder="途经地点（可选，多个用逗号隔开）"></label>
         </div>
@@ -499,7 +503,8 @@
       <button type="button" id="fCenter" title="내 위치로" data-zh-title="回到我的位置">◎</button><button type="button" id="fStop" data-zh="结束">끝내기</button></div>
     <div class="sub" id="fSub"></div>
     <div class="alert" id="fAlert"></div>
-    <div class="row2"><button type="button" id="fRec"></button><button type="button" id="fSave" data-zh="📍 保存这里">📍 여기 저장</button></div>
+    <div class="row2"><button type="button" id="fRec"></button><button type="button" id="fSave" data-zh="📍 保存这里">📍 여기 저장</button><button type="button" id="fVoice"></button></div>
+    <div class="sub" id="fHint" style="display:none;margin-top:6px"></div>
   </div>
   <button type="button" id="saveFab" data-zh="📍 保存我的位置">📍 내 위치 저장</button>
 </div>
@@ -1074,7 +1079,9 @@
       const qx = a[0] + t * dx, qy = a[1] + t * dy, off = Math.hypot(p[0] - qx, p[1] - qy);
       // 한 바퀴 코스처럼 길이 겹치면, 앞서 있던 위치에서 너무 멀리 건너뛰지 않는 쪽을 고름
       const along = st.cum[i - 1] + t * Math.sqrt(L2);
-      const jump = fw && fw.along != null ? Math.max(0, Math.abs(along - fw.along) - 150) * 0.05 : 0;
+      let jump = fw && fw.along != null ? Math.max(0, Math.abs(along - fw.along) - 150) * 0.05 : 0;
+      // 왕복 코스처럼 같은 길을 두 번 지나면, 뒤로 가는 쪽(이미 지나온 구간)보다 앞으로 가는 쪽을 고름
+      if (fw && fw.along != null && along < fw.along) jump += (fw.along - along) * 0.2 + (along < fw.along - 40 ? 30 : 0);
       if (off + jump < best.off + (best.jump || 0)) best = { off, along, jump };
     }
     return best;
@@ -1093,7 +1100,50 @@
     const el = $('fAlert');
     if (!text) { el.className = 'alert'; fw.alertId = null; return; }
     el.textContent = text; el.className = 'alert show' + (kind === 'warn' ? ' warn' : '');
-    if (fw.alertId !== id) { fw.alertId = id; if (navigator.vibrate) navigator.vibrate(kind === 'warn' ? [120, 80, 120] : 200); }
+    if (fw.alertId !== id) {
+      fw.alertId = id; if (navigator.vibrate) navigator.vibrate(kind === 'warn' ? [120, 80, 120] : 200);
+      if (!(fw.run && /^(in|next)\d/.test(String(id)))) speak(text);     // 러닝 중 어두운 구간은 화면에만 (말이 너무 많아지지 않게)
+    }
+  }
+  // [2026-11-05] 음성 안내 (러닝 중엔 화면을 안 봐도 되게). 켬/끔은 이 브라우저에만 기억
+  let voiceOn = (() => { try { const v = localStorage.getItem('jeju119_voice'); return v == null ? null : v === '1'; } catch (e) { return null; } })();
+  function voiceActive() { return voiceOn == null ? !!(fw && fw.run) : voiceOn; }
+  function speak(text) {
+    if (!fw || !voiceActive() || !window.speechSynthesis || !text) return;
+    try {
+      const u = new SpeechSynthesisUtterance(String(text).replace(/[\u{1F300}-\u{1FAFF}\u2190-\u21FF\u2600-\u27BF\uFE0F]/gu, '').trim().replace(/(\d+)\.(\d)km/g, '$1.$2킬로미터').replace(/km/g, ZH ? '公里' : '킬로미터'));
+      u.lang = ZH ? 'zh-CN' : 'ko-KR'; u.rate = 1.05;
+      speechSynthesis.cancel(); speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+  function updVoice() {
+    $('fVoice').textContent = voiceActive() ? L('🔊 음성 안내 켬', '🔊 语音提示：开') : L('🔈 음성 안내 끔', '🔈 语音提示：关');
+  }
+  $('fVoice').onclick = () => { voiceOn = !voiceActive(); try { localStorage.setItem('jeju119_voice', voiceOn ? '1' : '0'); } catch (e) {} updVoice(); if (voiceOn) speak(L('음성 안내를 켰어요', '已打开语音提示')); };
+  const paceTxt = minPerKm => { if (!isFinite(minPerKm) || minPerKm <= 0 || minPerKm > 30) return '-'; const m = Math.floor(minPerKm), sec = Math.round((minPerKm - m) * 60); return `${m}'${String(sec === 60 ? 59 : sec).padStart(2, '0')}"`; };
+  const paceSay = minPerKm => { const m = Math.floor(minPerKm), sec = Math.round((minPerKm - m) * 60); return L(`${m}분 ${sec}초`, `${m}分${sec}秒`); };
+  function gpsDist(a, b) { const R = 6371000, r = Math.PI / 180, dLat = (b[0] - a[0]) * r, dLng = (b[1] - a[1]) * r;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLng / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
+  // 러닝: 달린 거리·페이스 (GPS 움직임으로 계산, 이 기기 안에서만)
+  function runTick(pos, lat, lng, accuracy) {
+    const r = fw.run, t = pos.timestamp || Date.now();
+    if ((accuracy || 999) > 40) return;
+    if (!r.prev) { r.prev = [lat, lng]; r.t0 = r.tPrev = t; r.hist = [[t, 0]]; return; }
+    const step = gpsDist(r.prev, [lat, lng]), gap = (t - r.tPrev) / 1000;
+    if (gap <= 0) return;                                   // 순서가 뒤바뀐 위치
+    if (step < 3) return;                                   // 제자리 흔들림
+    if (gap > 300) { r.paused = (r.paused || 0) + (t - r.tPrev); r.gaps = (r.gaps || 0) + 1; r.prev = [lat, lng]; r.tPrev = t; return; }   // 5분 넘게 끊김 = 쉬었거나 화면 꺼짐 → 거리·시간에서 뺌
+    if (gap > 0 && step / gap > 9) { r.prev = [lat, lng]; r.tPrev = t; return; }   // 사람이 낼 수 없는 속도 = GPS 튐
+    if (gap > 20) r.gaps = (r.gaps || 0) + 1;               // 화면이 꺼졌거나 신호가 끊겼던 시간
+    r.ran += step; r.prev = [lat, lng]; r.tPrev = t;
+    r.hist.push([t, r.ran]); if (r.hist.length > 400) r.hist.shift();
+  }
+  function runPace(r, back = 500) {       // 최근 500m 페이스(분/km), 모자라면 전체 평균
+    if (!r.hist || r.ran < 50) return NaN;
+    const now = r.hist[r.hist.length - 1];
+    let j = r.hist.length - 1; while (j > 0 && now[1] - r.hist[j][1] < back) j--;
+    const dd = now[1] - r.hist[j][1], dt = (now[0] - r.hist[j][0]) / 60000;
+    return dd >= 100 ? dt / (dd / 1000) : (now[0] - r.t0) / 60000 / (r.ran / 1000);
   }
   function fwOnPos(pos) {
     if (!fw) return;
@@ -1103,6 +1153,7 @@
       fw.acc = new kakao.maps.Circle({ strokeWeight: 0, fillColor: '#2F7BF6', fillOpacity: .12 });
     }
     fw.last = [lat, lng]; recordPoint(lat, lng, accuracy);   // 걸은 길 기록(켰을 때만, 이 기기에만 저장)
+    if (fw.run) runTick(pos, lat, lng, accuracy);
     fw.me.setPosition(here); fw.me.setMap(map);
     fw.acc.setPosition(here); fw.acc.setRadius(Math.min(accuracy || 30, 200)); fw.acc.setMap(map);
     if (fw.auto) map.panTo(here);
@@ -1122,12 +1173,46 @@
       if (!fw.ending) { const me = fw; fw.ending = true; setTimeout(() => { if (fw === me) stopFollow(); }, 6000); }   // 새로 시작한 따라 걷기는 끄지 않게
       return;
     }
-    $('fMain').textContent = L(`남은 거리 ${fmtM(left)} · 약 ${Math.max(1, Math.round(left / 67))}분`, `剩余 ${fmtM(left)} · 约 ${Math.max(1, Math.round(left / 67))} 分钟`);
-    $('fSub').textContent = L(`출발 후 ${fmtM(fw.along)} 지점`, `出发后 ${fmtM(fw.along)}`) + (accuracy ? L(` · 위치 정확도 약 ${Math.round(accuracy)}m`, ` · 定位精度约 ${Math.round(accuracy)}m`) : '');
+    const R = fw.run;
+    if (R) {
+      const pace = runPace(R), paceUse = isFinite(pace) ? pace : (curRun.pace_min_per_km || 6.5);
+      const el = R.t0 ? Math.max(0, (R.tPrev - R.t0 - (R.paused || 0)) / 60000) : 0;
+      $('fMain').innerHTML = L(`🏃 <span class="pace">${(R.ran / 1000).toFixed(2)}km</span> · 페이스 <span class="pace">${paceTxt(pace)}</span>/km · ${Math.floor(el)}분`,
+                               `🏃 <span class="pace">${(R.ran / 1000).toFixed(2)}km</span> · 配速 <span class="pace">${paceTxt(pace)}</span>/km · ${Math.floor(el)} 分钟`);
+      const nx = (arr) => (arr || []).find(w => w.at_m > fw.along + 20);
+      const w = nx(curRun.water), tl = nx(curRun.toilets);
+      $('fSub').textContent = L(`남은 거리 ${fmtM(left)} · 약 ${Math.max(1, Math.round(left / 1000 * paceUse))}분`, `剩余 ${fmtM(left)} · 约 ${Math.max(1, Math.round(left / 1000 * paceUse))} 分钟`)
+        + (w ? L(` · 💧 ${fmtM(w.at_m - fw.along)} 뒤 ${w.name}`, ` · 💧 ${fmtM(w.at_m - fw.along)} 后 ${w.name}`) : '')
+        + (tl ? L(` · 🚻 ${fmtM(tl.at_m - fw.along)} 뒤`, ` · 🚻 ${fmtM(tl.at_m - fw.along)} 后`) : '');
+      // 1km마다 음성으로 거리·페이스, 5km·하프·반환점은 진동까지
+      const kmNow = Math.floor(fw.along / 1000);
+      if (kmNow > R.lastKm) {
+        R.lastKm = kmNow;
+        const mark = (curRun.km_marks || []).find(m => Math.abs(m.at_m - fw.along) < 300 && !R.passed.has(m.label));
+        if (mark) { R.passed.add(mark.label); if (navigator.vibrate) navigator.vibrate([300, 150, 300]); }
+        speak(L(`${mark && mark.label === '하프' ? '하프 지점. ' : ''}${kmNow}킬로미터.` + (isFinite(pace) ? ` 페이스 ${paceSay(pace)}.` : ''),
+                `${mark && mark.label === '하프' ? '半程。' : ''}${kmNow}公里。` + (isFinite(pace) ? `配速${paceSay(pace)}。` : '')));
+      }
+    } else {
+      $('fMain').textContent = L(`남은 거리 ${fmtM(left)} · 약 ${Math.max(1, Math.round(left / 67))}분`, `剩余 ${fmtM(left)} · 约 ${Math.max(1, Math.round(left / 67))} 分钟`);
+      $('fSub').textContent = L(`출발 후 ${fmtM(fw.along)} 지점`, `出发后 ${fmtM(fw.along)}`) + (accuracy ? L(` · 위치 정확도 약 ${Math.round(accuracy)}m`, ` · 定位精度约 ${Math.round(accuracy)}m`) : '');
+    }
     const c = $('stripCursor');
     if (c) { const vx = st.x(fw.along); c.setAttribute('x1', vx); c.setAttribute('x2', vx); c.setAttribute('visibility', 'visible'); }
     // 알림 고르기: 경로 이탈 > 지금 어두운 구간 > 곧 어두운 구간 > 곧 오르막
     if (sure && pr.off > 50) return fwSay('off', L(`⚠️ 경로에서 ${fmtM(pr.off)} 벗어났어요. 지도의 청록색 경로 쪽으로 돌아가 주세요`, `⚠️ 已偏离路线 ${fmtM(pr.off)}，请回到地图上的青绿色路线`), 'warn');
+    if (R && curRun.turn) {                 // 반환점: 가까워지면 미리, 지나면 '돌아가세요'
+      const dt = curRun.turn.at_m - fw.along;
+      if (dt <= 150 && dt > 25) return fwSay('turnSoon', L(`↩️ ${fmtM(dt)} 뒤 반환점이에요`, `↩️ 前方 ${fmtM(dt)} 是折返点`), 'info');
+      if (Math.abs(dt) <= 25 && !R.passed.has('turn')) { R.passed.add('turn'); if (navigator.vibrate) navigator.vibrate([400, 150, 400]); }
+      if (Math.abs(dt) <= 25) return fwSay('turnNow', L('↩️ 반환점이에요! 여기서 돌아서 왔던 길로 가요', '↩️ 到折返点了！从这里原路返回'), 'warn');
+    }
+    if (R) {
+      const w = (curRun.water || []).find(x => x.at_m - fw.along > -10 && x.at_m - fw.along <= 120);
+      if (w) return fwSay('water' + w.at_m, L(`💧 곧 ${w.name} (물 살 수 있는 곳)`, `💧 前方就是 ${w.name}（可以买水）`), 'info');
+      const t = (curRun.toilets || []).find(x => x.at_m - fw.along > -10 && x.at_m - fw.along <= 120);
+      if (t) return fwSay('toilet' + t.at_m, L(`🚻 곧 공중화장실 (${t.name})`, `🚻 前方就是公共厕所（${t.name}）`), 'info');
+    }
     const inDark = st.dark.find(s => fw.along >= s.start_m && fw.along <= s.end_m);
     if (inDark) return fwSay('in' + inDark.start_m, L(`🌙 지금 가로등이 적은 구간이에요 (${fmtM(inDark.end_m - fw.along)} 남음). 주변을 잘 살피며 걸어요`, `🌙 现在是路灯较少的路段（还剩 ${fmtM(inDark.end_m - fw.along)}），请注意周围`), 'info');
     const nextDark = st.dark.find(s => s.start_m > fw.along && s.start_m - fw.along <= 150);
@@ -1147,7 +1232,11 @@
   async function startFollow() {
     if (!stripState || !map) return;
     if (!navigator.geolocation) { showMsg('error', L('이 브라우저는 위치 기능을 지원하지 않아요.', '这个浏览器不支持定位功能。')); return; }
-    fw = { along: null, auto: true, alertId: null };
+    fw = { along: null, auto: true, alertId: null, run: curRun ? { ran: 0, prev: null, t0: null, lastKm: 0, passed: new Set() } : null };
+    updVoice();
+    $('fHint').style.display = curRun ? 'block' : 'none';
+    $('fHint').textContent = L('화면을 켜 둔 채로 달려 주세요. 화면이 꺼지거나 다른 앱으로 넘어가면 위치를 받을 수 없어요 (브라우저 한계).',
+                               '请保持屏幕亮着跑步。屏幕关闭或切换到其他应用时无法获取位置（浏览器限制）。');
     endTrack(); updRec(); $('saveFab').style.display = 'none';
     $('followBar').classList.add('show'); $('fMain').textContent = L('내 위치를 찾는 중이에요…', '正在查找我的位置…'); $('fSub').textContent = '';
     $('followBtn').classList.add('on'); $('followBtn').textContent = L('📍 따라 걷는 중 (끝내기)', '📍 正在跟着走（点击结束）');
@@ -1168,21 +1257,84 @@
     if (fw.wake) fw.wake.release().catch(() => {});
     if (fw.drag) kakao.maps.event.removeListener(map, 'dragstart', fw.drag);
     endTrack(); $('saveFab').style.display = 'block';
+    if (fw.run && fw.run.ran > 200) {
+      const r = fw.run, el = (r.tPrev - r.t0 - (r.paused || 0)) / 60000;
+      showMsg('ok', L(`🏃 수고했어요! ${(r.ran / 1000).toFixed(2)}km · ${Math.floor(el)}분 · 평균 페이스 ${paceTxt(el / (r.ran / 1000))}/km` + (r.gaps ? ' (중간에 위치가 끊긴 때가 있어서 실제와 조금 다를 수 있어요)' : ''),
+                      `🏃 辛苦了！${(r.ran / 1000).toFixed(2)}km · ${Math.floor(el)} 分钟 · 平均配速 ${paceTxt(el / (r.ran / 1000))}/km`));
+    }
+    try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
     fw = null;
     $('followBar').classList.remove('show'); $('fAlert').className = 'alert';
     $('followBtn').classList.remove('on'); $('followBtn').textContent = L('📍 내 위치로 따라 걷기', '📍 用我的位置跟着走');
     stripLeave();
   }
   $('followBtn').onclick = () => fw ? stopFollow() : startFollow();
+
+  // ── [2026-11-05] 지금 내 위치에서 출발 ──
+  //  GPS 위치는 서버로 보내지 않음: 휴대폰이 공공데이터 버스정류장 목록에서 가장 가까운 곳을 골라 그 정류장을 출발지로 씀
+  //  (위치정보법: 개인위치정보를 서버가 받지 않도록. 걷기 시작점은 보통 정류장에서 수백 m 안이라 길 계산에는 충분)
+  let startXY = null, hereStart = null, landmarks = null;
+  async function nearestLandmark(xy) {
+    if (!landmarks) {
+      try { landmarks = (await (await fetch('/api/landmarks')).json()).items || []; } catch (e) { landmarks = []; }
+    }
+    let best = null;
+    for (const [name, la, lo] of landmarks) {
+      const d = gpsDist(xy, [la, lo]);
+      if (!best || d < best.d) best = { name, lat: la, lng: lo, d };
+    }
+    return best;
+  }
+  const HERE_WORDS = ['here', '내 위치', '현재 위치', '지금 위치', '여기', '我的位置', '当前位置'];
+  function getHere() {
+    return new Promise((ok, no) => {
+      if (!navigator.geolocation) return no(new Error(L('이 브라우저는 위치 기능을 지원하지 않아요.', '这个浏览器不支持定位功能。')));
+      navigator.geolocation.getCurrentPosition(p => ok([p.coords.latitude, p.coords.longitude]),
+        e => no(new Error(e.code === 1 ? L('위치 사용을 허락해 주세요 (주소창 왼쪽 자물쇠 → 위치 → 허용)', '请允许使用位置（地址栏左侧的锁 → 位置 → 允许）')
+                                       : L('내 위치를 찾지 못했어요. 휴대폰의 위치(GPS)가 켜져 있는지 확인해 주세요', '无法定位，请确认手机的定位（GPS）已打开'))),
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+    });
+  }
+  async function setStartHere(xy) {
+    hereStart = null; startXY = null; $('startHere').classList.remove('on');
+    if (!xy) return null;
+    const lm = await nearestLandmark(xy);
+    if (!lm) throw new Error(L('가까운 출발 지점을 찾지 못했어요. 출발지를 직접 적어 주세요.', '找不到附近的出发点，请直接输入出发地。'));
+    hereStart = { name: lm.name, xy: `${lm.lat.toFixed(6)},${lm.lng.toFixed(6)}` }; startXY = hereStart.xy;
+    $('startInput').value = lm.name; $('startHere').classList.add('on');
+    showMsg(lm.d > 800 ? 'error' : 'loading', L(`📍 내 위치에서 가장 가까운 정류장 <b>${esc(lm.name)}</b>(약 ${fmtM(lm.d)})을 출발지로 잡았어요.` +
+      (lm.d > 800 ? ' 꽤 멀어서, 맞지 않으면 출발지를 직접 적어 주세요.' : '') + ' 내 위치는 서버로 보내지 않아요.',
+      `📍 已把离你最近的车站 <b>${esc(lm.name)}</b>（约 ${fmtM(lm.d)}）设为出发地。` + (lm.d > 800 ? '距离较远，如不合适请直接输入出发地。' : '') + '你的位置不会发送到服务器。'));
+    return lm;
+  }
+  $('startHere').onclick = async () => {
+    const b = $('startHere'); b.disabled = true; b.textContent = L('찾는 중…', '定位中…');
+    try { await setStartHere(await getHere()); }
+    catch (e) { showMsg('error', esc(e.message)); }
+    finally { b.disabled = false; b.textContent = L('📍 내 위치', '📍 我的位置'); }
+  };
+  $('startInput').addEventListener('input', () => { if (hereStart && $('startInput').value !== hereStart.name) { hereStart = null; startXY = null; $('startHere').classList.remove('on'); } });
+  function withStart(p) {        // '내 위치'로 고른 정류장이면 그 정류장 좌표를 붙여 보냄 (GPS 좌표가 아님)
+    if (hereStart && String(p.start || '').trim() === hereStart.name) p.start_xy = hereStart.xy;
+    return p;
+  }
   $('fStop').onclick = stopFollow;
+  // 화면 꺼짐 방지는 다른 앱으로 넘어갔다 오면 풀리므로, 돌아오면 다시 걸어 둠
+  document.addEventListener('visibilitychange', async () => {
+    if (!fw || document.visibilityState !== 'visible') return;
+    try { if (navigator.wakeLock && (!fw.wake || fw.wake.released)) fw.wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+    if (fw.run && fw.run.prev) fwSay('back', L('다시 위치를 받고 있어요. 화면이 꺼진 동안의 거리는 곧게 이어서 계산해요', '已恢复定位。屏幕关闭期间的距离按直线计算'), 'info');
+  });
   $('fCenter').onclick = () => { if (fw && fw.me) { fw.auto = true; map.panTo(fw.me.getPosition()); map.setLevel(Math.min(map.getLevel(), 3)); } };
 
   // ── 결과 그리기 ─────────────────────────────────────────────
   function placePopup(p) {
     return `<b>${esc(p.name)}</b>${p.category ? '<br><small>' + esc(p.category) + '</small>' : ''}${p.address ? '<br><small>' + esc(p.address) + '</small>' : ''}`;
   }
+  let curRun = null;
   function render(d) {
     if (fw) stopFollow();
+    curRun = d.run || null;
     Object.values(layers).forEach(l => l.clear()); if (popup) popup.setMap(null); stripLeave();
     document.body.classList.add('has-result');
     document.body.classList.remove('show-intro'); $('helpBtn').textContent = L('처음이세요?', '使用说明');
@@ -1192,6 +1344,7 @@
 
     // 접힌 검색 요약 + 입력칸도 지금 경로에 맞춰 둠
     $('startInput').value = q.start || d.start.name;
+    if (!(hereStart && q.start === hereStart.name)) { hereStart = null; startXY = null; $('startHere').classList.remove('on'); }
     $('endInput').value = isLoop ? '' : (q.end || d.end.name);
     $('stopsInput').value = (q.via_name || q.stops || '').split('|').filter(Boolean).join(', ');
     setMode(isLoop ? 'loop' : (d.run ? 'run' : 'route'));
@@ -1645,7 +1798,7 @@
                   purpose: `러닝 코스 ${runDist}${runRev ? ' 반시계' : ''}${runOne ? ' 편도' : ''}` };
       if (!r.start) { showMsg('error', L('출발지를 적어 주세요.', '请输入出发地。')); $('startInput').focus(); return; }
       if (!r.end) delete r.end;
-      runSearch(r, $('searchBtn')); return;
+      runSearch(withStart(r), $('searchBtn')); return;
     }
     const purpose = picked.map(t => t === '__custom' ? toKo($('customInput').value.trim()) : t).join(' + ');
     const p = { start: toKo($('startInput').value.trim()), purpose, stops: toKo($('stopsInput').value.trim()) };
@@ -1654,7 +1807,7 @@
       p.end = toKo($('endInput').value.trim());
       if (!p.end) { showMsg('error', L('도착지를 적거나, 위에서 "산책"을 골라 주세요.', '请输入目的地，或在上方选择“散步”。')); $('endInput').focus(); return; }
     }
-    runSearch(p, $('searchBtn'));
+    runSearch(withStart(p), $('searchBtn'));
   });
 
   const params = new URLSearchParams(location.search);
@@ -1663,6 +1816,13 @@
       setMode('bus');
       $('startInput').value = params.get('start') || ''; $('endInput').value = params.get('end');
       runBus({ start: toKo(params.get('start') || ''), end: toKo(params.get('end')) }, $('searchBtn'));
+    } else if (params.get('start') && HERE_WORDS.includes(params.get('start').trim()) && !params.get('start_xy')) {
+      // [2026-11-05] 채팅에서 받은 '내 위치에서 시작' 링크: 열면 휴대폰 위치로 바로 길을 찾음
+      const p = Object.fromEntries(params.entries());
+      if (/러닝|마라톤|달리기|조깅|하프|풀코스/.test(p.purpose || '')) setMode('run');
+      showMsg('loading', L('내 위치를 찾고 있어요…', '正在查找我的位置…'));
+      getHere().then(setStartHere).then(lm => { $('endInput').value = p.end || ''; runSearch(withStart({ ...p, start: lm.name }), $('searchBtn')); })
+               .catch(e => showMsg('error', esc(e.message) + L('<br>출발지를 직접 적어도 돼요.', '<br>也可以直接输入出发地。')));
     } else if (params.get('start')) {
       const p = Object.fromEntries(params.entries());
       $('startInput').value = p.start || '';

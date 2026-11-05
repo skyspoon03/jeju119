@@ -94,6 +94,9 @@ def find_places(start: Annotated[str, Field(description="Start place the user sa
 
     def block(label, info):
         cands = info.get("candidates", [])
+        if info.get("need_gps"):      # [2026-11-05] '내 위치': 채팅은 GPS를 못 읽으니 휴대폰 위치로 여는 링크
+            return (f"{label} '{info.get('query')}': 채팅에서는 휴대폰 위치(GPS)를 알 수 없습니다. 사용자에게 두 가지 중 고르게 하세요 — "
+                    f"① 지금 있는 곳의 건물·가게 이름이나 주소를 알려 주기, ② 이 링크를 휴대폰에서 열기(위치 사용을 허락하면 가장 가까운 버스정류장에서 바로 길을 찾음, 위치는 서버로 안 보냄): {info.get('gps_link')}")
         if not cands:
             return f"{label} '{info.get('query')}': 제주에서 찾지 못했습니다. 사용자에게 근처 건물·가게 이름이나 도로명 주소를 물어보세요."
         lines = [f"{label} '{info.get('query')}' 후보:"]
@@ -118,7 +121,7 @@ def find_places(start: Annotated[str, Field(description="Start place the user sa
 # [수정 2026-10-14 #6 / 2026-10-15] 도구 설명에 사용 순서를 적음. AI는 이 설명을 읽고 그 순서대로 사용자와 대화함
 @mcp.tool(title="제주 걷기 길·산책 코스 추천", annotations=ToolAnnotations(title="제주 걷기 길·산책 코스 추천", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
 def calculate_context_route(
-        start: Annotated[str, Field(description="Start place name (e.g. '제주시외버스터미널')")],
+        start: Annotated[str, Field(description="Start place name (e.g. '제주시외버스터미널'). If the user says '내 위치'/'여기', pass '내 위치' to get a GPS map link")],
         end: Annotated[str, Field(description="Destination name. Leave empty for a loop walk")] = "",
         purpose: Annotated[str, Field(description="Route type the USER said or picked: 빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 언덕 길 / 음식점이 많은 길 / 카페가 많은 길 / 관광지가 많은 길 / 옷가게가 많은 길, any place type (e.g. '약국'), or a food type (e.g. '국물 요리'). Up to 3 joined with '+', e.g. '밝은 길 + 평지 길'. For running: '러닝 코스 10km', '하프 마라톤', '마라톤' (one long course along the coast, no 5km limit; end optional, add '반시계' for the other direction)")] = "",
         start_xy: Annotated[str, Field(description="Confirmed start 'lat,lng' from find_places")] = "",
@@ -158,6 +161,9 @@ def calculate_context_route(
                         f"다음 중 하나를 고르게 한 뒤 다시 호출하세요: {THEME_CHOICES}\n({res.get('error', '')})")
             if res.get("unsupported_theme"):
                 return f"🚫 {res.get('error')}"
+            if res.get("need_gps"):
+                return (f"📍 {res.get('error')}\n→ 사용자에게 이 링크를 그대로 주고, 휴대폰에서 열어 '위치 허용'을 누르면 된다고 안내하세요. "
+                        f"휴대폰이 가장 가까운 버스정류장을 출발지로 잡고, 내 위치 자체는 서버로 보내지 않는다고 덧붙이세요. 건물·가게 이름을 알려 주면 여기서 바로 계산할 수도 있다고 말하세요.")
             if res.get("too_far"):
                 hint = (f"\n→ 버스 안내가 가능합니다. 사용자에게 묻지 말고 바로 plan_bus_trip 을 부르세요 "
                         f"(start, end 와 start_xy=\"{res.get('start_xy')}\", end_xy=\"{res.get('end_xy')}\", purpose 는 같은 값)."

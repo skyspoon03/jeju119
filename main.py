@@ -15,7 +15,7 @@ import numpy as np
 from datetime import datetime
 from contextlib import asynccontextmanager
 from scipy.spatial import cKDTree
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -1086,9 +1086,15 @@ def search_place_candidates(query: str, limit: int = 4):
     return out[:limit]
 
 @app.get("/api/places")
-def find_places(start: str = Query(...), end: str = Query(None), stops: str = Query(None)):
+def find_places(request: Request, start: str = Query(...), end: str = Query(None), stops: str = Query(None)):
     """[수정 2026-10-14 #17 / 2026-10-15 #29] 출발지·도착지·들를 곳 후보 (검색 결과는 저장하지 않음)"""
     _new_kcache()
+    if is_here_word(start):      # [2026-11-05] '내 위치' → 채팅은 GPS를 못 읽으니 휴대폰 위치로 여는 지도 링크를 줌
+        out = {"success": True, "start": {"query": start, "candidates": [], "need_gps": True,
+                                          "gps_link": here_link(request, end=end)}}
+        if end and end.strip():
+            out["end"] = {"query": end, "candidates": search_place_candidates(end)}
+        return out
     s_c = search_place_candidates(start)
     out = {"success": True, "start": {"query": start, "candidates": s_c}}
     if end and end.strip() and end.strip() != start.strip():
@@ -1097,6 +1103,32 @@ def find_places(start: str = Query(...), end: str = Query(None), stops: str = Qu
         out["stops"] = [{"query": nm, "candidates": search_place_candidates(nm)} for nm in
                         [x.strip() for x in str(stops).split(",") if x.strip()][:4]]
     return out
+
+@app.get("/api/landmarks")
+def landmarks():
+    """[2026-11-05] '내 위치에서 출발'용 공개 장소 목록(버스정류장 공공데이터). 휴대폰이 이 목록에서 가장 가까운 곳을 직접 골라
+    그 정류장을 출발지로 보냄 → GPS 위치 자체는 서버로 보내지 않음 (위치정보법상 개인위치정보를 받지 않기 위해)"""
+    ds = LOCAL_POI.get("bus_stop")
+    items = ds["items"] if ds else []
+    seen, out = set(), []
+    for p in items:
+        k = (p.get("name"), round(p["lat"], 4), round(p["lng"], 4))
+        if k in seen: continue
+        seen.add(k); out.append([p.get("name") or "정류장", round(p["lat"], 5), round(p["lng"], 5)])
+    return JSONResponse({"source": "제주특별자치도 버스정류소현황(공공데이터)", "items": out},
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+HERE_WORDS = ("내 위치", "내위치", "현재 위치", "현재위치", "지금 위치", "지금위치", "여기", "여기서", "here", "my location", "current location", "我的位置", "当前位置")
+
+def is_here_word(q):
+    return str(q or "").strip().lower() in HERE_WORDS
+
+def here_link(request, end=None, purpose=None):
+    """휴대폰 GPS로 출발지를 잡는 지도 링크 (열면 브라우저가 위치를 묻고, 그 위치로 바로 길을 찾음. 위치는 저장하지 않음)"""
+    q = {"start": "here"}
+    if end and str(end).strip(): q["end"] = str(end).strip()
+    if purpose and str(purpose).strip(): q["purpose"] = str(purpose).strip()
+    return f"{PUBLIC_BASE_URL or str(request.base_url).rstrip('/')}/map?" + urllib.parse.urlencode(q)
 
 def _parse_xy(xy):
     try:
@@ -3178,6 +3210,12 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     avoid = [a.strip() for a in str(avoid_roads or "").replace("|", ",").split(",") if a.strip()]
 
     sxy, exy = (_parse_xy(start_xy) if start_xy else None), (_parse_xy(end_xy) if end_xy else None)
+    if is_here_word(start) and not sxy:
+        link = here_link(request, end=end, purpose=purpose)
+        return {"success": False, "need_gps": True, "gps_link": link,
+                "error": f"'내 위치'는 휴대폰 GPS가 있어야 알 수 있어요. 이 지도 링크를 휴대폰에서 열면 위치 사용을 묻고, 휴대폰이 가장 가까운 버스정류장을 출발지로 잡아 바로 길을 찾아요 (위치는 서버로 보내지 않음): {link}"}
+    if is_here_word(start) and sxy:
+        start = "내 위치"
     if run_req:
         if run_req.get("target_m") is None and loop_minutes:      # '40분 러닝' → 천천히 달리는 속도로 거리 계산
             run_req["target_m"] = max(RUN_MIN_M, min(RUN_MAX_M, float(loop_minutes) / RUN_PACE_MIN_PER_KM * 1000.0))
