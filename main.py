@@ -1120,8 +1120,9 @@ SEARCH_KINDS = {
     "银行": ("category", "BK9"), "景点": ("category", "AT4"), "停车场": ("category", "PK6"), "酒店": ("category", "AD5"),
     "住宿": ("category", "AD5"), "超市": ("category", "MT1"), "厕所": ("local", "toilet"), "公共厕所": ("local", "toilet"),
     "洗手间": ("local", "toilet"), "卫生间": ("local", "toilet"), "公交站": ("local", "bus_stop"), "车站": ("local", "bus_stop"),
+    "便利商店": ("category", "CS2"), "药局": ("category", "PM9"), "咖啡厅": ("category", "CE7"),
 }
-SEARCH_KIND_KO = {"咖啡店": "카페", "咖啡厅": "카페", "咖啡馆": "카페", "咖啡": "카페", "餐厅": "음식점", "饭店": "음식점", "美食": "음식점",
+SEARCH_KIND_KO = {"便利商店": "편의점", "药局": "약국", "咖啡店": "카페", "咖啡厅": "카페", "咖啡馆": "카페", "咖啡": "카페", "餐厅": "음식점", "饭店": "음식점", "美食": "음식점",
                   "吃饭": "음식점", "便利店": "편의점", "药店": "약국", "药房": "약국", "医院": "병원", "银行": "은행", "景点": "관광지",
                   "停车场": "주차장", "酒店": "숙소", "住宿": "숙소", "超市": "마트", "厕所": "화장실", "公共厕所": "화장실",
                   "洗手间": "화장실", "卫生间": "화장실", "公交站": "정류장", "车站": "정류장"}
@@ -1131,6 +1132,7 @@ def _parse_search(q):
     """'시청 주변 카페' → ('시청', '카페'), '용두암 근처 편의점' → ('용두암', '편의점'), '시청 카페' → ('시청', '카페')"""
     q = re.sub(r"\s+", " ", str(q or "")).strip()
     q = re.sub(r"\s*(찾아줘|찾아 줘|알려줘|알려 줘|어디|있어\??|보여줘)$", "", q).strip()
+    if not re.search(r"[가-힣]", q): q = zh_simplified(q)      # 번체로 적어도 (廁所 → 厕所)
     q = re.sub(r"^(在|找)\s*", "", q)
     q = re.sub(r"\s*(在哪里?|在哪儿|有吗|找一下)$", "", q).strip()
     m = _NEAR_SPLIT.match(q)
@@ -1256,11 +1258,47 @@ ZH_PLACE_ALIAS = {
 }
 
 
+# [2026-11-05] 사전에 없는 중국어 장소 이름: 한자를 한국어 소리로 읽어 봄 (西門公設市場 → 서문공설시장, 龍頭巖 → 용두암)
+#  - 제주 지명·시장·해변 이름은 대부분 한자어라 잘 맞음. 번체(대만·홍콩)·간체 모두 받음
+#  - 중국어로 뜻이 다른 낱말(机场=공항, 旅游区=관광단지 …)은 먼저 한국어 말로 바꿈
+ZH_WORD_KO = [("国际机场", "국제공항"), ("机场", "공항"), ("旅游度假区", "관광단지"), ("旅游区", "관광단지"), ("度假区", "관광단지"),
+              ("汉拿山", "한라산"), ("偶来", "올레"), ("客运站", "터미널"), ("巴士站", "정류장"), ("公交站", "정류장"), ("酒店", "호텔"),
+              ("星巴克", "스타벅스"), ("乐天", "롯데"), ("便利店", "편의점"), ("免税店", "면세점"), ("博物馆", "박물관"), ("美术馆", "미술관"),
+              ("海水浴场", "해수욕장"), ("海边", "해변"), ("海滩", "해변")]
+try:
+    import opencc as _opencc, hanja as _hanja
+    _T2S, _S2T = _opencc.OpenCC("t2s"), _opencc.OpenCC("s2t")
+except Exception as _e:          # 패키지가 없으면 이 기능만 꺼짐
+    print(f"ℹ️ [중국어 장소] 한자 읽기 기능을 쓸 수 없어요: {_e}")
+    _T2S = _S2T = _hanja = None
+
+def zh_simplified(q):
+    """번체 → 간체 (대만·홍콩 관광객이 쓴 글자도 같은 사전으로 찾게)"""
+    try: return _T2S.convert(q) if _T2S else q
+    except Exception: return q
+
+def zh_hanja_reading(q):
+    """중국어 장소 이름을 한국어 한자 소리로 (못 읽으면 None)"""
+    if not _hanja or not re.search(r"[\u4e00-\u9fff]", q or ""): return None
+    try:
+        t = zh_simplified(q)
+        parts = []
+        for zh, ko in ZH_WORD_KO:
+            t = t.replace(zh, f" {ko} ")
+        for chunk in re.split(r"(\s+)", t):
+            parts.append(_hanja.translate(_S2T.convert(chunk), "substitution") if re.search(r"[\u4e00-\u9fff]", chunk) else chunk)
+        out = re.sub(r"\s+", " ", "".join(parts)).strip()
+        return out if re.search(r"[가-힣]", out) and not re.search(r"[\u4e00-\u9fff]", out) else None
+    except Exception:
+        return None
+
 def _ko_place_query(query):
-    """한글이 없는 입력(중국어·영어)을 한국어 장소 이름으로 바꿀 수 있으면 바꿈 (대표 관광지 → 정류장 번역 순)"""
+    """한글이 없는 입력(중국어·영어)을 한국어 장소 이름으로 바꿀 수 있으면 바꿈 (대표 관광지 → 정류장 번역 → 한자 소리 순)"""
     q = str(query or "").strip()
     if not q or re.search(r"[가-힣]", q): return q
-    return ZH_PLACE_ALIAS.get(q) or bus.ko_from_foreign(q) or q
+    s_ = zh_simplified(q)
+    return (ZH_PLACE_ALIAS.get(q) or ZH_PLACE_ALIAS.get(s_) or bus.ko_from_foreign(q) or bus.ko_from_foreign(s_)
+            or zh_hanja_reading(q) or q)
 
 
 def search_kakao_place(query: str):
@@ -1269,10 +1307,11 @@ def search_kakao_place(query: str):
     → 주소처럼 생긴 입력은 '주소 검색'을 먼저, 아니면 장소 검색 후 못 찾으면 주소 검색으로 한 번 더 찾음"""
     # [2026-10-30] 중국어·영어로 적은 정류장 이름(예: 济州国际机场（600路）)은 한국어 이름으로 바꿔서 찾음 (정류장 번역 자료)
     if query and not re.search(r"[가-힣]", str(query)):
-        if str(query).strip() in ZH_PLACE_ALIAS:
-            query = ZH_PLACE_ALIAS[str(query).strip()]
+        qs = zh_simplified(str(query).strip())
+        if str(query).strip() in ZH_PLACE_ALIAS or qs in ZH_PLACE_ALIAS:
+            query = ZH_PLACE_ALIAS.get(str(query).strip()) or ZH_PLACE_ALIAS[qs]
         else:
-            hit = bus.stop_from_foreign(query)
+            hit = bus.stop_from_foreign(query) or bus.stop_from_foreign(qs)
             if hit: return hit
             query = _ko_place_query(query)
     looks_like_address = bool(ADDRESS_PATTERN.search(str(query)))
