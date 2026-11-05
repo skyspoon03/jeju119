@@ -308,7 +308,7 @@
   <div id="panelScroll">
     <div class="block" id="placeSearch">
       <form id="psForm" autocomplete="off" role="search">
-        <input id="psInput" type="search" enterkeyhint="search" placeholder="🔍 장소 찾기 — 예: 시청 주변 카페" data-zh-placeholder="🔍 找地点 — 例如：市厅附近的咖啡店" aria-label="장소 찾기" data-zh-aria-label="找地点">
+        <input id="psInput" type="search" enterkeyhint="search" placeholder="🔍 카페, 화장실… (내 위치 주변) 또는 '시청 주변 카페'" data-zh-placeholder="🔍 咖啡店、厕所…（我的位置附近）" aria-label="장소 찾기" data-zh-aria-label="找地点">
         <button type="submit" id="psBtn" data-zh="查找">찾기</button>
       </form>
       <div class="chips" id="psChips">
@@ -1369,7 +1369,9 @@
     showMsg('loading', L('찾고 있어요…', '正在查找…'));
     try {
       const params = { q: toKo(q) };
-      const m = q.match(/^(내 ?위치|현재 ?위치|여기|我的位置|当前位置)\s*(주변|근처|附近)?\s*(.*)$/);
+      let m = q.match(/^(내 ?위치|현재 ?위치|여기|我的位置|当前位置)\s*(주변|근처|附近)?\s*(.*)$/);
+      // '카페'처럼 어디인지 안 적으면 내 위치 주변에서 찾음
+      if (!m && !/(주변|근처|부근|인근|앞|옆|쪽|附近)/.test(q) && q.split(/\s+/).length === 1) m = [q, '', '', q];
       if (m) {          // '내 위치 주변 카페' → 휴대폰이 가장 가까운 정류장을 골라 그 근처에서 찾음 (GPS는 서버로 안 보냄)
         const lm = await nearestLandmark(await getHere());
         if (!lm) throw new Error(L('가까운 기준 지점을 찾지 못했어요.', '找不到附近的参考点。'));
@@ -1377,9 +1379,12 @@
       }
       const d = await (await fetch('/api/search?' + new URLSearchParams(params))).json();
       if (!d.success) { showMsg('error', esc(d.error || L('찾지 못했어요.', '没有找到。'))); return; }
+      if (m && d.center) d.center.name = L(`내 위치 근처(${d.center.name})`, `我的位置附近（${d.center.name}）`);
       clearMsg(); renderSearch(d);
-    } catch (e) { showMsg('error', esc(e.message || L('서버에 연결하지 못했어요.', '无法连接服务器。'))); }
-    finally { btn.disabled = false; }
+    } catch (e) {
+      showMsg('error', esc(e.message || L('서버에 연결하지 못했어요.', '无法连接服务器。')) +
+        L('<br>위치를 쓰기 어렵다면 검색창에 "시청 주변 카페"처럼 동네 이름을 함께 적어 주세요.', '<br>如果无法使用定位，请在搜索框输入地名，例如“市厅附近的咖啡店”。'));
+    } finally { btn.disabled = false; }
   }
   function renderSearch(d) {
     psLast = d; psLayer.clear(); if (popup) popup.setMap(null);
@@ -1423,9 +1428,12 @@
   }
   $('psForm').addEventListener('submit', e => { e.preventDefault(); placeSearch($('psInput').value); });
   document.querySelectorAll('#psChips [data-ps]').forEach(b => b.onclick = () => {
+    // 버튼: 검색창에 '○○ 주변'을 적어 뒀으면 그 동네, 아니면 내 위치 주변
     const what = b.dataset.ps, cur = $('psInput').value.trim();
-    const near = (cur.match(/^(.*?)\s*(주변|근처|부근|附近)/) || [])[1] || (hereStart ? '' : toKo($('startInput').value.trim())) || '제주시청';
-    $('psInput').value = `${near} 주변 ${what}`; placeSearch($('psInput').value);
+    const near = (cur.match(/^(.*?)\s*(주변|근처|부근|附近)/) || [])[1];
+    const here = !near || /^(내 ?위치|현재 ?위치|여기|我的位置|当前位置)$/.test(near);
+    $('psInput').value = here ? L(`내 위치 주변 ${what}`, `我的位置附近 ${what}`) : `${near} 주변 ${what}`;
+    placeSearch(here ? `내 위치 주변 ${what}` : $('psInput').value);
   });
 
   let curRun = null;
