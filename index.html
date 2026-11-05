@@ -319,7 +319,8 @@
           <button type="button" class="chip" data-run="하프" data-zh="半程马拉松">하프 (21.1km)</button>
           <button type="button" class="chip" data-run="풀코스" data-zh="全程马拉松">풀코스 (42.195km)</button>
           <button type="button" class="chip" data-run="반시계" title="해안을 반대 방향으로" data-zh="反方向" data-zh-title="沿海岸反方向">반대 방향</button>
-          <p class="hours" style="width:100%;margin:4px 0 0" data-zh="沿海岸自动生成。填写目的地就跑到目的地，不填就按距离沿海岸跑。">해안을 따라 만들어요. 도착지를 적으면 거기까지, 비우면 고른 거리만큼 이어요.</p>
+          <button type="button" class="chip" data-run="편도" title="반환점에서 돌아오지 않고 한 방향으로" data-zh="单程" data-zh-title="不折返，一直往前跑">편도</button>
+          <p class="hours" style="width:100%;margin:4px 0 0" data-zh="不填目的地：沿海岸跑到一半折返，原路回到起点（选“单程”则一直往前）。填写目的地：跑到目的地。">도착지를 비우면 해안을 따라 가다가 반환점에서 돌아 같은 길로 돌아와요 ('편도'를 고르면 한 방향). 도착지를 적으면 거기까지 가요.</p>
         </div>
         <div class="theme-wrap" id="themeWrap">
           <p><span data-zh="想走什么样的路？可以多选">어떤 길로 갈까요? 여러 개 함께 고를 수 있어요</span> <span id="themeHint" style="color:var(--faint)"></span></p>
@@ -381,7 +382,7 @@
         <span class="route-theme" id="rTheme"></span>
         <div class="facts">
           <div><b class="num" id="sDist">-</b><small data-zh="距离">거리</small></div>
-          <div><b class="num" id="sTime">-</b><small data-zh="步行时间">걷는 시간</small></div>
+          <div><b class="num" id="sTime">-</b><small id="sTimeLbl" data-zh="步行时间">걷는 시간</small></div>
           <div class="score"><b class="num" id="sScore">-</b><small data-zh="安全分数">안전 점수</small></div>
         </div>
 
@@ -905,7 +906,7 @@
 
   // ── 입력 (안내 방식 · 산책 시간 · 경로 종류) ──────────────────
   // [수정 2026-10-15 #32] 경로 종류 여러 개 고르기 (최대 3개, '장소가 많은 길'은 하나만)
-  let mode = 'route', minutes = '30', picked = ['밝은 길'], runDist = '10km', runRev = false;
+  let mode = 'route', minutes = '30', picked = ['밝은 길'], runDist = '10km', runRev = false, runOne = false;
   const PLACE_THEMES = new Set(['바닷가 길', '카페가 많은 길', '음식점이 많은 길', '관광지가 많은 길', '옷가게가 많은 길', '__custom']);
   function press(groupSel, attr, val) {
     document.querySelectorAll(`${groupSel} [${attr}]`).forEach(b => b.setAttribute('aria-pressed', String(b.getAttribute(attr) === val)));
@@ -942,10 +943,10 @@
   document.querySelectorAll('.seg [data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
   document.querySelectorAll('#minuteChips [data-min]').forEach(b => b.onclick = () => { minutes = b.dataset.min; press('#minuteChips', 'data-min', minutes); });
   function pressRun() {
-    document.querySelectorAll('#runChips [data-run]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.run === '반시계' ? runRev : b.dataset.run === runDist)));
+    document.querySelectorAll('#runChips [data-run]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.run === '반시계' ? runRev : b.dataset.run === '편도' ? runOne : b.dataset.run === runDist)));
   }
   document.querySelectorAll('#runChips [data-run]').forEach(b => b.onclick = () => {
-    if (b.dataset.run === '반시계') runRev = !runRev; else runDist = b.dataset.run;
+    if (b.dataset.run === '반시계') runRev = !runRev; else if (b.dataset.run === '편도') runOne = !runOne; else runDist = b.dataset.run;
     pressRun();
   });
   document.querySelectorAll('#themeChips [data-theme]').forEach(b => b.onclick = () => {
@@ -1198,7 +1199,7 @@
       const pq = String(q.purpose || '');
       const mk = pq.match(/(\d+)\s*km/);
       runDist = /하프/.test(pq) ? '하프' : /풀|마라톤/.test(pq) ? '풀코스' : mk ? mk[1] + 'km' : runDist;
-      runRev = /반시계|반대/.test(pq); pressRun();
+      runRev = /반시계|반대/.test(pq); runOne = /편도/.test(pq); pressRun();
     }
     if (isLoop && d.loop) { minutes = String(d.loop.minutes); press('#minuteChips', 'data-min', minutes); }
     const chipVals = [...document.querySelectorAll('#themeChips [data-theme]')].map(b => b.dataset.theme);
@@ -1220,9 +1221,15 @@
       : `<b>${esc(sN)}</b> → <b>${esc(eN)}</b><br>${esc(tz(d.theme_name))}`;
 
     $('rTitle').textContent = isLoop ? L(`${sN}에서 한 바퀴`, `从${sN}出发绕一圈`) : `${sN} → ${eN}`;
+    if (d.run && d.run.kind === 'out_back') {      // 왕복 러닝: '출발 → 출발' 대신
+      $('sumText').innerHTML = L(`<b>${esc(sN)}</b> 출발·도착 왕복<br>러닝 코스`, `<b>${esc(sN)}</b> 往返<br>跑步路线`);
+      $('rTitle').textContent = L(`${sN} 왕복 러닝`, `${sN} 往返跑`);
+    }
     $('rTheme').textContent = tz(d.theme_name);
     $('sDist').textContent = fmtM(d.route.distance_m);
     $('sTime').textContent = d.route.time_min + L('분', '分钟');
+    $('sTimeLbl').textContent = d.run ? L('천천히 달리면', '慢跑约') : L('걷는 시간', '步行时间');
+    if (d.run) $('sTime').textContent = d.run.run_time_min + L('분', '分钟');
     const s = d.safety || {};
     $('sScore').textContent = Math.round(s.score ?? 0);
     renderStrip(d);
@@ -1287,12 +1294,20 @@
         layers.ends.add(pin(w.lat, w.lng, '💧', css('--stop'), `<b>${L('물 보충', '补水')}</b><br>${esc(w.name)} · ${L('출발 후', '出发后')} ${km(w.at_m)}`, 930, 'stop'));
         items.push(`<li><span class="n" style="background:var(--stop)">💧</span><span><span class="km">${km(w.at_m)}</span>${esc(w.name)}</span></li>`);
       });
+      if (run.turn) {
+        layers.ends.add(pin(run.turn.lat, run.turn.lng, '↩', css('--lamp'), `<b>${L('반환점', '折返点')}</b><br>${L('출발 후', '出发后')} ${km(run.turn.at_m)}`, 960, 'stop'));
+        items.unshift(`<li><span class="n" style="background:var(--lamp);color:#fff">↩</span><span><span class="km">${km(run.turn.at_m)}</span>${L('반환점 — 여기서 돌아서 왔던 길로', '折返点 — 从这里原路返回')}</span></li>`);
+      }
+      (run.toilets || []).forEach(t => {
+        layers.ends.add(pin(t.lat, t.lng, '🚻', css('--sea'), `<b>${L('공중화장실', '公共厕所')}</b><br>${esc(t.name)} · ${L('출발 후', '出发后')} ${km(t.at_m)}`, 920, 'stop'));
+        items.push(`<li><span class="n" style="background:var(--sea);color:#fff">🚻</span><span><span class="km">${km(t.at_m)}</span>${esc(t.name)}</span></li>`);
+      });
       if (!(run.water || []).length) items.push(`<li class="empty">${L('길 가까이 편의점을 찾지 못했어요. 물을 꼭 챙기세요', '路边没有找到便利店，请自带饮用水')}</li>`);
       (run.store_gaps || []).forEach(g => items.push(`<li><span class="n" style="background:var(--warn);color:#fff">!</span><span>${km(g.start_m)} ~ ${km(g.end_m)}: ${L('편의점이 없는 긴 구간', '很长一段没有便利店')}</span></li>`));
       (run.long_dark || []).slice(0, 4).forEach(g => items.push(`<li><span class="n" style="background:var(--night);color:#fff">🌙</span><span>${km(g.start_m)} ~ ${km(g.end_m)}: ${L('가로등이 거의 없어요 (낮에 달리기)', '几乎没有路灯（建议白天跑）')}</span></li>`));
       (run.steep || []).forEach(g => items.push(`<li><span class="n" style="background:var(--lamp);color:#fff">⛰</span><span>${km(g.at_m)}: ${L(`짧은 오르막 약 ${Math.round(g.rise_m)}m (경사 ${g.pct}%)`, `短上坡约 ${Math.round(g.rise_m)}m（坡度 ${g.pct}%）`)}</span></li>`));
       $('runList').innerHTML = items.join('');
-      $('runRule').textContent = L(`지나는 곳: ${(run.legs || []).map(l => `${l.name}(${km(l.at_m)})`).join(' → ')}. ${run.anchor_rule}.`,
+      $('runRule').textContent = L(`${(run.legs || []).length ? '지나는 곳: ' + run.legs.map(l => `${l.name}(${km(l.at_m)})`).join(' → ') + '. ' : ''}${run.coast_pct != null && run.kind !== 'inland' ? `길의 ${run.coast_pct}%가 바다 바로 옆. ` : ''}${run.anchor_rule}.${run.toilet_source ? ' 화장실: ' + run.toilet_source + '.' : ''}`,
                                    `途经：${(run.legs || []).map(l => `${l.name}(${km(l.at_m)})`).join(' → ')}`);
     }
 
@@ -1627,7 +1642,7 @@
     }
     if (mode === 'run') {
       const r = { start: toKo($('startInput').value.trim()), end: toKo($('endInput').value.trim()),
-                  purpose: `러닝 코스 ${runDist}${runRev ? ' 반시계' : ''}` };
+                  purpose: `러닝 코스 ${runDist}${runRev ? ' 반시계' : ''}${runOne ? ' 편도' : ''}` };
       if (!r.start) { showMsg('error', L('출발지를 적어 주세요.', '请输入出发地。')); $('startInput').focus(); return; }
       if (!r.end) delete r.end;
       runSearch(r, $('searchBtn')); return;

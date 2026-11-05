@@ -13,9 +13,16 @@ mcp = MCPServer("Jeju-SAFE-119", version="1.0.0",
 FASTAPI_BASE_URL = os.environ.get("FASTAPI_BASE_URL", "http://127.0.0.1:8000")   # 서버에 올릴 땐 환경변수로 바꿀 수 있음
 
 THEME_LIST = ("빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 언덕 길(오르막 많은 운동 길) / 옷가게가 많은 길 / 음식점이 많은 길 / "
-              "관광지가 많은 길 / 카페가 많은 길 / 그 외(직접 말하기)")
+              "관광지가 많은 길 / 카페가 많은 길 / 러닝 코스(달리기·마라톤, 5km 넘어도 됨) / 그 외(직접 말하기)")
+RUN_WORDS = ("러닝", "런닝", "마라톤", "달리기", "조깅", "뛰기", "러너", "하프", "풀코스")
 THEME_CHOICES = THEME_LIST.replace(" / ", ", ")
 
+
+RUN_REPLY_GUIDE = (
+    "\n💬 답하는 법(러닝 코스): 총거리와 왕복·편도(왕복이면 반환점 위치), 지나는 곳 몇 군데, 바다 옆 비율, 오르막 한 줄, "
+    "물 살 편의점과 공중화장실 위치(km), 편의점 없는 긴 구간·가로등 없는 긴 구간(밤엔 피하기)을 짧게 전하세요. "
+    "안전 점수 숫자와 짧은 어두운 구간 목록은 말하지 않아도 됩니다. 인도가 없는 곳은 차 조심하라고 한 줄 붙이고, 지도 링크는 꼭 함께 주세요. "
+    "다른 거리·방향을 원하면 purpose 를 '러닝 코스 5km', '러닝 코스 하프 반시계', '러닝 코스 10km 편도'처럼 바꿔 다시 부르세요.\n")
 
 # [수정 2026-10-24] PlayMCP 가이드(도구 설명 1,024자 이내)에 맞추려고, 결과를 설명하는 방법은 도구 설명 대신 결과 끝에 붙임
 ROUTE_REPLY_GUIDE = (
@@ -48,6 +55,7 @@ SERVICE_INTRO = """제주 SAFE-119 소개 (사용자에게 3~5줄로 쉽게 풀�
 7. 목적지 추천 — "제주대에서 주변 바다", "애월 쪽 맛집", "숙소 근처 먹을 데"처럼 대충 말해도 후보를 골라 주고, 음식점은 가게가 몰려 있는 '음식점 거리'를 찾아 줍니다.
 8. 지도 페이지 — 결과마다 지도 링크를 주고, 지도의 '걷는 길 한 줄' 띠에서 어두운 구간과 오르막을 한눈에 볼 수 있습니다.
 9. 관광 데이터 — 제주관광빅데이터플랫폼 자료로 '밤에 관광객이 많이 가는 해변·시장'(밤 산책)과 '무장애 관광지(휠체어·유모차로 다니기 편하게 만든 곳)'를 추천하고, 길이 지나는 동네가 관광객에게 어떤 곳인지(방문 순위, 저녁 인기) 알려 줍니다.
+10. 러닝 코스 — "신촌포구에서 하프 마라톤", "용두암에서 10km 러닝"처럼 말하면 해안을 따라 한 번에 긴 코스를 만듭니다 (5km 제한 없음). 출발지만 말하면 반환점에서 돌아 같은 길로 오는 왕복, "편도"라고 하면 한 방향. 5km·하프 지점, 물 살 편의점, 공중화장실, 가로등 없는 구간, 오르막을 함께 알려 줍니다.
 
 시작 방법 예시 (하나를 골라 권하세요):
 - "제주시외버스터미널에서 탑동광장까지 밝고 평평한 길로 가고 싶어"
@@ -125,7 +133,7 @@ def calculate_context_route(
     """Jeju Safe Walk (제주안심산책로): recommends and explains a walking route in Jeju (start → end) or a loop walk that returns to the start. Uses Tmap pedestrian paths and Jeju public data: street and security lamps, women's safe-return routes, nearby shops, elevation and Jeju tourism big data.
     purpose must be what the user said or picked. Never choose it yourself from the time of day, distance or situation; if not chosen yet, call find_places and ask first.
     Loop walk: leave end empty and set minutes; for another course raise variant by 1.
-    If the result says a condition is unsupported, relay the reason and offer the other choices. If no places were found, retry once with a synonym (빵집→베이커리). If it is too far to walk, call plan_bus_trip.
+    If the result says a condition is unsupported, relay the reason and offer the other choices. If no places were found, retry once with a synonym (빵집→베이커리). If it is too far to walk, call plan_bus_trip, unless the user wants to run: then use purpose '러닝 코스' (no 5km limit).
     Follow the reply guide at the end of the result and always share the map link."""
     try:
         params = {"start": start, "purpose": purpose}
@@ -137,7 +145,9 @@ def calculate_context_route(
         if vn: params["via_name"] = vn
         if vn and not vx:     # 좌표 없이 이름만 왔으면 서버가 이름으로 찾게 함 (들를 곳이 조용히 빠지는 것 방지)
             params["stops"] = vn.replace("|", ",")
-        if minutes or not params.get("end"): params["loop_minutes"] = int(minutes or 30)
+        is_run = any(k in str(purpose or "") for k in RUN_WORDS)
+        if minutes: params["loop_minutes"] = int(minutes)          # 러닝 코스면 '몇 분 달리기' → 거리로 바꿈
+        elif not params.get("end") and not is_run: params["loop_minutes"] = 30
         if variant: params["variant"] = int(variant)
         if avoid_roads: params["avoid_roads"] = avoid_roads
         res = requests.get(f"{FASTAPI_BASE_URL}/api/navigate", params=params, timeout=120).json()
@@ -152,7 +162,9 @@ def calculate_context_route(
                 hint = (f"\n→ 버스 안내가 가능합니다. 사용자에게 묻지 말고 바로 plan_bus_trip 을 부르세요 "
                         f"(start, end 와 start_xy=\"{res.get('start_xy')}\", end_xy=\"{res.get('end_xy')}\", purpose 는 같은 값)."
                         if res.get("bus_ready") else "")
-                return f"🚌 {res.get('error')}{hint}"
+                run_hint = ("\n→ 사용자가 달리기·러닝·마라톤 코스를 원하면 버스 대신 purpose='러닝 코스'(필요하면 '+ 평지 길' 없이, 거리는 '러닝 코스 10km'처럼)로 "
+                            "다시 부르세요. 러닝 코스는 5km 제한이 없고 화장실·편의점도 함께 알려 줍니다.")
+                return f"🚌 {res.get('error')}{hint}{run_hint}"
             return f"❌ 경로 탐색 실패: {res.get('error', '위치를 찾을 수 없습니다.')}"
 
         mode = res.get("mode", "route")
@@ -166,7 +178,10 @@ def calculate_context_route(
         loop = res.get("loop") or {}
 
         # ── 거리 / 비교 ──
-        if mode == "loop":
+        run = res.get("run")
+        if run:
+            compare_str = f"러닝 코스 ({run.get('direction')})"
+        elif mode == "loop":
             compare_str = (f"{loop.get('minutes')}분 산책 코스 ({loop.get('direction') or '들를 곳 경유'} 방향, "
                            f"같은 길로 되돌아오는 구간 {loop.get('retrace_pct', 0)}%, 비교한 코스 {loop.get('compared')}개)")
         elif has_alt and comp:
@@ -181,6 +196,10 @@ def calculate_context_route(
         dark = rec.get("dark_sections", [])
         dark_str = ("\n".join([f"   • 출발 후 {d['start_m']:,}m ~ {d['end_m']:,}m 구간: 가로등이 적어 어두울 수 있음" for d in dark])
                     if dark else "   • 가로등이 특히 적은 구간 없음")
+        if run:      # 러닝 코스는 길어서 짧은 어두운 구간까지 다 적지 않음 (긴 구간은 러닝 코스 줄에)
+            dm = sum(d['end_m'] - d['start_m'] for d in dark)
+            dark_str = (f"   • 어두운 구간 모두 합쳐 {dm / 1000:.1f}km (코스의 {run.get('dark_pct', 0)}%). 1km 넘게 이어지는 곳은 위 러닝 코스 줄 참고. 해가 진 뒤에는 피하세요."
+                        if dark else "   • 가로등이 특히 적은 구간 없음")
 
         mean_safe, min_safe = stats.get('route_safe_paths_mean_dist'), stats.get('route_safe_paths_min_dist')
         if mean_safe is None:
@@ -221,6 +240,9 @@ def calculate_context_route(
             if src:
                 places_block += f"   (장소 정보 출처: {({'kakao': '카카오 장소 검색', 'tmap': '티맵 장소 검색', 'local': '공공데이터 파일'}).get(src, src)})\n"
 
+        if not run and "바닷가" in str(theme) and stats.get("coast_pct") is not None:
+            places_block += f"\n🌊 바다 가까운 정도: 길의 {stats['coast_pct']}%가 바다에서 120m 안 (높이 자료의 해안선 기준)\n"
+
         sug = res.get("nearby_suggestion")
         if sug:
             extra = f"들르면 약 {sug['extra_min']}분({sug['extra_m']:,}m) 더 걸림" if sug.get("extra_m") is not None else "추가 시간 계산 실패"
@@ -245,10 +267,15 @@ def calculate_context_route(
             km = lambda m: f"{m / 1000:.1f}km"
             run_str = (f"🏃 러닝 코스: 총 {km(run['distance_m'])} ({run.get('direction')}), 천천히 달리면(1km {run.get('pace_min_per_km')}분) 약 {run.get('run_time_text')}\n"
                        + (f"   ⚠️ {run['note']}\n" if run.get("note") else "")
-                       + "   지나는 곳: " + " → ".join(f"{l['name']}({km(l['at_m'])})" for l in run.get("legs", [])) + "\n"
+                       + (f"   ↩️ 반환점: 출발 후 {km(run['turn']['at_m'])}" + (f" ({run['turn']['near']} 지난 곳)" if run['turn'].get('near') else "")
+                          + " — 여기서 돌아서 왔던 길 그대로 돌아옴\n" if run.get("turn") else "")
+                       + ("   지나는 곳: " + " → ".join(f"{l['name']}({km(l['at_m'])})" for l in run.get("legs", [])) + "\n" if run.get("legs") else "")
+                       + (f"   🌊 길의 {run['coast_pct']}%가 바다 바로 옆(120m 안)\n" if run.get("coast_pct") is not None and run.get("kind") != "inland" else "")
                        + ("   거리 표시: " + ", ".join(f"{m['label']}" for m in run.get("km_marks", [])) + " (지도에 핀으로 표시)\n" if run.get("km_marks") else "")
                        + ("   💧 물 보충(길 가까운 편의점): " + ", ".join(f"{km(w['at_m'])} {w['name']}" for w in run["water"]) + "\n"
                           if run.get("water") else "   💧 길 가까이 편의점을 찾지 못함 → 물을 꼭 챙기라고 안내\n")
+                       + ("   🚻 공중화장실(길에서 200m 안): " + ", ".join(f"{km(t['at_m'])} {t['name']}" for t in run["toilets"]) + f" (출처: {run.get('toilet_source')})\n"
+                          if run.get("toilets") else (f"   🚻 길 가까이 공중화장실 자료가 없음 ({run.get('toilet_source')}) → 편의점·해수욕장 화장실 이용 안내\n" if run.get("toilet_source") else ""))
                        + "".join(f"   ⚠️ {km(g['start_m'])}~{km(g['end_m'])}: 편의점이 없는 긴 구간\n" for g in run.get("store_gaps", []))
                        + "".join(f"   🌙 {km(g['start_m'])}~{km(g['end_m'])}: 가로등이 거의 없음 (낮에 달리기)\n" for g in run.get("long_dark", [])[:4])
                        + "".join(f"   ⛰️ {km(g['at_m'])} 지점: 짧은 오르막 약 {g['rise_m']:.0f}m (경사 {g['pct']}%)\n" for g in run.get("steep", []))
@@ -270,8 +297,9 @@ def calculate_context_route(
                if any(v >= 0.3 for v in (res.get("timing") or {}).values()) else "") + "\n"
             f"📋 이 길을 고른 이유: {res.get('selection_reason', '')}\n"
             + (f"⚠️ {notice}\n" if notice else "")
-            + f"\n🚶 거리: {rec.get('distance_m', 0):,}m (약 {rec.get('time_min', 0)}분) — {compare_str}\n"
-            f"🛣️ 지나가는 도로: {rec.get('main_roads', '도로명 없음')}\n"
+            + (f"\n🏃 거리: {rec.get('distance_m', 0):,}m — {compare_str}\n" if run else
+               f"\n🚶 거리: {rec.get('distance_m', 0):,}m (약 {rec.get('time_min', 0)}분) — {compare_str}\n")
+            + f"🛣️ 지나가는 도로: {rec.get('main_roads', '도로명 없음')}\n"
             f"{stops_block}"
             f"{run_str}"
             f"{elev_str}\n"
@@ -286,7 +314,7 @@ def calculate_context_route(
             f"{places_block}\n"
             f"{tour_str}"
             f"🗺️ 지도로 보기(추천 경로 그대로 표시): {res.get('map_url', '')}\n"
-            + ROUTE_REPLY_GUIDE
+            + (RUN_REPLY_GUIDE if run else ROUTE_REPLY_GUIDE)
         )
 
     except requests.exceptions.Timeout:
