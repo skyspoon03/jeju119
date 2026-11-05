@@ -1113,17 +1113,33 @@ SEARCH_KINDS = {
     "병원": ("category", "HP8"), "은행": ("category", "BK9"), "관광지": ("category", "AT4"), "주차장": ("category", "PK6"),
     "숙소": ("category", "AD5"), "호텔": ("category", "AD5"), "마트": ("category", "MT1"), "문화시설": ("category", "CT1"),
     "화장실": ("local", "toilet"), "공중화장실": ("local", "toilet"), "정류장": ("local", "bus_stop"), "버스정류장": ("local", "bus_stop"),
+    # [2026-11-05] 중국어로 찾기 (중국인 관광객)
+    "咖啡店": ("category", "CE7"), "咖啡厅": ("category", "CE7"), "咖啡馆": ("category", "CE7"), "咖啡": ("category", "CE7"),
+    "餐厅": ("category", "FD6"), "饭店": ("category", "FD6"), "美食": ("category", "FD6"), "吃饭": ("category", "FD6"),
+    "便利店": ("category", "CS2"), "药店": ("category", "PM9"), "药房": ("category", "PM9"), "医院": ("category", "HP8"),
+    "银行": ("category", "BK9"), "景点": ("category", "AT4"), "停车场": ("category", "PK6"), "酒店": ("category", "AD5"),
+    "住宿": ("category", "AD5"), "超市": ("category", "MT1"), "厕所": ("local", "toilet"), "公共厕所": ("local", "toilet"),
+    "洗手间": ("local", "toilet"), "卫生间": ("local", "toilet"), "公交站": ("local", "bus_stop"), "车站": ("local", "bus_stop"),
 }
-_NEAR_SPLIT = re.compile(r"^(.*?)\s*(?:주변|근처|부근|앞|옆|인근|쪽)(?:에|의|에서)?\s+(.+)$")
+SEARCH_KIND_KO = {"咖啡店": "카페", "咖啡厅": "카페", "咖啡馆": "카페", "咖啡": "카페", "餐厅": "음식점", "饭店": "음식점", "美食": "음식점",
+                  "吃饭": "음식점", "便利店": "편의점", "药店": "약국", "药房": "약국", "医院": "병원", "银行": "은행", "景点": "관광지",
+                  "停车场": "주차장", "酒店": "숙소", "住宿": "숙소", "超市": "마트", "厕所": "화장실", "公共厕所": "화장실",
+                  "洗手间": "화장실", "卫生间": "화장실", "公交站": "정류장", "车站": "정류장"}
+_NEAR_SPLIT = re.compile(r"^(.*?)\s*(?:주변|근처|부근|앞|옆|인근|쪽|附近|周边|周围|旁边)(?:에|의|에서|的)?\s*(.+)$")
 
 def _parse_search(q):
     """'시청 주변 카페' → ('시청', '카페'), '용두암 근처 편의점' → ('용두암', '편의점'), '시청 카페' → ('시청', '카페')"""
     q = re.sub(r"\s+", " ", str(q or "")).strip()
     q = re.sub(r"\s*(찾아줘|찾아 줘|알려줘|알려 줘|어디|있어\??|보여줘)$", "", q).strip()
+    q = re.sub(r"^(在|找)\s*", "", q)
+    q = re.sub(r"\s*(在哪里?|在哪儿|有吗|找一下)$", "", q).strip()
     m = _NEAR_SPLIT.match(q)
-    if m: return m.group(1).strip(), m.group(2).strip()
+    if m and m.group(1).strip(): return m.group(1).strip(), m.group(2).strip()
     parts = q.rsplit(" ", 1)
     if len(parts) == 2 and any(k in parts[1] for k in SEARCH_KINDS): return parts[0], parts[1]
+    if not re.search(r"[가-힣]", q):        # '济州市厅咖啡店'처럼 붙여 쓴 중국어 (한국어 '중앙병원' 같은 가게 이름은 그대로 이름 검색)
+        for k in sorted(SEARCH_KINDS, key=len, reverse=True):
+            if q.endswith(k) and len(q) > len(k) + 1: return q[: -len(k)].rstrip("的 ").strip(), k
     return None, q
 
 @app.get("/api/search")
@@ -1181,7 +1197,7 @@ def place_search(request: Request, q: str = Query(""), near: str = Query(None), 
         out.append({"name": sv(p.get("name")) or "이름 없음", "category": sv(p.get("category")), "address": sv(p.get("address")),
                     "lat": p["lat"], "lng": p["lng"], "dist_m": int(haversine_distance(center["lat"], center["lng"], p["lat"], p["lng"]))})
     out.sort(key=lambda x: x["dist_m"])
-    return {"success": True, "query": {"q": q, "near": center["name"], "what": key or what, "radius_m": R},
+    return {"success": True, "query": {"q": q, "near": center["name"], "what": SEARCH_KIND_KO.get(key, key) or what, "what_zh": key if key in SEARCH_KIND_KO else None, "radius_m": R},
             "center": {"name": center["name"], "lat": center["lat"], "lng": center["lng"]},
             "count": len(out), "items": out[:20], "source": source,
             "note": "가까운 순이에요 (직선거리). 별점·리뷰는 쓰지 않아요. 영업 여부는 가기 전에 확인해 주세요."}

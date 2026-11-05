@@ -1370,16 +1370,20 @@
     showMsg('loading', L('찾고 있어요…', '正在查找…'));
     try {
       const params = { q: toKo(q) };
-      let m = q.match(/^(내 ?위치|현재 ?위치|여기|我的位置|当前位置)\s*(주변|근처|附近)?\s*(.*)$/);
+      let m = q.match(/^(내 ?위치|현재 ?위치|여기|我的位置|当前位置|我这里|这里)\s*(주변|근처|附近|周边|周围)?\s*(.*)$/);
       // '카페'처럼 종류만 적으면 내 위치 주변에서 찾음. '서문시장'처럼 장소 이름이면 그 장소를 찾음(내 위치가 있으면 가까운 순)
-      const KINDS = /^(카페|커피|음식점|식당|맛집|밥집|편의점|약국|병원|은행|관광지|주차장|숙소|호텔|마트|화장실|공중화장실|정류장|버스정류장|咖啡店|咖啡|餐厅|便利店|药店|厕所|公共厕所)$/;
-      const ZH_KIND = { '咖啡店': '카페', '咖啡': '카페', '餐厅': '음식점', '便利店': '편의점', '药店': '약국', '厕所': '화장실', '公共厕所': '화장실' };
-      if (!m && !/(주변|근처|부근|인근|앞|옆|쪽|附近)/.test(q) && KINDS.test(q)) m = [q, '', '', ZH_KIND[q] || q];
+      const ZH_KIND = { '咖啡店': '카페', '咖啡厅': '카페', '咖啡馆': '카페', '咖啡': '카페', '餐厅': '음식점', '饭店': '음식점', '美食': '음식점',
+                        '便利店': '편의점', '药店': '약국', '药房': '약국', '医院': '병원', '超市': '마트', '酒店': '숙소',
+                        '厕所': '화장실', '公共厕所': '화장실', '洗手间': '화장실', '卫生间': '화장실', '公交站': '정류장', '车站': '정류장' };
+      const KINDS = /^(카페|커피|음식점|식당|맛집|밥집|편의점|약국|병원|은행|관광지|주차장|숙소|호텔|마트|화장실|공중화장실|정류장|버스정류장)$/;
+      const NEAR_RE = /(주변|근처|부근|인근|앞|옆|쪽|附近|周边|周围|旁边)/;
+      if (!m && !NEAR_RE.test(q) && (KINDS.test(q) || ZH_KIND[q])) m = [q, '', '', ZH_KIND[q] || q];
+      if (m && ZH_KIND[String(m[3]).replace(/^的/, '')]) m[3] = ZH_KIND[String(m[3]).replace(/^的/, '')];
       if (m) {          // '내 위치 주변 카페' → 휴대폰이 가장 가까운 정류장을 골라 그 근처에서 찾음 (GPS는 서버로 안 보냄)
         const lm = await nearestLandmark(await getHere());
         if (!lm) throw new Error(L('가까운 기준 지점을 찾지 못했어요.', '找不到附近的参考点。'));
         Object.assign(params, { q: '', what: toKo(m[3] || '카페'), near: lm.name, near_xy: `${lm.lat},${lm.lng}` });
-      } else if (!/(주변|근처|부근|인근|앞|옆|쪽|附近)/.test(q) && hereStart) {
+      } else if (!NEAR_RE.test(q) && hereStart) {
         params.near_xy = hereStart.xy;        // 이미 '내 위치'를 잡아 뒀으면 이름 검색 결과를 가까운 순으로
       }
       const d = await (await fetch('/api/search?' + new URLSearchParams(params))).json();
@@ -1399,7 +1403,7 @@
     if (d.kind === 'name') $('psHead').innerHTML = L(`<b>'${esc(d.query.what)}'</b>(으)로 찾은 곳 ${d.count}곳` + (d.center ? ' · 내 위치에서 거리 함께 표시' : ''),
                                                       `按名称 <b>“${esc(d.query.what)}”</b> 找到 ${d.count} 处` + (d.center ? ' · 显示离我的距离' : ''));
     else $('psHead').innerHTML = L(`<b>${esc(c.name)}</b> 주변 ${fmtM(d.query.radius_m)} 안 <b>${esc(d.query.what)}</b> ${d.count}곳 · 가까운 순`,
-                              `<b>${esc(c.name)}</b> 周边 ${fmtM(d.query.radius_m)} 内的 <b>${esc(d.query.what)}</b> ${d.count} 处 · 按距离排序`);
+                              `<b>${esc(c.name)}</b> 周边 ${fmtM(d.query.radius_m)} 内的 <b>${esc(d.query.what_zh || ({ '카페': '咖啡店', '음식점': '餐厅', '편의점': '便利店', '화장실': '厕所', '약국': '药店' })[d.query.what] || d.query.what)}</b> ${d.count} 处 · 按距离排序`);
     $('psNote').textContent = d.source === 'local' ? L('출처: 제주 공공데이터 파일 (화장실은 제주시 자료만)', '来源：济州公共数据文件') : L('출처: 카카오 장소 검색 · 별점·리뷰는 쓰지 않아요. 영업 여부는 가기 전에 확인해 주세요.', '来源：Kakao 地点搜索 · 不使用评分和评论，去之前请确认是否营业。');
     const list = $('psList'); list.innerHTML = '';
     if (!items.length) list.innerHTML = `<li class="empty">${d.kind === 'name' ? L('그 이름으로 제주에서 찾은 곳이 없어요. 이름을 조금 바꿔 보세요.', '在济州没有找到这个名称，请换个说法再试。') : L('이 근처에서 찾지 못했어요. 더 넓은 동네 이름으로 찾아 보세요.', '附近没有找到，请换个更大的地名再试。')}</li>`;
