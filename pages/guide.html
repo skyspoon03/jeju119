@@ -1,5 +1,5 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>제주 SAFE-119 사용 안내</title>
+<title>안심제주 사용 안내</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css"><style>:root{--ink:#23292E;--sub:#5B646B;--line:#E3E6E4;--sea:#0E6E7E;--lamp:#EE7A1A;--bg:#F6F7F5}
 @media (prefers-color-scheme:dark){:root{--ink:#E8ECEE;--sub:#A5AEB4;--line:#33393E;--bg:#171B1E}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 Pretendard,-apple-system,"Malgun Gothic",sans-serif}
@@ -11,11 +11,11 @@ a{color:var(--sea)}ul{padding-left:20px}.en{margin-top:40px;padding-top:20px;bor
 <a href="/map">지도</a><a href="/guide" aria-current="page">사용 안내</a><a href="/analysis">데이터 분석</a><a href="/sources">데이터 출처</a><a href="/privacy">개인정보</a>
 </nav>
 
-<h1>제주 SAFE-119 사용 안내</h1>
-<p class="sub">가로등·안전시설·주변 장소로 고른 제주 걷기 길</p>
+<h1>안심제주 사용 안내</h1>
+<p class="sub">가로등·안전시설·주변 장소로 고른 제주 걷기 길 · 安心济州 · 예전 이름: 제주 SAFE-119, 카카오 PlayMCP 이름: 제주안심산책로</p>
 
 <h2>무엇을 하나요</h2>
-<p>일반 지도 앱은 빠른 길만 알려주지만, 제주 SAFE-119는 제주 공공데이터로 길을 하나하나 따져 보고 원하는 조건에 맞는 걷기 길을 골라 줍니다.</p>
+<p>일반 지도 앱은 빠른 길만 알려주지만, 안심제주는 제주 공공데이터로 길을 하나하나 따져 보고 원하는 조건에 맞는 걷기 길을 골라 줍니다.</p>
 <ul>
 <li><b>밝은 길</b>: 제주시·서귀포시 가로등·보안등 위치로 길의 밝기와 어두운 구간을 계산하고, 파출소·편의점·여성안심귀갓길을 더해 100점 만점 안전 점수를 매깁니다.</li>
 <li><b>조건 섞기</b>: "밝은 길 + 카페가 많은 길"처럼 여러 조건을 함께 맞추는 길을 찾습니다.</li>
@@ -35,7 +35,7 @@ a{color:var(--sea)}ul{padding-left:20px}.en{margin-top:40px;padding-top:20px;bor
 <h2>Claude에 연결하기</h2>
 <ol>
 <li>claude.ai → <b>Customize → Connectors → + Add → Add custom connector</b></li>
-<li>이름: <code>제주 SAFE-119</code>, URL: <code>{{BASE}}/mcp</code></li>
+<li>이름: <code>안심제주</code>, URL: <code>{{BASE}}/mcp</code></li>
 <li>인증: <b>No sign in</b> (로그인이나 키가 필요 없습니다)</li>
 </ol>
 
@@ -73,6 +73,6 @@ a{color:var(--sea)}ul{padding-left:20px}.en{margin-top:40px;padding-top:20px;bor
 <p>{{CONTACT}} · <a href="{{BASE}}/privacy">개인정보 처리방침</a> · <a href="{{BASE}}/map">지도 열기</a></p>
 
 <div class="en">
-<b>English summary.</b> Jeju SAFE-119 recommends walking routes in Jeju, Korea, scored with public street-light and safety-facility data. Connect it in Claude as a custom connector at <code>{{BASE}}/mcp</code> with no authentication. All tools are read-only. Contact: {{CONTACT}}.
+<b>English summary.</b> Anxin Jeju (안심제주, formerly Jeju SAFE-119) recommends walking routes in Jeju, Korea, scored with public street-light and safety-facility data. Connect it in Claude as a custom connector at <code>{{BASE}}/mcp</code> with no authentication. All tools are read-only. Contact: {{CONTACT}}.
 </div>
 </main></body></html>

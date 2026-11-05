@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>제주 SAFE-119 걷기 지도</title>
+<title>안심제주 걷기 지도</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <style>
   /* [수정 2026-10-15 #31] 화면 다시 꾸미기
@@ -295,7 +295,7 @@
       <path d="M16.2 9.5 13 18h12l-3.2-8.5z" fill="#EE7A1A" opacity=".28"/>
       <path d="M4 29h8" stroke="#23292E" stroke-width="2.2" stroke-linecap="round"/>
     </svg>
-    <div><b data-zh="济州 SAFE-119">제주 SAFE-119</b><span data-zh="用路灯和安全设施挑选的济州步行路线">가로등과 안전시설로 고른 제주 걷기 길</span></div>
+    <div><b data-zh="安心济州">안심제주</b><span data-zh="用路灯和安全设施挑选的济州步行路线">가로등과 안전시설로 고른 제주 걷기 길</span></div>
     <button type="button" id="langBtn" lang="zh-CN" title="中文 / 한국어">中文</button>
     <button type="button" id="helpBtn" aria-controls="intro" data-zh="使用说明">처음이세요?</button>
   </div>
@@ -379,7 +379,7 @@
     <section id="intro" aria-label="서비스 소개" data-zh-aria-label="服务介绍">
       <button type="button" id="introClose" aria-label="소개 닫기" data-zh-aria-label="关闭介绍">✕</button>
       <h2 data-zh="济州的夜路，带你走更亮、更舒适的路">제주 밤길, 더 밝고 편한 길로 안내해요</h2>
-      <p data-zh="一般的地图应用只告诉你最快的路。济州 SAFE-119 用济州的公共数据逐段分析道路，按照你想要的条件挑选路线。">일반 지도 앱은 빠른 길만 알려줘요. 제주 SAFE-119는 제주의 공공데이터로 길을 하나하나 따져 보고, 내가 원하는 조건에 맞는 길을 골라 줘요.</p>
+      <p data-zh="一般的地图应用只告诉你最快的路。安心济州用济州的公共数据逐段分析道路，按照你想要的条件挑选路线。">일반 지도 앱은 빠른 길만 알려줘요. 안심제주는 제주의 공공데이터로 길을 하나하나 따져 보고, 내가 원하는 조건에 맞는 길을 골라 줘요.</p>
       <ul class="feat">
         <li><span class="ic" style="background:var(--lamp-soft)"><svg width="18" height="20" viewBox="0 0 26 30" aria-hidden="true"><path d="M8 29V9a5 5 0 0 1 5-5h5" fill="none" stroke="#23292E" stroke-width="2.6" stroke-linecap="round"/><path d="M15 4h8l-1.5 4h-5z" fill="#EE7A1A"/></svg></span>
           <div><b data-zh="路灯多的明亮道路">가로등이 많은 밝은 길</b><span data-zh="根据济州市、西归浦市路灯和安防灯的位置，计算道路亮度和昏暗路段，再加上派出所、便利店、女性安心回家路，给出满分100分的安全分数。">제주시·서귀포시 가로등·보안등 위치로 길의 밝기와 어두운 구간을 계산하고, 파출소·편의점·여성안심귀갓길까지 더해 100점 만점 안전 점수를 매겨요.</span></div></li>
@@ -629,7 +629,7 @@
     $('langBtn').textContent = ZH ? '한국어' : '中文';
     $('langBtn').lang = ZH ? 'ko' : 'zh-CN';
     if (!ZH) return;
-    document.title = '济州 SAFE-119 步行地图';
+    document.title = '安心济州 步行地图';
     document.querySelectorAll('[data-zh]').forEach(el => { el.innerHTML = el.dataset.zh; });
     ['placeholder', 'title', 'aria-label'].forEach(a => document.querySelectorAll(`[data-zh-${a}]`).forEach(el => el.setAttribute(a, el.getAttribute(`data-zh-${a}`))));
     const dl = document.createElement('datalist'); dl.id = 'zhPlaces';

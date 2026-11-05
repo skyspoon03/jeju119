@@ -3328,7 +3328,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
             return {"success": False, "error": f"도착지 '{end}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
     outside = [f"{label} '{info['name']}'" for label, info in (("출발지", s_info), ("도착지", e_info)) if info.get("out_of_jeju")]
     if outside:
-        return {"success": False, "error": f"{', '.join(outside)}이(가) 제주 밖에 있습니다. Jeju SAFE-119는 제주 지역 안의 보행 경로만 지원합니다."}
+        return {"success": False, "error": f"{', '.join(outside)}이(가) 제주 밖에 있습니다. 안심제주는 제주 지역 안의 보행 경로만 지원합니다."}
     if not is_loop and haversine_distance(s_info['lat'], s_info['lng'], e_info['lat'], e_info['lng']) < 30.0:
         is_loop = True        # 출발지와 도착지가 같으면 산책(한 바퀴)으로 안내
 
