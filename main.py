@@ -1983,11 +1983,12 @@ def _index_html_path():
 
 @app.api_route("/", methods=["GET", "HEAD"])   # HEAD: Render 같은 서버가 살아있는지 확인할 때 씀
 def page_root():
-    return FileResponse(_index_html_path())
+    return FileResponse(_index_html_path(), headers={"Cache-Control": "no-cache"})
 
 @app.get("/map")
 def page_map():
-    return FileResponse(_index_html_path())
+    # [2026-11-05] 새로 올린 화면이 바로 보이게: 휴대폰 브라우저가 예전 지도 화면을 붙잡고 있지 않도록 매번 확인하게 함
+    return FileResponse(_index_html_path(), headers={"Cache-Control": "no-cache"})
 
 # [수정 2026-10-15 #39] Claude 커넥터 목록(디렉터리) 등록에 필요한 안내 페이지: 사용 안내, 개인정보 처리방침
 def _static_page(name):
@@ -1997,7 +1998,7 @@ def _static_page(name):
     contact = os.environ.get("SUPPORT_EMAIL", "").strip()
     html = html.replace("{{CONTACT}}", f'<a href="mailto:{contact}">{contact}</a>' if contact else "(연락처 준비 중)")
     html = html.replace("{{BASE}}", PUBLIC_BASE_URL or "")
-    return HTMLResponse(html)
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 @app.get("/guide")
 def page_guide():
