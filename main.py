@@ -1104,12 +1104,93 @@ def find_places(request: Request, start: str = Query(...), end: str = Query(None
                         [x.strip() for x in str(stops).split(",") if x.strip()][:4]]
     return out
 
+# [추가 2026-11-05] 지도 검색창: "시청 주변 카페"처럼 '어디 주변 무엇'을 찾아 지도에 보여 줌
+#  - 카카오 장소 검색을 그때그때 씀 (결과는 저장하지 않음), 별점·리뷰는 쓰지 않고 '가까운 순'
+#  - 화장실·정류장은 공공데이터 파일에서 찾음
+SEARCH_KINDS = {
+    "카페": ("category", "CE7"), "커피": ("category", "CE7"), "음식점": ("category", "FD6"), "식당": ("category", "FD6"),
+    "맛집": ("category", "FD6"), "밥집": ("category", "FD6"), "편의점": ("category", "CS2"), "약국": ("category", "PM9"),
+    "병원": ("category", "HP8"), "은행": ("category", "BK9"), "관광지": ("category", "AT4"), "주차장": ("category", "PK6"),
+    "숙소": ("category", "AD5"), "호텔": ("category", "AD5"), "마트": ("category", "MT1"), "문화시설": ("category", "CT1"),
+    "화장실": ("local", "toilet"), "공중화장실": ("local", "toilet"), "정류장": ("local", "bus_stop"), "버스정류장": ("local", "bus_stop"),
+}
+_NEAR_SPLIT = re.compile(r"^(.*?)\s*(?:주변|근처|부근|앞|옆|인근|쪽)(?:에|의|에서)?\s+(.+)$")
+
+def _parse_search(q):
+    """'시청 주변 카페' → ('시청', '카페'), '용두암 근처 편의점' → ('용두암', '편의점'), '시청 카페' → ('시청', '카페')"""
+    q = re.sub(r"\s+", " ", str(q or "")).strip()
+    q = re.sub(r"\s*(찾아줘|찾아 줘|알려줘|알려 줘|어디|있어\??|보여줘)$", "", q).strip()
+    m = _NEAR_SPLIT.match(q)
+    if m: return m.group(1).strip(), m.group(2).strip()
+    parts = q.rsplit(" ", 1)
+    if len(parts) == 2 and any(k in parts[1] for k in SEARCH_KINDS): return parts[0], parts[1]
+    return None, q
+
+@app.get("/api/search")
+def place_search(request: Request, q: str = Query(""), near: str = Query(None), near_xy: str = Query(None), what: str = Query(None),
+                 radius_m: int = Query(700)):
+    _new_kcache()
+    _req_state.rules = {}
+    n0, w0 = _parse_search(q)
+    near, what = (near or n0), (what or w0)
+    if not what:
+        return {"success": False, "error": "무엇을 찾을지 적어 주세요. 예: 시청 주변 카페"}
+    cxy = _parse_xy(near_xy) if near_xy else None
+    if not cxy and (not near or is_here_word(near)):
+        return {"success": False, "need_near": True, "error": "어디 주변에서 찾을지 함께 적어 주세요. 예: '시청 주변 카페' (또는 📍 내 위치)"}
+    center = {"name": near or "내 위치 근처", "lat": cxy[0], "lng": cxy[1]} if cxy else search_kakao_place(near)
+    if not center:
+        return {"success": False, "error": f"'{near}'을(를) 찾지 못했어요. 장소 이름이나 주소를 다시 적어 주세요."}
+    if center.get("out_of_jeju") or not is_in_jeju(center["lat"], center["lng"]):
+        return {"success": False, "error": f"'{near}'이(가) 제주 밖으로 찾아졌어요. 제주 안의 장소를 적어 주세요."}
+    R = int(max(200, min(2000, radius_m or 700)))
+    key = next((k for k in sorted(SEARCH_KINDS, key=len, reverse=True) if k in what), None)
+    kind, code = SEARCH_KINDS.get(key, ("keyword", what))
+    items, source = [], "kakao"
+    if kind == "local":
+        ds = LOCAL_POI.get(code)
+        if ds:
+            idx = ds["tree"].query_ball_point(to_meters(center["lat"], center["lng"]), r=R)
+            items = [dict(ds["items"][i]) for i in idx]
+        elif code == "bus_stop":
+            items = [p for p in _stop_items() if haversine_distance(center["lat"], center["lng"], p["lat"], p["lng"]) <= R]
+        source = "local"
+    else:
+        rule = {"type": "category", "code": code} if kind == "category" else {"type": "keyword", "query": code}
+        items, _, ok = fetch_kakao_poi_worker(center["lat"], center["lng"], R, rule)
+        if not ok:
+            return {"success": False, "error": "장소 검색이 잠시 안 돼요. 조금 뒤 다시 해 주세요."}
+    seen, out = set(), []
+    for p in items:
+        k2 = (p.get("name"), round(p["lat"], 4), round(p["lng"], 4))
+        if k2 in seen: continue
+        seen.add(k2)
+        if any(o["name"] == p.get("name") and haversine_distance(o["lat"], o["lng"], p["lat"], p["lng"]) < 120 for o in out):
+            continue          # 길 건너 같은 이름 정류장 등은 하나만
+        sv = lambda v: v if isinstance(v, str) and v.strip() and v.lower() != "nan" else None      # 공공데이터 빈칸(nan) 정리
+        out.append({"name": sv(p.get("name")) or "이름 없음", "category": sv(p.get("category")), "address": sv(p.get("address")),
+                    "lat": p["lat"], "lng": p["lng"], "dist_m": int(haversine_distance(center["lat"], center["lng"], p["lat"], p["lng"]))})
+    out.sort(key=lambda x: x["dist_m"])
+    return {"success": True, "query": {"q": q, "near": center["name"], "what": key or what, "radius_m": R},
+            "center": {"name": center["name"], "lat": center["lat"], "lng": center["lng"]},
+            "count": len(out), "items": out[:20], "source": source,
+            "note": "가까운 순이에요 (직선거리). 별점·리뷰는 쓰지 않아요. 영업 여부는 가기 전에 확인해 주세요."}
+
+
+def _stop_items():
+    """버스정류장 목록: 공공데이터 파일이 읽혀 있으면 그것, 아니면 버스 안내용 TAGO 정류장 자료"""
+    ds = LOCAL_POI.get("bus_stop")
+    if ds and ds.get("items"): return ds["items"]
+    if bus.BUS.get("ready") and bus.BUS.get("stops"):
+        return [{"name": v.get("name"), "lat": float(v["lat"]), "lng": float(v["lng"]), "category": "버스정류장", "address": None}
+                for v in bus.BUS["stops"].values() if v.get("lat") and v.get("lng")]
+    return []
+
 @app.get("/api/landmarks")
 def landmarks():
     """[2026-11-05] '내 위치에서 출발'용 공개 장소 목록(버스정류장 공공데이터). 휴대폰이 이 목록에서 가장 가까운 곳을 직접 골라
     그 정류장을 출발지로 보냄 → GPS 위치 자체는 서버로 보내지 않음 (위치정보법상 개인위치정보를 받지 않기 위해)"""
-    ds = LOCAL_POI.get("bus_stop")
-    items = ds["items"] if ds else []
+    items = _stop_items()
     seen, out = set(), []
     for p in items:
         k = (p.get("name"), round(p["lat"], 4), round(p["lng"], 4))

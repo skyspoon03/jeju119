@@ -70,6 +70,15 @@
   #followBar .pace { font-variant-numeric: tabular-nums; }
   .places label:focus-within { background: var(--sea-soft); }
   .places input::placeholder { color: var(--faint); }
+  #psForm { display: flex; gap: 6px; }
+  #psInput { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; font: inherit; font-size: 15px; background: var(--paper); color: var(--ink); }
+  #psInput:focus { outline: 2px solid var(--sea); outline-offset: -1px; }
+  #psBtn { flex: none; border: 0; border-radius: 12px; padding: 0 16px; background: var(--ink); color: var(--paper); font: inherit; font-weight: 700; cursor: pointer; }
+  #psChips { margin-top: 8px; }
+  #psList li { cursor: default; }
+  #psList .acts { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  #psList .acts button { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 5px 10px; font: inherit; font-size: 12.5px; font-weight: 700; color: var(--sea-deep); cursor: pointer; }
+  #psList .acts button.go { background: var(--sea); border-color: var(--sea); color: #fff; }
   #minuteChips, #runChips { display: none; margin-top: 10px; }
   #minuteChips.on, #runChips.on { display: flex; }
   #runSection .km { display: inline-block; min-width: 54px; font-weight: 700; }
@@ -297,6 +306,24 @@
   </div>
 
   <div id="panelScroll">
+    <div class="block" id="placeSearch">
+      <form id="psForm" autocomplete="off" role="search">
+        <input id="psInput" type="search" enterkeyhint="search" placeholder="🔍 장소 찾기 — 예: 시청 주변 카페" data-zh-placeholder="🔍 找地点 — 例如：市厅附近的咖啡店" aria-label="장소 찾기" data-zh-aria-label="找地点">
+        <button type="submit" id="psBtn" data-zh="查找">찾기</button>
+      </form>
+      <div class="chips" id="psChips">
+        <button type="button" class="chip" data-ps="카페" data-zh="咖啡店">☕ 카페</button>
+        <button type="button" class="chip" data-ps="음식점" data-zh="餐厅">🍚 음식점</button>
+        <button type="button" class="chip" data-ps="편의점" data-zh="便利店">🏪 편의점</button>
+        <button type="button" class="chip" data-ps="화장실" data-zh="厕所">🚻 화장실</button>
+        <button type="button" class="chip" data-ps="약국" data-zh="药店">💊 약국</button>
+      </div>
+      <div id="psResult" style="display:none">
+        <p class="hours" id="psHead"></p>
+        <ul class="list" id="psList"></ul>
+        <p class="rule" id="psNote"></p>
+      </div>
+    </div>
     <div class="block" id="searchBlock">
       <form id="searchForm" autocomplete="off">
         <div class="seg" role="group" aria-label="안내 방식" data-zh-aria-label="导航方式">
@@ -1316,6 +1343,7 @@
   $('startInput').addEventListener('input', () => { if (hereStart && $('startInput').value !== hereStart.name) { hereStart = null; startXY = null; $('startHere').classList.remove('on'); } });
   function withStart(p) {        // '내 위치'로 고른 정류장이면 그 정류장 좌표를 붙여 보냄 (GPS 좌표가 아님)
     if (hereStart && String(p.start || '').trim() === hereStart.name) p.start_xy = hereStart.xy;
+    else if (psFrom && String(p.start || '').trim() === psFrom.name) p.start_xy = psFrom.xy;
     return p;
   }
   $('fStop').onclick = stopFollow;
@@ -1331,10 +1359,80 @@
   function placePopup(p) {
     return `<b>${esc(p.name)}</b>${p.category ? '<br><small>' + esc(p.category) + '</small>' : ''}${p.address ? '<br><small>' + esc(p.address) + '</small>' : ''}`;
   }
+  // ── [2026-11-05] 장소 찾기 (예: 시청 주변 카페) ─────────────────
+  //  카카오 장소 검색을 그때그때 씀(서버도 저장하지 않음). 가까운 순, 별점·리뷰 없음
+  const psLayer = { items: [], add(o) { this.items.push(o); o.setMap(map); return o; }, clear() { this.items.forEach(o => o.setMap(null)); this.items = []; } };
+  let psLast = null;
+  async function placeSearch(q) {
+    q = String(q || '').trim(); if (!q) { $('psInput').focus(); return; }
+    const btn = $('psBtn'); btn.disabled = true;
+    showMsg('loading', L('찾고 있어요…', '正在查找…'));
+    try {
+      const params = { q: toKo(q) };
+      const m = q.match(/^(내 ?위치|현재 ?위치|여기|我的位置|当前位置)\s*(주변|근처|附近)?\s*(.*)$/);
+      if (m) {          // '내 위치 주변 카페' → 휴대폰이 가장 가까운 정류장을 골라 그 근처에서 찾음 (GPS는 서버로 안 보냄)
+        const lm = await nearestLandmark(await getHere());
+        if (!lm) throw new Error(L('가까운 기준 지점을 찾지 못했어요.', '找不到附近的参考点。'));
+        Object.assign(params, { q: '', what: toKo(m[3] || '카페'), near: lm.name, near_xy: `${lm.lat},${lm.lng}` });
+      }
+      const d = await (await fetch('/api/search?' + new URLSearchParams(params))).json();
+      if (!d.success) { showMsg('error', esc(d.error || L('찾지 못했어요.', '没有找到。'))); return; }
+      clearMsg(); renderSearch(d);
+    } catch (e) { showMsg('error', esc(e.message || L('서버에 연결하지 못했어요.', '无法连接服务器。'))); }
+    finally { btn.disabled = false; }
+  }
+  function renderSearch(d) {
+    psLast = d; psLayer.clear(); if (popup) popup.setMap(null);
+    const c = d.center, items = d.items || [];
+    $('psResult').style.display = 'block';
+    $('psHead').innerHTML = L(`<b>${esc(c.name)}</b> 주변 ${fmtM(d.query.radius_m)} 안 <b>${esc(d.query.what)}</b> ${d.count}곳 · 가까운 순`,
+                              `<b>${esc(c.name)}</b> 周边 ${fmtM(d.query.radius_m)} 内的 <b>${esc(d.query.what)}</b> ${d.count} 处 · 按距离排序`);
+    $('psNote').textContent = d.source === 'local' ? L('출처: 제주 공공데이터 파일 (화장실은 제주시 자료만)', '来源：济州公共数据文件') : L('출처: 카카오 장소 검색 · 별점·리뷰는 쓰지 않아요. 영업 여부는 가기 전에 확인해 주세요.', '来源：Kakao 地点搜索 · 不使用评分和评论，去之前请确认是否营业。');
+    const list = $('psList'); list.innerHTML = '';
+    if (!items.length) list.innerHTML = `<li class="empty">${L('이 근처에서 찾지 못했어요. 더 넓은 동네 이름으로 찾아 보세요.', '附近没有找到，请换个更大的地名再试。')}</li>`;
+    if (!map) return;
+    psLayer.add(pin(c.lat, c.lng, '◎', css('--ink'), `<b>${esc(c.name)}</b><br><small>${L('찾은 기준 위치', '查找的中心位置')}</small>`, 960, 'stop'));
+    const b = new kakao.maps.LatLngBounds(); b.extend(ll(c.lat, c.lng));
+    items.forEach((p, i) => {
+      const mk = psLayer.add(pin(p.lat, p.lng, String(i + 1), css('--sea'), placePopup(p) + `<br><small>${L('기준에서', '距中心')} ${fmtM(p.dist_m)}</small>`, 950, 'stop'));
+      b.extend(mk.pos);
+      const li = document.createElement('li');
+      li.innerHTML = `<span class="n" style="background:var(--sea);color:#fff">${i + 1}</span><span><b>${esc(p.name)}</b> <small style="color:var(--sub)">${esc(p.category || '')} · ${fmtM(p.dist_m)}</small>` +
+        `<span class="hours">${esc(p.address || '')}</span><span class="acts"><button type="button" class="go">${L('여기까지 길 찾기', '到这里的路线')}</button><button type="button" class="from">${L('여기서 출발', '从这里出发')}</button><button type="button" class="see">${L('지도에서 보기', '在地图上看')}</button></span></span>`;
+      li.querySelector('.see').onclick = () => { zoomTo(mk.pos, 3); mk.openPopup(); if (window.innerWidth < 760) window.scrollTo({ top: 0, behavior: 'smooth' }); };
+      li.querySelector('.go').onclick = () => routeTo(p, c);
+      li.querySelector('.from').onclick = () => {
+        hereStart = null; startXY = null; $('startHere').classList.remove('on');
+        $('startInput').value = p.name; psFrom = { name: p.name, xy: `${p.lat.toFixed(6)},${p.lng.toFixed(6)}` };
+        document.body.classList.remove('has-result'); $('searchBlock').scrollIntoView({ behavior: 'smooth' }); $('endInput').focus();
+      };
+      list.appendChild(li);
+    });
+    if (items.length) map.setBounds(b, 60, 60, 60, 60);
+  }
+  let psFrom = null;      // '여기서 출발'로 고른 곳 (이름이 같으면 그 좌표를 씀)
+  function routeTo(p, c) {
+    const typed = $('startInput').value.trim();
+    const params = { end: p.name, end_xy: `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`, purpose: (mode === 'route' ? picked : ['밝은 길']).map(t => t === '__custom' ? toKo($('customInput').value.trim()) : t).join(' + ') };
+    if (typed && !(hereStart && typed === hereStart.name) && !(psFrom && typed === psFrom.name)) params.start = toKo(typed);
+    else if (hereStart && typed === hereStart.name) { params.start = hereStart.name; params.start_xy = hereStart.xy; }
+    else if (psFrom && typed === psFrom.name) { params.start = psFrom.name; params.start_xy = psFrom.xy; }
+    else { params.start = c.name; params.start_xy = `${c.lat.toFixed(6)},${c.lng.toFixed(6)}`; }
+    setMode('route');
+    runSearch(params, $('searchBtn'));
+  }
+  $('psForm').addEventListener('submit', e => { e.preventDefault(); placeSearch($('psInput').value); });
+  document.querySelectorAll('#psChips [data-ps]').forEach(b => b.onclick = () => {
+    const what = b.dataset.ps, cur = $('psInput').value.trim();
+    const near = (cur.match(/^(.*?)\s*(주변|근처|부근|附近)/) || [])[1] || (hereStart ? '' : toKo($('startInput').value.trim())) || '제주시청';
+    $('psInput').value = `${near} 주변 ${what}`; placeSearch($('psInput').value);
+  });
+
   let curRun = null;
   function render(d) {
     if (fw) stopFollow();
     curRun = d.run || null;
+    psLayer.clear(); $('psResult').style.display = 'none';
     Object.values(layers).forEach(l => l.clear()); if (popup) popup.setMap(null); stripLeave();
     document.body.classList.add('has-result');
     document.body.classList.remove('show-intro'); $('helpBtn').textContent = L('처음이세요?', '使用说明');
