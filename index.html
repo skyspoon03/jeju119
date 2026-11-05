@@ -67,8 +67,10 @@
   .places input:focus { outline: none; }
   .places label:focus-within { background: var(--sea-soft); }
   .places input::placeholder { color: var(--faint); }
-  #minuteChips { display: none; margin-top: 10px; }
-  #minuteChips.on { display: flex; }
+  #minuteChips, #runChips { display: none; margin-top: 10px; }
+  #minuteChips.on, #runChips.on { display: flex; }
+  #runSection .km { display: inline-block; min-width: 54px; font-weight: 700; }
+  .km-pin { background: #fff; border: 2px solid var(--sea); color: var(--ink); border-radius: 999px; padding: 1px 6px; font-size: 11px; font-weight: 800; white-space: nowrap; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 7px 12px; font-size: 13.5px;
           cursor: pointer; color: var(--ink); }
@@ -297,6 +299,7 @@
           <button type="button" data-mode="route" aria-pressed="true" data-zh="路线导航">길안내</button>
           <button type="button" data-mode="loop" aria-pressed="false" data-zh="散步（回到起点）">산책 (돌아오기)</button>
           <button type="button" data-mode="bus" aria-pressed="false" data-zh="公交 + 步行">버스 + 걷기</button>
+          <button type="button" data-mode="run" aria-pressed="false" data-zh="跑步路线">러닝 코스</button>
         </div>
         <div class="places">
           <label><span class="tag" style="background:var(--sea)" data-zh="起">출</span><input id="startInput" placeholder="출발지 — 장소 이름이나 도로명 주소" data-zh-placeholder="出发地（常见景点可输入中文）" required></label>
@@ -309,6 +312,14 @@
           <button type="button" class="chip" data-min="45" data-zh="45分钟">45분</button>
           <button type="button" class="chip" data-min="60" data-zh="1小时">1시간</button>
           <button type="button" class="chip" data-min="90" data-zh="1小时30分钟">1시간 30분</button>
+        </div>
+        <div class="minutes chips" id="runChips" role="group" aria-label="러닝 거리" data-zh-aria-label="跑步距离">
+          <button type="button" class="chip" data-run="5km">5km</button>
+          <button type="button" class="chip" data-run="10km" aria-pressed="true">10km</button>
+          <button type="button" class="chip" data-run="하프" data-zh="半程马拉松">하프 (21.1km)</button>
+          <button type="button" class="chip" data-run="풀코스" data-zh="全程马拉松">풀코스 (42.195km)</button>
+          <button type="button" class="chip" data-run="반시계" title="해안을 반대 방향으로" data-zh="反方向" data-zh-title="沿海岸反方向">반대 방향</button>
+          <p class="hours" style="width:100%;margin:4px 0 0" data-zh="沿海岸自动生成。填写目的地就跑到目的地，不填就按距离沿海岸跑。">해안을 따라 만들어요. 도착지를 적으면 거기까지, 비우면 고른 거리만큼 이어요.</p>
         </div>
         <div class="theme-wrap" id="themeWrap">
           <p><span data-zh="想走什么样的路？可以多选">어떤 길로 갈까요? 여러 개 함께 고를 수 있어요</span> <span id="themeHint" style="color:var(--faint)"></span></p>
@@ -391,6 +402,13 @@
       <div class="block" id="stopsSection" style="display:none">
         <h2 data-zh="途经地点（按经过顺序）">들를 곳 (지나가는 순서)</h2>
         <ul class="list" id="stopList"></ul>
+      </div>
+
+      <div class="block" id="runSection" style="display:none">
+        <h2 data-zh="跑步路线">러닝 코스</h2>
+        <p id="runHead" style="font-size:14px;line-height:1.6"></p>
+        <ul class="list" id="runList"></ul>
+        <p class="rule" id="runRule"></p>
       </div>
 
       <div class="block" id="recSection" style="display:none">
@@ -887,7 +905,7 @@
 
   // ── 입력 (안내 방식 · 산책 시간 · 경로 종류) ──────────────────
   // [수정 2026-10-15 #32] 경로 종류 여러 개 고르기 (최대 3개, '장소가 많은 길'은 하나만)
-  let mode = 'route', minutes = '30', picked = ['밝은 길'];
+  let mode = 'route', minutes = '30', picked = ['밝은 길'], runDist = '10km', runRev = false;
   const PLACE_THEMES = new Set(['바닷가 길', '카페가 많은 길', '음식점이 많은 길', '관광지가 많은 길', '옷가게가 많은 길', '__custom']);
   function press(groupSel, attr, val) {
     document.querySelectorAll(`${groupSel} [${attr}]`).forEach(b => b.setAttribute('aria-pressed', String(b.getAttribute(attr) === val)));
@@ -896,8 +914,10 @@
     mode = m; press('.seg', 'data-mode', m);
     $('endRow').style.display = m === 'loop' ? 'none' : 'flex';
     $('minuteChips').classList.toggle('on', m === 'loop');
-    $('stopsRow').style.display = m === 'bus' ? 'none' : 'flex';     // 버스: 출발·도착만
-    $('themeWrap').style.display = m === 'bus' ? 'none' : '';
+    $('runChips').classList.toggle('on', m === 'run');
+    $('endInput').placeholder = m === 'run' ? L('도착지 (선택 — 비우면 거리만큼)', '目的地（可不填，按距离跑）') : L('도착지', '目的地');
+    $('stopsRow').style.display = (m === 'bus' || m === 'run') ? 'none' : 'flex';     // 버스·러닝: 출발·도착만
+    $('themeWrap').style.display = (m === 'bus' || m === 'run') ? 'none' : '';
     $('searchBtn').textContent = m === 'bus' ? L('버스 찾기', '查找公交') : L('길 찾기', '查找路线');
   }
   function setThemes(list) {
@@ -921,6 +941,13 @@
   }
   document.querySelectorAll('.seg [data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
   document.querySelectorAll('#minuteChips [data-min]').forEach(b => b.onclick = () => { minutes = b.dataset.min; press('#minuteChips', 'data-min', minutes); });
+  function pressRun() {
+    document.querySelectorAll('#runChips [data-run]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.run === '반시계' ? runRev : b.dataset.run === runDist)));
+  }
+  document.querySelectorAll('#runChips [data-run]').forEach(b => b.onclick = () => {
+    if (b.dataset.run === '반시계') runRev = !runRev; else runDist = b.dataset.run;
+    pressRun();
+  });
   document.querySelectorAll('#themeChips [data-theme]').forEach(b => b.onclick = () => {
     toggleTheme(b.dataset.theme);
     if (picked.includes('__custom') && b.dataset.theme === '__custom') $('customInput').focus();
@@ -1166,7 +1193,13 @@
     $('startInput').value = q.start || d.start.name;
     $('endInput').value = isLoop ? '' : (q.end || d.end.name);
     $('stopsInput').value = (q.via_name || q.stops || '').split('|').filter(Boolean).join(', ');
-    setMode(isLoop ? 'loop' : 'route');
+    setMode(isLoop ? 'loop' : (d.run ? 'run' : 'route'));
+    if (d.run) {
+      const pq = String(q.purpose || '');
+      const mk = pq.match(/(\d+)\s*km/);
+      runDist = /하프/.test(pq) ? '하프' : /풀|마라톤/.test(pq) ? '풀코스' : mk ? mk[1] + 'km' : runDist;
+      runRev = /반시계|반대/.test(pq); pressRun();
+    }
     if (isLoop && d.loop) { minutes = String(d.loop.minutes); press('#minuteChips', 'data-min', minutes); }
     const chipVals = [...document.querySelectorAll('#themeChips [data-theme]')].map(b => b.dataset.theme);
     const got = [];
@@ -1179,7 +1212,7 @@
       if (chipVals.includes(nm)) got.push(nm);
       else if (String(d.theme_key || '').startsWith('custom:')) { got.push('__custom'); $('customInput').value = d.theme_key.slice(7); }
     });
-    setThemes([...new Set(got)]);
+    if (!d.run) setThemes([...new Set(got)]);
     const sN = nm(d.start.name), eN = isLoop ? '' : nm(d.end.name);
     $('sumText').innerHTML = isLoop
       ? L(`<b>${esc(sN)}</b>에서 ${d.loop ? d.loop.minutes + '분 ' : ''}산책<br>${esc(d.theme_name)}`,
@@ -1237,6 +1270,31 @@
       li.onclick = () => { zoomTo(mk.pos, 3); mk.openPopup(); };
       stopList.appendChild(li);
     });
+
+    // [추가 2026-11-05] 러닝 코스: 거리 표시 핀, 물 보충(편의점), 조심할 구간
+    const run = d.run;
+    $('runSection').style.display = run ? 'block' : 'none';
+    if (run) {
+      const km = m => (m / 1000).toFixed(1) + 'km';
+      $('runHead').innerHTML = L(`총 <b class="num">${km(run.distance_m)}</b> · ${esc(run.direction)} · 천천히 달리면(1km ${run.pace_min_per_km}분) 약 <b>${esc(run.run_time_text)}</b>`,
+                                 `全程 <b class="num">${km(run.distance_m)}</b> · 慢跑（每公里 ${run.pace_min_per_km} 分钟）约 <b>${Math.floor(run.run_time_min / 60) ? Math.floor(run.run_time_min / 60) + ' 小时 ' : ''}${run.run_time_min % 60} 分钟</b>`)
+        + (run.note ? `<br><span style="color:var(--warn)">${esc(run.note)}</span>` : '');
+      const items = [];
+      (run.km_marks || []).forEach(m => {
+        layers.ends.add(pin(m.lat, m.lng, m.label === '하프' ? 'H' : String(Math.round(m.at_m / 1000)), css('--sea'), `<b>${esc(m.label)}</b>`, 940, 'stop'));
+      });
+      (run.water || []).forEach(w => {
+        layers.ends.add(pin(w.lat, w.lng, '💧', css('--stop'), `<b>${L('물 보충', '补水')}</b><br>${esc(w.name)} · ${L('출발 후', '出发后')} ${km(w.at_m)}`, 930, 'stop'));
+        items.push(`<li><span class="n" style="background:var(--stop)">💧</span><span><span class="km">${km(w.at_m)}</span>${esc(w.name)}</span></li>`);
+      });
+      if (!(run.water || []).length) items.push(`<li class="empty">${L('길 가까이 편의점을 찾지 못했어요. 물을 꼭 챙기세요', '路边没有找到便利店，请自带饮用水')}</li>`);
+      (run.store_gaps || []).forEach(g => items.push(`<li><span class="n" style="background:var(--warn);color:#fff">!</span><span>${km(g.start_m)} ~ ${km(g.end_m)}: ${L('편의점이 없는 긴 구간', '很长一段没有便利店')}</span></li>`));
+      (run.long_dark || []).slice(0, 4).forEach(g => items.push(`<li><span class="n" style="background:var(--night);color:#fff">🌙</span><span>${km(g.start_m)} ~ ${km(g.end_m)}: ${L('가로등이 거의 없어요 (낮에 달리기)', '几乎没有路灯（建议白天跑）')}</span></li>`));
+      (run.steep || []).forEach(g => items.push(`<li><span class="n" style="background:var(--lamp);color:#fff">⛰</span><span>${km(g.at_m)}: ${L(`짧은 오르막 약 ${Math.round(g.rise_m)}m (경사 ${g.pct}%)`, `短上坡约 ${Math.round(g.rise_m)}m（坡度 ${g.pct}%）`)}</span></li>`));
+      $('runList').innerHTML = items.join('');
+      $('runRule').textContent = L(`지나는 곳: ${(run.legs || []).map(l => `${l.name}(${km(l.at_m)})`).join(' → ')}. ${run.anchor_rule}.`,
+                                   `途经：${(run.legs || []).map(l => `${l.name}(${km(l.at_m)})`).join(' → ')}`);
+    }
 
     // 높낮이 글
     const e = d.elevation;
@@ -1566,6 +1624,13 @@
       if (!b.start) { showMsg('error', L('출발지를 적어 주세요.', '请输入出发地。')); $('startInput').focus(); return; }
       if (!b.end) { showMsg('error', L('도착지를 적어 주세요.', '请输入目的地。')); $('endInput').focus(); return; }
       runBus(b, $('searchBtn')); return;
+    }
+    if (mode === 'run') {
+      const r = { start: toKo($('startInput').value.trim()), end: toKo($('endInput').value.trim()),
+                  purpose: `러닝 코스 ${runDist}${runRev ? ' 반시계' : ''}` };
+      if (!r.start) { showMsg('error', L('출발지를 적어 주세요.', '请输入出发地。')); $('startInput').focus(); return; }
+      if (!r.end) delete r.end;
+      runSearch(r, $('searchBtn')); return;
     }
     const purpose = picked.map(t => t === '__custom' ? toKo($('customInput').value.trim()) : t).join(' + ');
     const p = { start: toKo($('startInput').value.trim()), purpose, stops: toKo($('stopsInput').value.trim()) };

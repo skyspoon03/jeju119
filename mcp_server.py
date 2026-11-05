@@ -112,7 +112,7 @@ def find_places(start: Annotated[str, Field(description="Start place the user sa
 def calculate_context_route(
         start: Annotated[str, Field(description="Start place name (e.g. '제주시외버스터미널')")],
         end: Annotated[str, Field(description="Destination name. Leave empty for a loop walk")] = "",
-        purpose: Annotated[str, Field(description="Route type the USER said or picked: 빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 언덕 길 / 음식점이 많은 길 / 카페가 많은 길 / 관광지가 많은 길 / 옷가게가 많은 길, any place type (e.g. '약국'), or a food type (e.g. '국물 요리'). Up to 3 joined with '+', e.g. '밝은 길 + 평지 길'")] = "",
+        purpose: Annotated[str, Field(description="Route type the USER said or picked: 빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 언덕 길 / 음식점이 많은 길 / 카페가 많은 길 / 관광지가 많은 길 / 옷가게가 많은 길, any place type (e.g. '약국'), or a food type (e.g. '국물 요리'). Up to 3 joined with '+', e.g. '밝은 길 + 평지 길'. For running: '러닝 코스 10km', '하프 마라톤', '마라톤' (one long course along the coast, no 5km limit; end optional, add '반시계' for the other direction)")] = "",
         start_xy: Annotated[str, Field(description="Confirmed start 'lat,lng' from find_places")] = "",
         end_xy: Annotated[str, Field(description="Confirmed destination 'lat,lng'")] = "",
         stops_xy: Annotated[str, Field(description="Stops 'lat,lng', several joined with '|'. The server orders them")] = "",
@@ -238,6 +238,22 @@ def calculate_context_route(
         else:
             elev_str = ""
 
+        # [추가 2026-11-05] 러닝 코스 (해안 따라 한 줄로)
+        run = res.get("run")
+        run_str = ""
+        if run:
+            km = lambda m: f"{m / 1000:.1f}km"
+            run_str = (f"🏃 러닝 코스: 총 {km(run['distance_m'])} ({run.get('direction')}), 천천히 달리면(1km {run.get('pace_min_per_km')}분) 약 {run.get('run_time_text')}\n"
+                       + (f"   ⚠️ {run['note']}\n" if run.get("note") else "")
+                       + "   지나는 곳: " + " → ".join(f"{l['name']}({km(l['at_m'])})" for l in run.get("legs", [])) + "\n"
+                       + ("   거리 표시: " + ", ".join(f"{m['label']}" for m in run.get("km_marks", [])) + " (지도에 핀으로 표시)\n" if run.get("km_marks") else "")
+                       + ("   💧 물 보충(길 가까운 편의점): " + ", ".join(f"{km(w['at_m'])} {w['name']}" for w in run["water"]) + "\n"
+                          if run.get("water") else "   💧 길 가까이 편의점을 찾지 못함 → 물을 꼭 챙기라고 안내\n")
+                       + "".join(f"   ⚠️ {km(g['start_m'])}~{km(g['end_m'])}: 편의점이 없는 긴 구간\n" for g in run.get("store_gaps", []))
+                       + "".join(f"   🌙 {km(g['start_m'])}~{km(g['end_m'])}: 가로등이 거의 없음 (낮에 달리기)\n" for g in run.get("long_dark", [])[:4])
+                       + "".join(f"   ⛰️ {km(g['at_m'])} 지점: 짧은 오르막 약 {g['rise_m']:.0f}m (경사 {g['pct']}%)\n" for g in run.get("steep", []))
+                       + f"   (만든 방법: {run.get('anchor_rule')}. 걷기 길 기준이라 인도·자전거길이 없는 곳은 차 조심)\n")
+
         # [추가 2026-10-21] 지나가는 동네의 관광 데이터 (제주관광빅데이터플랫폼)
         tctx = res.get("tourism_context") or {}
         tour_str = ""
@@ -257,6 +273,7 @@ def calculate_context_route(
             + f"\n🚶 거리: {rec.get('distance_m', 0):,}m (약 {rec.get('time_min', 0)}분) — {compare_str}\n"
             f"🛣️ 지나가는 도로: {rec.get('main_roads', '도로명 없음')}\n"
             f"{stops_block}"
+            f"{run_str}"
             f"{elev_str}\n"
             f"📊 안전 점수: {stats.get('safety_total_score', 0)}점 / 100점\n"
             f"   • 가로등 {sub.get('lamp_score', 0)}점 / {sub.get('lamp_max', 50):.0f}점 = "

@@ -2096,7 +2096,8 @@ def _pool_deadline():
     if not lst: return 6.0          # 길찾기 밖(버스 안내의 걷는 구간 등)에서 부르면 넉넉히
     used = (datetime.now() - lst[0][1]).total_seconds()
     if used > 60: return 6.0        # 예전 요청이 남긴 기록이면 무시
-    return max(POOL_MIN_WAIT_S, ROUTE_BUDGET_S - 0.3 - used)
+    budget = getattr(_req_state, "budget_s", None) or ROUTE_BUDGET_S      # [2026-11-05] 러닝 코스는 넉넉히
+    return max(POOL_MIN_WAIT_S, budget - 0.3 - used)
 
 def pois_near_route(poly, pool, max_m=POI_NEAR_ROUTE_M):
     if not pool or not poly or len(poly) < 2: return []
@@ -3107,7 +3108,12 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     t0 = datetime.now()
     _req_state.rules = {}
     _req_state.timing = [("시작", t0)]
-    themes, theme_name, theme_err = resolve_themes(purpose)
+    _req_state.budget_s = None
+    run_req = _parse_run(purpose)          # [추가 2026-11-05] 러닝 코스는 따로 (5km 제한 없음, 해안 따라)
+    if run_req:
+        themes, theme_name, theme_err = ["안심"], "러닝 코스", None
+    else:
+        themes, theme_name, theme_err = resolve_themes(purpose)
     if theme_err:
         return theme_err
     theme = primary_theme(themes)          # 한 가지만 골랐으면 그 테마 그대로
@@ -3115,6 +3121,8 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     avoid = [a.strip() for a in str(avoid_roads or "").replace("|", ",").split(",") if a.strip()]
 
     sxy, exy = (_parse_xy(start_xy) if start_xy else None), (_parse_xy(end_xy) if end_xy else None)
+    if run_req:
+        loop_minutes = None                # 러닝 코스는 도착지가 없으면 목표 거리만큼 해안을 따라감 (돌아오는 산책 아님)
     need_end = bool(end) and not exy and end.strip() != start.strip() and loop_minutes is None
     if not sxy and need_end:      # 출발지·도착지를 동시에 찾음
         s_found, e_found = _parallel([lambda: search_kakao_place(start), lambda: search_kakao_place(end)])
@@ -3152,6 +3160,10 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
              "loop_minutes": (str(int(loop_minutes or LOOP_DEFAULT_MIN)) if is_loop else ""),
              "variant": (str(int(variant or 0)) if is_loop else ""), "avoid_roads": ",".join(avoid)}
 
+    if run_req:
+        has_end = bool((end or "").strip() or exy) and haversine_distance(S[0], S[1], E[0], E[1]) >= 300
+        return _plan_run(request, t0, {k: query[k] for k in ("start", "end", "purpose", "start_xy", "end_xy")},
+                         s_info, (e_info if has_end else None), run_req, include_map)
     if is_loop:
         return _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_minutes, variant, avoid, include_map,
                           themes=themes)
@@ -3571,6 +3583,280 @@ def _spread_picks(pois, total_m, k=6):
     out.sort(key=lambda p: p.get("_order", 0))
     return [{**{kk: vv for kk, vv in p.items() if not kk.startswith('_')},
              "along_m": int(p.get("_order", 0) * 20), "off_route_m": int(p.get("_dist", 0))} for p in out]
+
+
+# ===========================================================================
+# [추가 2026-11-05] 러닝 코스 — 해안을 따라 긴 코스(마라톤·하프·10km 등)를 한 번에 만들기
+#  - 걷기 길은 5km가 넘으면 버스로 넘기지만, '러닝 코스'를 고르면 제한 없이(최대 RUN_MAX_M) 만듦
+#  - 해안선 뼈대(coast_ring.py, Natural Earth 공개 자료)를 따라 약 3km마다 중간 지점을 두고,
+#    중간 지점은 그때그때 근처 포구·항·해수욕장으로 붙인 뒤(검색 결과는 저장하지 않음)
+#    티맵 걷기 길로 조각마다 계산해서 하나로 이어 붙임
+#  - 결과: 총거리(목표 거리에 맞춰 자름), 오르막 합계, 5km·하프·풀 지점, 어두운 긴 구간, 물 보충할 편의점
+# ===========================================================================
+from coast_ring import COAST as _COAST_RAW
+
+RUN_WORDS = ("러닝", "런닝", "마라톤", "달리기", "조깅", "뛰기", "뛸 ", "러너")
+RUN_DEFAULT_M = 10000.0
+RUN_MIN_M, RUN_MAX_M = 3000.0, 50000.0
+RUN_ANCHOR_GAP_M = 3000.0      # 해안선 위에서 중간 지점 간격 (실제 길은 이보다 조금 김)
+RUN_ROAD_FACTOR = 1.12          # 해안선 뼈대보다 실제 길이 긴 정도 (넉넉히 잡고 마지막에 목표 거리에서 자름)
+RUN_COAST_NEAR_M = 4000.0       # 출발·도착이 해안에서 이보다 멀면 안내만
+RUN_PACE_MIN_PER_KM = 6.5       # 시간 예상용 (천천히 달리기 기준)
+_ISLAND_C = (33.37, 126.55)
+
+
+def _densify_ring(pts, step_m=100.0):
+    out, cum = [], [0.0]
+    n = len(pts)
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        d = haversine_distance(a[0], a[1], b[0], b[1])
+        k = max(1, int(d // step_m))
+        for j in range(k):
+            p = (a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k)
+            if out: cum.append(cum[-1] + haversine_distance(out[-1][0], out[-1][1], p[0], p[1]))
+            out.append(p)
+    total = cum[-1] + haversine_distance(out[-1][0], out[-1][1], out[0][0], out[0][1])
+    return out, np.asarray(cum), total
+
+_RING, _RING_CUM, _RING_LEN = _densify_ring(_COAST_RAW)
+_RING_TREE = cKDTree([to_meters(a, b) for a, b in _RING])
+
+
+def _ring_pos(lat, lng):
+    """해안선 위 가장 가까운 지점의 위치(뼈대 시작점부터 시계 방향 m)와 해안까지 거리(m)"""
+    d, i = _RING_TREE.query(to_meters(lat, lng))
+    return float(_RING_CUM[i]), float(d)
+
+def _ring_at(s):
+    s = s % _RING_LEN
+    i = int(np.searchsorted(_RING_CUM, s, side="right") - 1)
+    return _RING[max(0, min(i, len(_RING) - 1))]
+
+
+def _parse_run(purpose):
+    """'러닝 코스 42km', '하프 마라톤', '마라톤 반시계' 등 → {target_m, direction, label} 또는 None"""
+    w = str(purpose or "").strip()
+    if not w or not any(k in w + " " for k in RUN_WORDS) and "하프" not in w and "풀코스" not in w:
+        return None
+    target = None
+    m = re.search(r'(\d+(?:\.\d+)?)\s*(km|㎞|키로|킬로|k\b|K\b)', w)
+    if m:
+        target = float(m.group(1)) * 1000.0
+    elif "하프" in w:
+        target = 21097.5
+    elif "풀" in w or ("마라톤" in w and "미니" not in w):
+        target = 42195.0
+    direction = "ccw" if any(k in w for k in ("반시계", "서쪽으로", "왼쪽으로", "반대 방향", "반대로")) else (
+        "cw" if any(k in w for k in ("시계", "동쪽으로", "오른쪽으로")) else None)
+    if target is not None:
+        target = max(RUN_MIN_M, min(RUN_MAX_M, target))
+    return {"target_m": target, "direction": direction, "raw": w}
+
+
+def _run_anchor_place(pt):
+    """해안선 위 지점 근처의 포구·항·해수욕장 (길 위에 있는 곳이라 티맵 길이 해안로를 타게 됨). 없으면 섬 안쪽으로 조금 옮긴 점"""
+    cands = []
+    for q in ("포구", "해수욕장"):
+        pois, _, ok = fetch_kakao_poi_worker(pt[0], pt[1], 1800, {"type": "keyword", "query": q, "label": "해안"})
+        for p in pois or []:
+            nm = p.get("name") or ""
+            good = nm.endswith(("포구", "항", "해수욕장", "해변", "방파제", "등대"))
+            d = haversine_distance(pt[0], pt[1], p["lat"], p["lng"])
+            cands.append(((0 if good else 1), d, p))
+    if cands:
+        cands.sort(key=lambda x: (x[0], x[1]))
+        _, d, p = cands[0]
+        if d <= 1800:
+            return {"name": p["name"], "lat": p["lat"], "lng": p["lng"], "snapped": True}
+    # 바다 위일 수 있으니 섬 가운데 쪽으로 300m 옮김
+    b = _bearing(pt, _ISLAND_C)
+    lat, lng = _offset_point(pt[0], pt[1], b, 300.0)
+    return {"name": None, "lat": lat, "lng": lng, "snapped": False}
+
+
+def _cut_polyline(poly, cut_m):
+    """경로를 출발 후 cut_m 에서 자름 → (잘린 경로, 끝점)"""
+    out, acc = [list(poly[0])], 0.0
+    for a, b in zip(poly, poly[1:]):
+        d = haversine_distance(a[0], a[1], b[0], b[1])
+        if acc + d >= cut_m:
+            f = (cut_m - acc) / max(d, 1e-6)
+            p = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
+            out.append(p)
+            return out, p
+        out.append(list(b)); acc += d
+    return out, list(poly[-1])
+
+def _point_at(poly, at_m):
+    return _cut_polyline(poly, at_m)[1]
+
+def _fmt_km(m):
+    return f"{m / 1000:.1f}km"
+
+def _run_label(m):
+    if abs(m - 42195) < 1: return "풀코스(42.195km)"
+    if abs(m - 21097.5) < 1: return "하프(21.1km)"
+    return f"{m / 1000:g}km"
+
+def _fmt_hm(minutes):
+    h, mm = divmod(int(round(minutes)), 60)
+    return f"{h}시간 {mm}분" if h else f"{mm}분"
+
+
+def _plan_run(request, t0, query, s_info, e_info, run, include_map):
+    """러닝 코스: 출발(→도착)을 해안 따라 한 줄로. e_info 가 None 이면 목표 거리만큼 해안을 따라감"""
+    _req_state.budget_s = 14.0          # 긴 코스라 주변 장소 검색 시간을 넉넉히 (보통 길찾기는 2.6초)
+    S = (s_info["lat"], s_info["lng"])
+    s0, s_off = _ring_pos(*S)
+    if s_off > RUN_COAST_NEAR_M:
+        return {"success": False, "error": (f"러닝 코스는 해안을 따라 만들어요. '{s_info['name']}'은(는) 바다에서 약 {s_off / 1000:.1f}km 떨어져 있어요. "
+                                             f"해안 가까운 곳(포구·해수욕장 등)을 출발지로 알려 주세요.")}
+    target = run.get("target_m")
+    if e_info is not None:
+        E = (e_info["lat"], e_info["lng"])
+        e0, e_off = _ring_pos(*E)
+        if e_off > RUN_COAST_NEAR_M:
+            return {"success": False, "error": f"러닝 코스는 해안을 따라 만들어요. 도착지 '{e_info['name']}'이(가) 바다에서 약 {e_off / 1000:.1f}km 떨어져 있어요."}
+        cw = (e0 - s0) % _RING_LEN
+        ccw = _RING_LEN - cw
+        direction = run.get("direction") or ("cw" if cw <= ccw else "ccw")
+        arc = cw if direction == "cw" else ccw
+        if arc * RUN_ROAD_FACTOR > RUN_MAX_M * 1.1:
+            return {"success": False, "error": f"해안을 따라가면 약 {arc * RUN_ROAD_FACTOR / 1000:.0f}km라 너무 길어요 ({RUN_MAX_M / 1000:.0f}km까지). 도착지를 더 가깝게 정해 주세요."}
+    else:
+        direction = run.get("direction") or "cw"
+        target = target or RUN_DEFAULT_M
+        arc = target / RUN_ROAD_FACTOR * 1.1 + 2 * RUN_ANCHOR_GAP_M      # 넉넉히 → 나중에 목표 거리에서 자름
+    sign = 1.0 if direction == "cw" else -1.0
+
+    # ── 중간 지점 (해안선 위 약 3km마다, 출발·도착에 너무 붙은 것은 뺌) ──
+    n_mid = max(0, int(arc // RUN_ANCHOR_GAP_M))
+    gap = arc / (n_mid + 1) if e_info is not None else RUN_ANCHOR_GAP_M
+    ring_pts = [_ring_at(s0 + sign * gap * (k + 1)) for k in range(n_mid if e_info is not None else n_mid + 1)]
+    _mark("러닝-중간 지점 정하기")
+    anchors = _parallel([(lambda p=p: _run_anchor_place(p)) for p in ring_pts],
+                        fail={"name": None, "lat": None, "lng": None, "snapped": False})
+    anchors = [a for a in anchors if a and a.get("lat") is not None]
+    # 같은 곳이 두 번 뽑히거나 너무 붙은 점은 하나만
+    clean = []
+    for a in anchors:
+        prev = clean[-1] if clean else {"lat": S[0], "lng": S[1]}
+        if haversine_distance(prev["lat"], prev["lng"], a["lat"], a["lng"]) < 800: continue
+        clean.append(a)
+    if e_info is not None and clean and haversine_distance(clean[-1]["lat"], clean[-1]["lng"], E[0], E[1]) < 800:
+        clean.pop()
+    _mark("러닝-포구 찾기")
+
+    pts = [{"name": s_info["name"], "lat": S[0], "lng": S[1]}] + clean + ([{"name": e_info["name"], "lat": E[0], "lng": E[1]}] if e_info is not None else [])
+    if len(pts) < 2:
+        return {"success": False, "error": "러닝 코스를 만들 지점을 찾지 못했어요. 출발지를 바꿔 보세요."}
+    legs = _parallel([(lambda a=a, b=b: _route_points([(a["lat"], a["lng"]), (b["lat"], b["lng"])], search_option=0))
+                      for a, b in zip(pts, pts[1:])], workers=5, fail=(None, 0, 0, [], []))
+    _mark("러닝-조각 길 계산")
+    poly, dist, tsec, roads, steps, marks = [], 0.0, 0.0, [], [], []
+    for i, ((lp, ld, lt, lr, ls), b) in enumerate(zip(legs, pts[1:])):
+        if not lp:
+            if dist == 0 or e_info is not None:
+                why = _last_tmap_error() or "알 수 없는 원인"
+                return {"success": False, "error": f"러닝 코스의 {i + 1}번째 조각 길을 받지 못했습니다 (원인: {why})"}
+            break      # 목표 거리만 맞추면 되는 경우: 받은 데까지만 씀
+        poly += (lp if not poly else lp[1:])
+        dist += ld; tsec += lt
+        roads += [r for r in lr if r not in roads]
+        steps += ls
+        marks.append({"name": b["name"], "lat": b["lat"], "lng": b["lng"], "at_m": int(dist)})
+    # 목표 거리에 맞춰 자르기
+    end_name = e_info["name"] if e_info is not None else None
+    cut_note = None
+    if e_info is None:
+        if dist > target:
+            poly, endp = _cut_polyline(poly, target)
+            tsec *= target / max(dist, 1)
+            dist = target
+            marks = [m for m in marks if m["at_m"] < target - 300]
+            near = marks[-1]["name"] if marks and marks[-1]["name"] else None
+            end_name = _run_label(target) + " 지점" + (f" ({near} 지난 곳)" if near else "")
+        else:
+            endp = poly[-1]
+            end_name = (marks[-1]["name"] if marks and marks[-1]["name"] else f"{dist / 1000:.1f}km 지점")
+            cut_note = f"해안 길을 {dist / 1000:.1f}km까지만 이어서 목표({_run_label(target)})보다 짧아요."
+        e_info = {"name": end_name, "lat": endp[0], "lng": endp[1]}
+    elif target and abs(dist - target) > 500:
+        cut_note = f"이 두 곳을 해안으로 이으면 {dist / 1000:.1f}km예요 (말한 {_run_label(target)}와 다름)."
+    dist = float(dist)
+
+    # ── 평가: 가로등·어두운 구간·높낮이·편의점·안전시설 ──
+    safety_pool, pool_lower = build_poi_pool([poly], "안심", radius_m=300, sample_m=700.0)
+    _mark("러닝-편의점·안전시설")
+    dense = resample_polyline_at_intervals(poly, 20.0)
+    l_cnt = get_unique_lamps_count(dense)
+    darks = find_dark_sections(poly)
+    near_all = pois_near_route(poly, safety_pool, max_m=150)
+    sp = [p for p in near_all if p.get("_dist", 999) <= SAFETY_SCORE["facility_near_m"]]
+    sps = safe_paths_near_route(dense)
+    score, sub = calculate_safety_score(dist, l_cnt, sp, sps, sum(d["end_m"] - d["start_m"] for d in darks))
+    _, mean_safe, min_safe, safe_name = analyze_safe_paths_continuous(dense)
+    slope = route_slope(poly)
+    _mark("러닝-평가")
+
+    # 실제 누적 거리로 장소 위치 계산 (점 번호×20m 대신)
+    cum = [0.0]
+    for a, b in zip(dense, dense[1:]): cum.append(cum[-1] + haversine_distance(a[0], a[1], b[0], b[1]))
+    def along(p): return int(cum[min(int(p.get("_order", 0)), len(cum) - 1)])
+    stores = [p for p in near_all if "편의점" in str(p.get("category", "")) or any(k in str(p.get("name", "")) for k in ("CU", "GS25", "세븐일레븐", "이마트24", "편의점"))]
+    store_at = sorted({(along(p) // 200) * 200: p for p in stores}.items())
+    water, last = [], -10**9
+    for at, p in store_at:              # 2.5km 이상 떨어진 편의점만 골라 '물 보충 지점'으로
+        if at - last >= 2500:
+            water.append({"name": p["name"], "at_m": int(at), "lat": p["lat"], "lng": p["lng"]}); last = at
+    gaps, prev = [], 0
+    for at, _ in store_at + [(int(dist), None)]:
+        if at - prev >= 7000: gaps.append({"start_m": int(prev), "end_m": int(at)})
+        prev = at
+    long_dark = [{"start_m": d["start_m"], "end_m": d["end_m"]} for d in darks if d["end_m"] - d["start_m"] >= 1000]
+    dark_m = sum(d["end_m"] - d["start_m"] for d in darks)
+    km_marks = []
+    for k in range(5000, int(dist), 5000):
+        p = _point_at(poly, k); km_marks.append({"label": f"{k // 1000}km", "at_m": k, "lat": p[0], "lng": p[1]})
+    if dist >= 21097.5 + 200:
+        p = _point_at(poly, 21097.5); km_marks.append({"label": "하프", "at_m": 21098, "lat": p[0], "lng": p[1]})
+    km_marks.sort(key=lambda x: x["at_m"])
+    steep = []
+    if slope and slope.get("profile"):
+        prof = slope["profile"]
+        for (d1, z1), (d2, z2) in zip(prof, prof[1:]):
+            if d2 > d1 and (z2 - z1) / (d2 - d1) * 100 >= 6 and z2 - z1 >= 6:
+                steep.append({"at_m": int(d1), "rise_m": round(z2 - z1, 1), "pct": round((z2 - z1) / (d2 - d1) * 100, 1)})
+
+    run_info = {
+        "target_m": int(target) if target else None, "distance_m": int(dist), "direction": "시계 방향" if direction == "cw" else "반시계 방향",
+        "pace_min_per_km": RUN_PACE_MIN_PER_KM, "run_time_text": _fmt_hm(dist / 1000 * RUN_PACE_MIN_PER_KM),
+        "run_time_min": int(round(dist / 1000 * RUN_PACE_MIN_PER_KM)),
+        "legs": [{"name": m["name"] or "해안 지점", "at_m": m["at_m"]} for m in marks],
+        "km_marks": km_marks, "water": water, "store_gaps": gaps, "long_dark": long_dark,
+        "dark_pct": int(round(dark_m / max(dist, 1) * 100)), "stores_on_route": len(store_at), "stores_lower_bound": pool_lower,
+        "steep": steep[:5], "note": cut_note,
+        "anchor_rule": "해안선(Natural Earth 공개 자료)을 따라 약 3km마다 근처 포구·해수욕장을 이어 티맵 걷기 길로 계산",
+    }
+    best = {"name": "러닝", "polyline": poly, "distance_m": int(dist), "time_min": int(math.ceil(tsec / 60.0)),
+            "road_names": roads, "steps": steps, "lamps_per_km": round(l_cnt / max(dist / 1000.0, 0.05), 1),
+            "pois": [], "pois_per_km": 0, "is_poi_lower_bound": pool_lower, "mean_safe_dist": mean_safe, "min_safe_dist": min_safe,
+            "safe_name": safe_name, "score": score, "sub_scores": sub, "safety_pois": sp, "safe_paths": sps,
+            "dark_sections": darks, "slope": slope}
+    lvl = (slope or {}).get("level")
+    reason = (f"해안을 따라 {_fmt_km(dist)} 러닝 코스 ({run_info['direction']}, 중간 지점 {len(marks)}곳)"
+              + (f", 오르막 합계 {slope['ascent_m']:.0f}m·{lvl}" if slope else ""))
+    query = {**query, "end": (query.get("end") or ""), "end_xy": (query.get("end_xy") or "")}
+    res = _build_result(request, t0, query, s_info, e_info, "안심", "러닝 코스", best, reason, cut_note, "route",
+                        None, False, None, None, None, [], include_map, [])
+    res["run"] = run_info
+    res["recommended_route"]["title"] = f"[{s_info['name']}] ➔ [{e_info['name']}] 러닝 코스 {_fmt_km(dist)}"
+    if include_map and "map_data" in res:
+        res["map_data"]["run"] = {**run_info, "legs": [{**{"name": m["name"] or "해안 지점"}, "at_m": m["at_m"], "lat": m["lat"], "lng": m["lng"]} for m in marks]}
+        res["map_data"]["title"] = f"{s_info['name']} → {e_info['name']} 러닝 코스 {_fmt_km(dist)}"
+        res["map_data"]["theme_name"] = "러닝 코스"
+    return res
 
 
 def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, reason, notice, mode,
