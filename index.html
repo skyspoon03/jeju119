@@ -1344,6 +1344,7 @@
   function withStart(p) {        // '내 위치'로 고른 정류장이면 그 정류장 좌표를 붙여 보냄 (GPS 좌표가 아님)
     if (hereStart && String(p.start || '').trim() === hereStart.name) p.start_xy = hereStart.xy;
     else if (psFrom && String(p.start || '').trim() === psFrom.name) p.start_xy = psFrom.xy;
+    if (psTo && String(p.end || '').trim() === psTo.name) p.end_xy = psTo.xy;
     return p;
   }
   $('fStop').onclick = stopFollow;
@@ -1370,12 +1371,16 @@
     try {
       const params = { q: toKo(q) };
       let m = q.match(/^(내 ?위치|현재 ?위치|여기|我的位置|当前位置)\s*(주변|근처|附近)?\s*(.*)$/);
-      // '카페'처럼 어디인지 안 적으면 내 위치 주변에서 찾음
-      if (!m && !/(주변|근처|부근|인근|앞|옆|쪽|附近)/.test(q) && q.split(/\s+/).length === 1) m = [q, '', '', q];
+      // '카페'처럼 종류만 적으면 내 위치 주변에서 찾음. '서문시장'처럼 장소 이름이면 그 장소를 찾음(내 위치가 있으면 가까운 순)
+      const KINDS = /^(카페|커피|음식점|식당|맛집|밥집|편의점|약국|병원|은행|관광지|주차장|숙소|호텔|마트|화장실|공중화장실|정류장|버스정류장|咖啡店|咖啡|餐厅|便利店|药店|厕所|公共厕所)$/;
+      const ZH_KIND = { '咖啡店': '카페', '咖啡': '카페', '餐厅': '음식점', '便利店': '편의점', '药店': '약국', '厕所': '화장실', '公共厕所': '화장실' };
+      if (!m && !/(주변|근처|부근|인근|앞|옆|쪽|附近)/.test(q) && KINDS.test(q)) m = [q, '', '', ZH_KIND[q] || q];
       if (m) {          // '내 위치 주변 카페' → 휴대폰이 가장 가까운 정류장을 골라 그 근처에서 찾음 (GPS는 서버로 안 보냄)
         const lm = await nearestLandmark(await getHere());
         if (!lm) throw new Error(L('가까운 기준 지점을 찾지 못했어요.', '找不到附近的参考点。'));
         Object.assign(params, { q: '', what: toKo(m[3] || '카페'), near: lm.name, near_xy: `${lm.lat},${lm.lng}` });
+      } else if (!/(주변|근처|부근|인근|앞|옆|쪽|附近)/.test(q) && hereStart) {
+        params.near_xy = hereStart.xy;        // 이미 '내 위치'를 잡아 뒀으면 이름 검색 결과를 가까운 순으로
       }
       const d = await (await fetch('/api/search?' + new URLSearchParams(params))).json();
       if (!d.success) { showMsg('error', esc(d.error || L('찾지 못했어요.', '没有找到。'))); return; }
@@ -1388,21 +1393,24 @@
   }
   function renderSearch(d) {
     psLast = d; psLayer.clear(); if (popup) popup.setMap(null);
-    const c = d.center, items = d.items || [];
+    const items = d.items || [];
+    const c = d.center || (items[0] ? { name: items[0].name, lat: items[0].lat, lng: items[0].lng, fake: true } : null);
     $('psResult').style.display = 'block';
-    $('psHead').innerHTML = L(`<b>${esc(c.name)}</b> 주변 ${fmtM(d.query.radius_m)} 안 <b>${esc(d.query.what)}</b> ${d.count}곳 · 가까운 순`,
+    if (d.kind === 'name') $('psHead').innerHTML = L(`<b>'${esc(d.query.what)}'</b>(으)로 찾은 곳 ${d.count}곳` + (d.center ? ' · 내 위치에서 거리 함께 표시' : ''),
+                                                      `按名称 <b>“${esc(d.query.what)}”</b> 找到 ${d.count} 处` + (d.center ? ' · 显示离我的距离' : ''));
+    else $('psHead').innerHTML = L(`<b>${esc(c.name)}</b> 주변 ${fmtM(d.query.radius_m)} 안 <b>${esc(d.query.what)}</b> ${d.count}곳 · 가까운 순`,
                               `<b>${esc(c.name)}</b> 周边 ${fmtM(d.query.radius_m)} 内的 <b>${esc(d.query.what)}</b> ${d.count} 处 · 按距离排序`);
     $('psNote').textContent = d.source === 'local' ? L('출처: 제주 공공데이터 파일 (화장실은 제주시 자료만)', '来源：济州公共数据文件') : L('출처: 카카오 장소 검색 · 별점·리뷰는 쓰지 않아요. 영업 여부는 가기 전에 확인해 주세요.', '来源：Kakao 地点搜索 · 不使用评分和评论，去之前请确认是否营业。');
     const list = $('psList'); list.innerHTML = '';
-    if (!items.length) list.innerHTML = `<li class="empty">${L('이 근처에서 찾지 못했어요. 더 넓은 동네 이름으로 찾아 보세요.', '附近没有找到，请换个更大的地名再试。')}</li>`;
-    if (!map) return;
-    psLayer.add(pin(c.lat, c.lng, '◎', css('--ink'), `<b>${esc(c.name)}</b><br><small>${L('찾은 기준 위치', '查找的中心位置')}</small>`, 960, 'stop'));
+    if (!items.length) list.innerHTML = `<li class="empty">${d.kind === 'name' ? L('그 이름으로 제주에서 찾은 곳이 없어요. 이름을 조금 바꿔 보세요.', '在济州没有找到这个名称，请换个说法再试。') : L('이 근처에서 찾지 못했어요. 더 넓은 동네 이름으로 찾아 보세요.', '附近没有找到，请换个更大的地名再试。')}</li>`;
+    if (!map || !c) return;
+    if (!c.fake) psLayer.add(pin(c.lat, c.lng, '◎', css('--ink'), `<b>${esc(c.name)}</b><br><small>${L('찾은 기준 위치', '查找的中心位置')}</small>`, 960, 'stop'));
     const b = new kakao.maps.LatLngBounds(); b.extend(ll(c.lat, c.lng));
     items.forEach((p, i) => {
-      const mk = psLayer.add(pin(p.lat, p.lng, String(i + 1), css('--sea'), placePopup(p) + `<br><small>${L('기준에서', '距中心')} ${fmtM(p.dist_m)}</small>`, 950, 'stop'));
+      const mk = psLayer.add(pin(p.lat, p.lng, String(i + 1), css('--sea'), placePopup(p) + (p.dist_m != null ? `<br><small>${L('기준에서', '距中心')} ${fmtM(p.dist_m)}</small>` : ''), 950, 'stop'));
       b.extend(mk.pos);
       const li = document.createElement('li');
-      li.innerHTML = `<span class="n" style="background:var(--sea);color:#fff">${i + 1}</span><span><b>${esc(p.name)}</b> <small style="color:var(--sub)">${esc(p.category || '')} · ${fmtM(p.dist_m)}</small>` +
+      li.innerHTML = `<span class="n" style="background:var(--sea);color:#fff">${i + 1}</span><span><b>${esc(p.name)}</b> <small style="color:var(--sub)">${esc(p.category || '')}${p.dist_m != null ? ' · ' + fmtM(p.dist_m) : ''}</small>` +
         `<span class="hours">${esc(p.address || '')}</span><span class="acts"><button type="button" class="go">${L('여기까지 길 찾기', '到这里的路线')}</button><button type="button" class="from">${L('여기서 출발', '从这里出发')}</button><button type="button" class="see">${L('지도에서 보기', '在地图上看')}</button></span></span>`;
       li.querySelector('.see').onclick = () => { zoomTo(mk.pos, 3); mk.openPopup(); if (window.innerWidth < 760) window.scrollTo({ top: 0, behavior: 'smooth' }); };
       li.querySelector('.go').onclick = () => routeTo(p, c);
@@ -1415,14 +1423,23 @@
     });
     if (items.length) map.setBounds(b, 60, 60, 60, 60);
   }
-  let psFrom = null;      // '여기서 출발'로 고른 곳 (이름이 같으면 그 좌표를 씀)
-  function routeTo(p, c) {
+  let psFrom = null, psTo = null;      // '여기서 출발'·'여기까지'로 고른 곳 (이름이 같으면 그 좌표를 씀)
+  async function routeTo(p, c) {
     const typed = $('startInput').value.trim();
     const params = { end: p.name, end_xy: `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`, purpose: (mode === 'route' ? picked : ['밝은 길']).map(t => t === '__custom' ? toKo($('customInput').value.trim()) : t).join(' + ') };
     if (typed && !(hereStart && typed === hereStart.name) && !(psFrom && typed === psFrom.name)) params.start = toKo(typed);
     else if (hereStart && typed === hereStart.name) { params.start = hereStart.name; params.start_xy = hereStart.xy; }
     else if (psFrom && typed === psFrom.name) { params.start = psFrom.name; params.start_xy = psFrom.xy; }
-    else { params.start = c.name; params.start_xy = `${c.lat.toFixed(6)},${c.lng.toFixed(6)}`; }
+    else if (c && !c.fake) { params.start = c.name; params.start_xy = `${c.lat.toFixed(6)},${c.lng.toFixed(6)}`; }
+    else {      // 이름으로 찾은 곳: 출발지가 없으면 내 위치(가장 가까운 정류장)에서
+      try { const lm = await setStartHere(await getHere()); params.start = lm.name; params.start_xy = hereStart.xy; }
+      catch (e) {
+        psTo = { name: p.name, xy: params.end_xy }; $('endInput').value = p.name; setMode('route');
+        document.body.classList.remove('has-result'); $('searchBlock').scrollIntoView({ behavior: 'smooth' }); $('startInput').focus();
+        showMsg('error', L('출발지를 적거나 📍 내 위치를 눌러 주세요. 도착지는 넣어 뒀어요.', '请输入出发地或点 📍 我的位置。目的地已填好。'));
+        return;
+      }
+    }
     setMode('route');
     runSearch(params, $('searchBtn'));
   }
@@ -1874,7 +1891,15 @@
       const res = await fetch('/api/navigate?' + new URLSearchParams([...clean, ['include_map', '1']]).toString());
       const d = await res.json();
       if (!d.success) { document.body.classList.remove('has-result'); const er = d.error || (d.detail ? '입력값이 올바르지 않아요. 경로를 다시 찾아 주세요.' : '알 수 없는 오류가 났어요. 잠시 뒤 다시 시도해 주세요.');
-        showMsg('error', ZH ? zhError(er) : esc(er)); return; }
+        showMsg('error', ZH ? zhError(er) : esc(er));
+        if (d.too_far && d.bus_ready) {     // [2026-11-05] 걷기엔 멀면 바로 버스 안내로 넘어갈 수 있게
+          const bb = document.createElement('button'); bb.type = 'button'; bb.className = 'ghost'; bb.style.marginTop = '8px';
+          bb.textContent = L('🚌 버스로 가는 법 보기', '🚌 查看公交路线');
+          bb.onclick = () => { setMode('bus'); $('startInput').value = params.start || ''; $('endInput').value = params.end || '';
+            runBus({ start: params.start, end: params.end, start_xy: d.start_xy, end_xy: d.end_xy }, $('searchBtn')); };
+          $('msg').appendChild(document.createElement('br')); $('msg').appendChild(bb);
+        }
+        return; }
       const keep = new URLSearchParams(Object.entries(d.map_data.query || {}).filter(([, v]) => v != null && v !== ''));
       if (ZH) keep.set('lang', 'zh');      // 링크를 공유해도 중국어로 열리게
       history.replaceState(null, '', '/map?' + keep.toString());

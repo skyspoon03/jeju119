@@ -1136,6 +1136,16 @@ def place_search(request: Request, q: str = Query(""), near: str = Query(None), 
     if not what:
         return {"success": False, "error": "무엇을 찾을지 적어 주세요. 예: 시청 주변 카페"}
     cxy = _parse_xy(near_xy) if near_xy else None
+    key0 = next((k for k in sorted(SEARCH_KINDS, key=len, reverse=True) if k in what), None)
+    if not key0 and (not near or (cxy and not n0)):
+        # [2026-11-05] '서문시장'처럼 종류가 아니라 장소 이름이면 → 그 장소 자체를 찾음 (내 위치가 있으면 가까운 순)
+        cands = search_place_candidates(what, limit=8)
+        out = [{"name": c["name"], "category": c.get("category") or None, "address": c.get("address") or None, "lat": c["lat"], "lng": c["lng"],
+                "dist_m": (int(haversine_distance(cxy[0], cxy[1], c["lat"], c["lng"])) if cxy else None)} for c in cands]
+        return {"success": True, "kind": "name", "query": {"q": q, "near": near, "what": what, "radius_m": None},
+                "center": ({"name": near or "내 위치 근처", "lat": cxy[0], "lng": cxy[1]} if cxy else None),
+                "count": len(out), "items": out, "source": "kakao",
+                "note": "이름으로 찾은 장소예요. 같은 이름이 여러 곳이면 주소를 보고 골라 주세요."}
     if not cxy and (not near or is_here_word(near)):
         return {"success": False, "need_near": True, "error": "어디 주변에서 찾을지 함께 적어 주세요. 예: '시청 주변 카페' (또는 📍 내 위치)"}
     center = {"name": near or "내 위치 근처", "lat": cxy[0], "lng": cxy[1]} if cxy else search_kakao_place(near)
