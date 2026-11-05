@@ -229,7 +229,9 @@ def calculate_context_route(
 
         # ── 길 주변 장소 ──
         places_block = ""
-        if theme_key not in ("빠른길", "안심", "새로운길", "평지", "언덕"):
+        coast_known = "바닷가" in str(theme) and stats.get("coast_pct") is not None
+        if theme_key not in ("빠른길", "안심", "새로운길", "평지", "언덕") and not (coast_known and not rec.get("active_places_sample")):
+            # [2026-11-05] 바닷가 길은 '바다에서 얼마나 가까운지'로 고르므로, 해변·포구 장소가 0곳이면 이 칸은 빼서 헷갈리지 않게
             sample = rec.get("active_places_sample", [])
             def _pl(i, p):
                 pos = (f" — 출발 후 {p['along_m']:,}m, 길에서 {p['off_route_m']}m" if p.get("along_m") is not None else "")
