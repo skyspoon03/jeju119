@@ -1179,7 +1179,10 @@ def _partner_for(center, kind_ko, radius_m):
 #  카카오 장소 검색으로 그때그때 찾아 가까운 순으로 돌려줌. 검색 결과는 저장하지 않음(링크만 넘김).
 #  누른 자리는 지도 위의 점일 뿐 사용자의 위치(GPS)가 아님
 TAP_CODES = (("FD6", "음식점"), ("CE7", "카페"), ("CS2", "편의점"), ("PM9", "약국"), ("MT1", "마트"), ("AD5", "숙박"),
-             ("AT4", "관광명소"), ("CT1", "문화시설"), ("HP8", "병원"), ("BK9", "은행"))
+             ("AT4", "관광명소"), ("CT1", "문화시설"), ("HP8", "병원"), ("BK9", "은행"),
+             # [2026-11-09] 가게 말고도: 시청·주민센터·우체국 같은 공공기관, 학교, 학원, 주유소·충전소, 주차장
+             ("PO3", "공공기관"), ("SC4", "학교"), ("AC5", "학원"), ("OL7", "주유소"), ("PK6", "주차장"))
+TAP_BEHIND = {"PK6": 15}        # 주차장은 가게 바로 옆에 붙어 있는 일이 많아서, 비슷한 거리면 가게를 먼저 보여 줌
 
 def _tap_one(code, lat, lng, r):
     try:
@@ -1197,10 +1200,10 @@ def place_at(request: Request, lat: float = Query(...), lng: float = Query(...),
     if not is_in_jeju(lat, lng):
         return {"success": False, "items": [], "error": "제주 안의 장소만 볼 수 있어요."}
     r = int(max(8, min(80, r)))
-    docs = _parallel([(lambda c=c: _tap_one(c, lat, lng, r)) for c, _ in TAP_CODES], workers=len(TAP_CODES),
+    docs = _parallel([(lambda c=c: [(c, x) for x in _tap_one(c, lat, lng, r)]) for c, _ in TAP_CODES], workers=len(TAP_CODES),
                      deadline=2.8, fail=[])
     seen, out = set(), []
-    for d in (x for lst in docs if lst for x in lst):
+    for code, d in (x for lst in docs if lst for x in lst):
         if d.get("id") in seen or _closed_name(d.get("place_name")): continue
         seen.add(d.get("id"))
         try: plat, plng = float(d["y"]), float(d["x"])
@@ -1210,8 +1213,8 @@ def place_at(request: Request, lat: float = Query(...), lng: float = Query(...),
         cat = d.get("category_name") or ""
         out.append({"name": d.get("place_name"), "category": cat.split(">")[-1].strip() or None, "kind": _kind_path(cat),
                     "address": d.get("road_address_name") or d.get("address_name") or None, "phone": d.get("phone") or None,
-                    "url": _place_link(d), "lat": plat, "lng": plng, "dist_m": int(dist)})
-    out.sort(key=lambda x: x["dist_m"])
+                    "url": _place_link(d), "lat": plat, "lng": plng, "dist_m": int(dist), "_rank": dist + TAP_BEHIND.get(code, 0)})
+    out.sort(key=lambda x: x.pop("_rank"))
     return {"success": True, "radius_m": r, "count": len(out), "items": out[:5],
             "source": "카카오 장소 검색 (저장하지 않음)"}
 
