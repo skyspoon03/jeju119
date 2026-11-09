@@ -1184,6 +1184,23 @@ TAP_CODES = (("FD6", "음식점"), ("CE7", "카페"), ("CS2", "편의점"), ("PM
              ("PO3", "공공기관"), ("SC4", "학교"), ("AC5", "학원"), ("OL7", "주유소"), ("PK6", "주차장"))
 TAP_BEHIND = {"PK6": 15}        # 주차장은 가게 바로 옆에 붙어 있는 일이 많아서, 비슷한 거리면 가게를 먼저 보여 줌
 
+# [2026-11-09] 카카오가 따로 분류해 두지 않은 곳은 낱말로 찾고, 분류 이름으로 한 번 더 걸러 엉뚱한 곳을 뺌
+#  (예: '노래'로 찾으면 '노래하는 식당'도 나올 수 있어서 분류에 '노래방'이 있는 곳만)
+TAP_KEYWORDS = (("의류", re.compile(r"패션|의류|옷")), ("미용실", re.compile(r"미용|헤어|네일")),
+                ("헬스", re.compile(r"헬스|피트니스|필라테스|요가")), ("노래방", re.compile(r"노래방")),
+                ("PC방", re.compile(r"PC방|피씨방", re.I)))
+
+def _tap_kw(word, pat, lat, lng, r):
+    try:
+        res = _HTTP.get("https://dapi.kakao.com/v2/local/search/keyword.json",
+                        headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"},
+                        params={"query": word, "x": f"{lng:.6f}", "y": f"{lat:.6f}", "radius": r, "size": 5, "sort": "distance"},
+                        timeout=2.5)
+        if res.status_code != 200: return []
+        return [d for d in (res.json().get("documents") or []) if pat.search(d.get("category_name") or "")]
+    except Exception:
+        return []
+
 def _tap_one(code, lat, lng, r):
     try:
         res = _HTTP.get("https://dapi.kakao.com/v2/local/search/category.json",
@@ -1200,8 +1217,9 @@ def place_at(request: Request, lat: float = Query(...), lng: float = Query(...),
     if not is_in_jeju(lat, lng):
         return {"success": False, "items": [], "error": "제주 안의 장소만 볼 수 있어요."}
     r = int(max(8, min(80, r)))
-    docs = _parallel([(lambda c=c: [(c, x) for x in _tap_one(c, lat, lng, r)]) for c, _ in TAP_CODES], workers=len(TAP_CODES),
-                     deadline=2.8, fail=[])
+    calls = [(lambda c=c: [(c, x) for x in _tap_one(c, lat, lng, r)]) for c, _ in TAP_CODES]
+    calls += [(lambda w=w, pt=pt: [("KW", x) for x in _tap_kw(w, pt, lat, lng, r)]) for w, pt in TAP_KEYWORDS]
+    docs = _parallel(calls, workers=len(calls), deadline=2.8, fail=[])
     seen, out = set(), []
     for code, d in (x for lst in docs if lst for x in lst):
         if d.get("id") in seen or _closed_name(d.get("place_name")): continue
