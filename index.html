@@ -211,6 +211,27 @@
   .kpop::after { content: ''; position: absolute; left: 50%; bottom: -7px; margin-left: -7px; border: 7px solid transparent; border-bottom: 0; border-top-color: var(--paper); }
   .kpop .x { position: absolute; top: 5px; right: 8px; cursor: pointer; color: var(--faint); font-size: 14px; }
   .kpop small { color: var(--sub); }
+  /* [2026-11-09] 지도에서 가게를 누르면 뜨는 가게 카드 (카카오맵·네이버 지도처럼) */
+  #placeCard { display: none; position: absolute; left: 12px; bottom: 14px; z-index: 25; width: min(380px, calc(100% - 24px));
+               background: var(--paper); color: var(--ink); border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.22); padding: 14px 14px 12px; }
+  #placeCard.on { display: block; }
+  #placeCard .pc-x { position: absolute; top: 8px; right: 10px; border: 0; background: none; font-size: 18px; color: var(--faint); cursor: pointer; padding: 4px; }
+  #placeCard .pc-name { font-size: 17px; font-weight: 800; padding-right: 28px; line-height: 1.3; }
+  #placeCard .pc-kind { margin-top: 3px; font-size: 13px; color: var(--sea-deep); }
+  #placeCard .pc-info { margin-top: 8px; font-size: 13px; color: var(--sub); line-height: 1.55; }
+  #placeCard .pc-info a { color: var(--sea-deep); font-weight: 700; text-decoration: none; }
+  #placeCard .pc-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  #placeCard .pc-acts button, #placeCard .pc-acts a { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 7px 12px;
+               font: inherit; font-size: 13px; font-weight: 700; color: var(--sea-deep); cursor: pointer; text-decoration: none; }
+  #placeCard .pc-acts .go { background: var(--sea); border-color: var(--sea); color: #fff; }
+  #placeCard .pc-acts .kmap { background: #FEE500; border-color: #FEE500; color: #191919; }
+  #placeCard .pc-more { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--sub); }
+  #placeCard .pc-more button { border: 0; background: var(--sea-soft); color: var(--sea-deep); border-radius: 999px; padding: 4px 9px; margin: 3px 4px 0 0;
+               font: inherit; font-size: 12.5px; cursor: pointer; }
+  #placeCard .pc-src { margin-top: 8px; font-size: 11px; color: var(--faint); }
+  .tap-pin { width: 30px; height: 30px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: #E8453C; border: 3px solid #fff;
+             box-shadow: 0 2px 6px rgba(0,0,0,.35); margin-bottom: 26px; }
+  @media (max-width: 759px) { #placeCard { position: fixed; left: 8px; right: 8px; bottom: 8px; width: auto; z-index: 60; } }
   .kpop .pk { display: inline-block; margin-top: 3px; font-size: 12.5px; color: var(--ink); background: var(--sea-soft); border-radius: 6px; padding: 1px 6px; }
   .kpop .pk-link { display: inline-block; margin-top: 5px; font-size: 12.5px; font-weight: 700; color: var(--sea-deep); text-decoration: none; }
   .dotmk { border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 .5px rgba(35,41,46,.35); cursor: pointer; }
@@ -529,7 +550,7 @@
       <ul id="savedList"></ul>
       <div class="sv-head" id="trackHead" data-zh="🚶 走过的路">🚶 걸은 길</div>
       <ul id="trackList"></ul>
-      <p class="sv-help" data-zh="点一下地图就能保存位置。只保存在这台设备里。">지도를 누르면 그 위치를 저장할 수 있어요. 이 기기 안에만 저장돼요.</p>
+      <p class="sv-help" data-zh="点地图上的店铺会显示店铺信息，点空白处可以保存位置（只保存在这台设备里）。">지도에서 가게를 누르면 가게 정보가, 빈 곳을 누르면 위치 저장이 떠요. 저장은 이 기기 안에만 돼요.</p>
       <button type="button" id="savedClear" data-zh="全部删除">모두 지우기</button>
     </div></details>
   <div id="mapErr"></div>
@@ -541,6 +562,7 @@
     <div class="row2"><button type="button" id="fRec"></button><button type="button" id="fSave" data-zh="📍 保存这里">📍 여기 저장</button><button type="button" id="fVoice"></button></div>
     <div class="sub" id="fHint" style="display:none;margin-top:6px"></div>
   </div>
+  <div id="placeCard" role="dialog" aria-live="polite"></div>
   <button type="button" id="saveFab" data-zh="📍 保存我的位置">📍 내 위치 저장</button>
 </div>
 
@@ -810,6 +832,73 @@
       () => { done(); showMsg('error', L('내 위치를 찾지 못했어요. 위치 사용을 허락했는지, 휴대폰의 위치(GPS)가 켜져 있는지 확인해 주세요.', '无法获取我的位置。请确认已允许使用位置，并打开了手机定位（GPS）。')); },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
   }
+  // ── [2026-11-09] 지도에서 가게를 누르면 가게 카드 (카카오맵·네이버 지도처럼) ─────────
+  //  카카오 지도 바탕의 가게 이름은 눌러도 신호가 없어서, 누른 자리 몇십 m 안의 가게를 서버가 카카오에서 찾아 줌
+  //  (누른 자리는 지도 위의 점일 뿐 내 위치가 아님 · 검색 결과는 저장하지 않음)
+  let tapSeq = 0, tapMk = null;
+  function tapRadius() {            // 손가락으로 누르는 범위(약 28px)를 지도 축척에 맞춰 m로
+    const lv = map.getLevel();
+    return Math.round(Math.max(10, Math.min(80, 28 * 0.25 * Math.pow(2, lv - 1))));
+  }
+  async function tapPlace(pos) {
+    const lv = map.getLevel();
+    if (lv > 4) { openSavePopup(pos); return; }        // 너무 멀리서 본 지도면 가게를 고르기 어려우니 위치 저장만
+    const my = ++tapSeq, lat = pos.getLat(), lng = pos.getLng();
+    showTapPin(lat, lng);
+    renderPlaceCard(null);
+    try {
+      const d = await (await fetch(`/api/place_at?lat=${lat.toFixed(6)}&lng=${lng.toFixed(6)}&r=${tapRadius()}`)).json();
+      if (my !== tapSeq) return;
+      if (!d.success || !(d.items || []).length) { closePlaceCard(); openSavePopup(pos); return; }
+      renderPlaceCard(d.items, 0);
+    } catch (e) {
+      if (my !== tapSeq) return;
+      closePlaceCard(); openSavePopup(pos);
+    }
+  }
+  function showTapPin(lat, lng) {
+    if (tapMk) tapMk.setMap(null);
+    tapMk = new kakao.maps.CustomOverlay({ position: ll(lat, lng), content: '<div class="tap-pin"></div>', yAnchor: 1, zIndex: 990 });
+    tapMk.setMap(map);
+  }
+  function closePlaceCard() {
+    tapSeq++; $('placeCard').classList.remove('on'); $('placeCard').innerHTML = '';
+    if (tapMk) { tapMk.setMap(null); tapMk = null; }
+  }
+  function renderPlaceCard(items, idx) {
+    const el = $('placeCard'); el.classList.add('on');
+    if (!items) { el.innerHTML = `<button type="button" class="pc-x" aria-label="${L('닫기', '关闭')}">✕</button><div class="pc-info">${L('누른 곳의 가게를 찾고 있어요…', '正在查找这里的店铺…')}</div>`;
+                  el.querySelector('.pc-x').onclick = closePlaceCard; return; }
+    const p = items[idx];
+    showTapPin(p.lat, p.lng);
+    const okUrl = p.url && /^https:\/\/place\.map\.kakao\.com\//.test(p.url);
+    const tel = p.phone ? String(p.phone).replace(/[^0-9+-]/g, '') : '';
+    el.innerHTML = `<button type="button" class="pc-x" aria-label="${L('닫기', '关闭')}">✕</button>
+      <div class="pc-name">${esc(p.name)}</div>
+      <div class="pc-kind">${placeKind(p)}</div>
+      <div class="pc-info">${p.address ? '📍 ' + esc(p.address) : ''}${tel ? `<br>📞 <a href="tel:${esc(tel)}">${esc(p.phone)}</a>` : ''}</div>
+      <div class="pc-acts">
+        <button type="button" class="go">${L('여기까지 길 찾기', '到这里的路线')}</button>
+        <button type="button" class="from">${L('여기서 출발', '从这里出发')}</button>
+        ${okUrl ? `<a class="kmap" href="${esc(p.url)}" target="_blank" rel="noopener">${L('카카오맵 상세 (메뉴·사진)', 'Kakao 地图详情（菜单·照片）')}</a>` : ''}
+        <button type="button" class="sv">☆ ${L('저장', '保存')}</button>
+      </div>
+      ${items.length > 1 ? `<div class="pc-more">${L('이 근처 다른 곳', '附近其他地点')}<br>${items.map((q, i) => i === idx ? '' : `<button type="button" data-i="${i}">${esc(q.name)}</button>`).join('')}</div>` : ''}
+      <div class="pc-src">${L('출처: 카카오 장소 검색 · 영업 여부는 가기 전에 확인해 주세요', '来源：Kakao 地点搜索 · 去之前请确认是否营业')}</div>`;
+    el.querySelector('.pc-x').onclick = closePlaceCard;
+    el.querySelector('.go').onclick = () => { closePlaceCard(); routeTo(p, null); };
+    el.querySelector('.from').onclick = () => {
+      closePlaceCard();
+      hereStart = null; startXY = null; $('startHere').classList.remove('on');
+      $('startInput').value = p.name; psFrom = { name: p.name, xy: `${p.lat.toFixed(6)},${p.lng.toFixed(6)}` };
+      document.body.classList.remove('has-result'); $('searchBlock').scrollIntoView({ behavior: 'smooth' }); $('endInput').focus();
+    };
+    el.querySelector('.sv').onclick = () => {
+      closePlaceCard();
+      const pop = openSavePopup(ll(p.lat, p.lng)); const inp = pop && pop.querySelector('.sv-name'); if (inp) inp.value = p.name;
+    };
+    el.querySelectorAll('.pc-more button').forEach(b => b.onclick = () => renderPlaceCard(items, +b.dataset.i));
+  }
   function openSavePopup(pos) {
     const el = openPopup(pos, `<b>${L('이 위치 저장', '保存这个位置')}</b><br>
       <input class="sv-name" maxlength="30" placeholder="${L('이름 (예: 노을 예쁜 곳)', '名称（例：看日落的地方）')}">
@@ -826,6 +915,7 @@
     };
     el.querySelector('.sv-btn').onclick = save;
     inp.onkeydown = e => { if (e.key === 'Enter') save(); };
+    return el;
   }
   function openSavedPopup(s, pos) {
     const el = openPopup(pos, `<b>★ ${esc(s.name)}</b><br><small>${L('저장한 때', '保存时间')} ${fmtTime(s.t)}</small><br>
@@ -838,11 +928,12 @@
     lb.querySelector('input').onchange = e => { savedLayer.on = e.target.checked; savedLayer.items.forEach(o => o.setMap(savedLayer.on ? map : null)); };
     $('layerChecks').appendChild(lb);
     kakao.maps.event.addListener(map, 'click', e => {
-      const t = Date.now(), pos = e.latLng, wasOpen = !!popup.getMap();
+      const t = Date.now(), pos = e.latLng, wasOpen = !!popup.getMap(), cardOpen = $('placeCard').classList.contains('on');
       setTimeout(() => {
         if (popupAt >= t - 5) return;                       // 같은 눌림으로 경로선·장소 안내창이 열렸으면 그대로 둠
         if (wasOpen) { popup.setMap(null); return; }       // 열린 안내창이 있었으면 닫기만
-        openSavePopup(pos);
+        if (cardOpen) { closePlaceCard(); return; }        // 가게 카드가 열려 있었으면 닫기만 (카카오맵처럼)
+        tapPlace(pos);                                      // [2026-11-09] 누른 자리에 가게가 있으면 가게 카드, 없으면 위치 저장
       }, 30);
     });
     $('savedClear').onclick = () => {

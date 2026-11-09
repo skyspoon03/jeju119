@@ -1174,6 +1174,47 @@ def _partner_for(center, kind_ko, radius_m):
     keep = ("id", "name", "address", "intro", "intro_zh", "offer", "offer_zh", "logo", "url", "phone")
     return {**{k: p.get(k) for k in keep}, "lat": float(p["lat"]), "lng": float(p["lng"]), "dist_m": int(d), "label": "광고"}
 
+# ── [2026-11-09] 지도에서 가게를 누르면 카카오맵·네이버 지도처럼 그 가게 정보 카드 ─────────
+#  카카오 지도 바탕의 가게 이름은 눌러도 신호가 오지 않아서, 누른 자리 바로 근처(몇십 m)의 가게를
+#  카카오 장소 검색으로 그때그때 찾아 가까운 순으로 돌려줌. 검색 결과는 저장하지 않음(링크만 넘김).
+#  누른 자리는 지도 위의 점일 뿐 사용자의 위치(GPS)가 아님
+TAP_CODES = (("FD6", "음식점"), ("CE7", "카페"), ("CS2", "편의점"), ("PM9", "약국"), ("MT1", "마트"), ("AD5", "숙박"),
+             ("AT4", "관광명소"), ("CT1", "문화시설"), ("HP8", "병원"), ("BK9", "은행"))
+
+def _tap_one(code, lat, lng, r):
+    try:
+        res = _HTTP.get("https://dapi.kakao.com/v2/local/search/category.json",
+                        headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"},
+                        params={"category_group_code": code, "x": f"{lng:.6f}", "y": f"{lat:.6f}", "radius": r, "size": 5, "sort": "distance"},
+                        timeout=2.5)
+        if res.status_code != 200: return []
+        return res.json().get("documents") or []
+    except Exception:
+        return []
+
+@app.get("/api/place_at")
+def place_at(request: Request, lat: float = Query(...), lng: float = Query(...), r: int = Query(30)):
+    if not is_in_jeju(lat, lng):
+        return {"success": False, "items": [], "error": "제주 안의 장소만 볼 수 있어요."}
+    r = int(max(8, min(80, r)))
+    docs = _parallel([(lambda c=c: _tap_one(c, lat, lng, r)) for c, _ in TAP_CODES], workers=len(TAP_CODES),
+                     deadline=2.8, fail=[])
+    seen, out = set(), []
+    for d in (x for lst in docs if lst for x in lst):
+        if d.get("id") in seen or _closed_name(d.get("place_name")): continue
+        seen.add(d.get("id"))
+        try: plat, plng = float(d["y"]), float(d["x"])
+        except Exception: continue
+        dist = haversine_distance(lat, lng, plat, plng)
+        if dist > r: continue
+        cat = d.get("category_name") or ""
+        out.append({"name": d.get("place_name"), "category": cat.split(">")[-1].strip() or None, "kind": _kind_path(cat),
+                    "address": d.get("road_address_name") or d.get("address_name") or None, "phone": d.get("phone") or None,
+                    "url": _place_link(d), "lat": plat, "lng": plng, "dist_m": int(dist)})
+    out.sort(key=lambda x: x["dist_m"])
+    return {"success": True, "radius_m": r, "count": len(out), "items": out[:5],
+            "source": "카카오 장소 검색 (저장하지 않음)"}
+
 @app.get("/api/search")
 def place_search(request: Request, q: str = Query(""), near: str = Query(None), near_xy: str = Query(None), what: str = Query(None),
                  radius_m: int = Query(700)):
