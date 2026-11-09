@@ -1186,9 +1186,21 @@ TAP_BEHIND = {"PK6": 15}        # 주차장은 가게 바로 옆에 붙어 있�
 
 # [2026-11-09] 카카오가 따로 분류해 두지 않은 곳은 낱말로 찾고, 분류 이름으로 한 번 더 걸러 엉뚱한 곳을 뺌
 #  (예: '노래'로 찾으면 '노래하는 식당'도 나올 수 있어서 분류에 '노래방'이 있는 곳만)
-TAP_KEYWORDS = (("의류", re.compile(r"패션|의류|옷")), ("미용실", re.compile(r"미용|헤어|네일")),
-                ("헬스", re.compile(r"헬스|피트니스|필라테스|요가")), ("노래방", re.compile(r"노래방")),
-                ("PC방", re.compile(r"PC방|피씨방", re.I)))
+TAP_KEYWORDS = (
+    # 쇼핑
+    ("슈퍼", re.compile(r"슈퍼|마트|식료품|할인|상회|잡화")), ("마트", re.compile(r"슈퍼|마트|식료품|할인|상회|잡화")),
+    ("의류", re.compile(r"패션|의류|옷|신발|잡화")), ("꽃집", re.compile(r"꽃|화원|플라워")), ("안경", re.compile(r"안경")),
+    ("휴대폰", re.compile(r"휴대폰|통신|핸드폰")), ("정육점", re.compile(r"정육|축산")), ("문구", re.compile(r"문구|서점|팬시")),
+    ("철물점", re.compile(r"철물|공구|인테리어")),
+    # 생활 서비스
+    ("미용실", re.compile(r"미용|헤어|네일|피부|이용")), ("세탁소", re.compile(r"세탁|빨래")), ("사진관", re.compile(r"사진")),
+    ("동물병원", re.compile(r"동물|반려|애견|펫")), ("카센터", re.compile(r"정비|카센터|세차|자동차")), ("부동산", re.compile(r"부동산|중개")),
+    # 운동·놀이
+    ("헬스", re.compile(r"헬스|피트니스|필라테스|요가|체육")), ("노래방", re.compile(r"노래방")), ("PC방", re.compile(r"PC방|피씨방", re.I)),
+    ("당구장", re.compile(r"당구")), ("골프", re.compile(r"골프")), ("목욕탕", re.compile(r"목욕|사우나|찜질")),
+    # 종교
+    ("교회", re.compile(r"교회|성당|사찰|종교")),
+)
 
 def _tap_kw(word, pat, lat, lng, r):
     try:
@@ -1200,6 +1212,34 @@ def _tap_kw(word, pat, lat, lng, r):
         return [d for d in (res.json().get("documents") or []) if pat.search(d.get("category_name") or "")]
     except Exception:
         return []
+
+def _tap_addr(lat, lng, r):
+    """[2026-11-09] 종류와 상관없이 '누른 자리 건물에 있는 곳'을 다 찾기: 누른 자리 주소 → 그 주소·길 이름·동 이름으로 가까운 순 검색
+    (분류가 없는 작은 가게 — 동네 미니마트·상회·공방 등 — 도 같은 건물 주소로 잡힘)"""
+    hdr = {"Authorization": f"KakaoAK {KAKAO_API_KEY}"}
+    try:
+        res = _HTTP.get("https://dapi.kakao.com/v2/local/geo/coord2address.json", headers=hdr,
+                        params={"x": f"{lng:.6f}", "y": f"{lat:.6f}"}, timeout=1.2)
+        doc = ((res.json().get("documents") or [{}])[0]) if res.status_code == 200 else {}
+    except Exception:
+        doc = {}
+    road, jibun = doc.get("road_address") or {}, doc.get("address") or {}
+    qs = [q for q in (road.get("address_name"), jibun.get("address_name"),
+                      road.get("road_name"), jibun.get("region_3depth_name")) if q]
+    out = []
+    def one(q):
+        try:
+            rr = _HTTP.get("https://dapi.kakao.com/v2/local/search/keyword.json", headers=hdr,
+                           params={"query": q, "x": f"{lng:.6f}", "y": f"{lat:.6f}", "radius": r, "size": 15, "sort": "distance"}, timeout=1.4)
+            if rr.status_code != 200: return []
+            return rr.json().get("documents") or []
+        except Exception:
+            return []
+    if qs:
+        with ThreadPoolExecutor(max_workers=len(qs)) as ex:
+            for lst in ex.map(one, list(dict.fromkeys(qs))):
+                out.extend(lst)
+    return out
 
 def _tap_one(code, lat, lng, r):
     try:
@@ -1219,6 +1259,7 @@ def place_at(request: Request, lat: float = Query(...), lng: float = Query(...),
     r = int(max(8, min(80, r)))
     calls = [(lambda c=c: [(c, x) for x in _tap_one(c, lat, lng, r)]) for c, _ in TAP_CODES]
     calls += [(lambda w=w, pt=pt: [("KW", x) for x in _tap_kw(w, pt, lat, lng, r)]) for w, pt in TAP_KEYWORDS]
+    calls.append(lambda: [("ADDR", x) for x in _tap_addr(lat, lng, r)])
     docs = _parallel(calls, workers=len(calls), deadline=2.8, fail=[])
     seen, out = set(), []
     for code, d in (x for lst in docs if lst for x in lst):
@@ -1233,7 +1274,7 @@ def place_at(request: Request, lat: float = Query(...), lng: float = Query(...),
                     "address": d.get("road_address_name") or d.get("address_name") or None, "phone": d.get("phone") or None,
                     "url": _place_link(d), "lat": plat, "lng": plng, "dist_m": int(dist), "_rank": dist + TAP_BEHIND.get(code, 0)})
     out.sort(key=lambda x: x.pop("_rank"))
-    return {"success": True, "radius_m": r, "count": len(out), "items": out[:5],
+    return {"success": True, "radius_m": r, "count": len(out), "items": out[:8],
             "source": "카카오 장소 검색 (저장하지 않음)"}
 
 @app.get("/api/search")
