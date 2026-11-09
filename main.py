@@ -1144,6 +1144,35 @@ def _parse_search(q):
             if q.endswith(k) and len(q) > len(k) + 1: return q[: -len(k)].rstrip("的 ").strip(), k
     return None, q
 
+# [추가 2026-11-09] 제휴(광고) 가게: partners.json 에 적은 가게만, '광고' 표시를 붙여 장소 찾기 결과 맨 위에 1곳
+#  - 안전 점수·길 추천에는 절대 섞지 않음 (돈 낸 가게 쪽으로 길을 돌리지 않음)
+#  - 카카오·Claude AI 답변에도 넣지 않음 (웹 지도에서만)
+def _load_partners():
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "partners.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        from datetime import timezone, timedelta
+        today = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d")      # 한국 날짜로 광고 기간 확인
+        out = [p for p in (data.get("partners") or []) if p.get("name") and p.get("lat") and p.get("lng")
+               and (not p.get("until") or str(p["until"]) >= today)]
+        return out
+    except Exception as e:
+        print(f"ℹ️ [제휴] partners.json 을 읽지 못했어요: {e}")
+        return []
+
+def _partner_for(center, kind_ko, radius_m):
+    """찾은 기준 위치 근처(반경 안)에 있고 종류가 맞는 제휴 가게 1곳 (가까운 순)"""
+    best = None
+    for p in _load_partners():
+        kinds = p.get("kinds") or []
+        if kind_ko and kinds and kind_ko not in kinds: continue
+        d = haversine_distance(center["lat"], center["lng"], float(p["lat"]), float(p["lng"]))
+        if d <= radius_m and (best is None or d < best[0]): best = (d, p)
+    if not best: return None
+    d, p = best
+    keep = ("id", "name", "address", "intro", "intro_zh", "offer", "offer_zh", "logo", "url", "phone")
+    return {**{k: p.get(k) for k in keep}, "lat": float(p["lat"]), "lng": float(p["lng"]), "dist_m": int(d), "label": "광고"}
+
 @app.get("/api/search")
 def place_search(request: Request, q: str = Query(""), near: str = Query(None), near_xy: str = Query(None), what: str = Query(None),
                  radius_m: int = Query(700)):
@@ -1199,7 +1228,11 @@ def place_search(request: Request, q: str = Query(""), near: str = Query(None), 
         out.append({"name": sv(p.get("name")) or "이름 없음", "category": sv(p.get("category")), "address": sv(p.get("address")),
                     "lat": p["lat"], "lng": p["lng"], "dist_m": int(haversine_distance(center["lat"], center["lng"], p["lat"], p["lng"]))})
     out.sort(key=lambda x: x["dist_m"])
-    return {"success": True, "query": {"q": q, "near": center["name"], "what": SEARCH_KIND_KO.get(key, key) or what, "what_zh": key if key in SEARCH_KIND_KO else None, "radius_m": R},
+    kind_ko = SEARCH_KIND_KO.get(key, key)
+    ad = _partner_for(center, kind_ko, R)
+    if ad: out = [o for o in out if o["name"] != ad["name"]]      # 같은 가게가 아래 목록에 또 나오지 않게
+    return {"success": True, "ad": ad, "ad_slot": kind_ko in ("카페", "음식점", "편의점", "약국", "숙소", "관광지", "마트") if kind_ko else False,
+            "query": {"q": q, "near": center["name"], "what": SEARCH_KIND_KO.get(key, key) or what, "what_zh": key if key in SEARCH_KIND_KO else None, "radius_m": R},
             "center": {"name": center["name"], "lat": center["lat"], "lng": center["lng"]},
             "count": len(out), "items": out[:20], "source": source,
             "note": "가까운 순이에요 (직선거리). 별점·리뷰는 쓰지 않아요. 영업 여부는 가기 전에 확인해 주세요."}
@@ -2159,6 +2192,10 @@ def page_sources():
     """[추가 2026-10-24] 데이터 출처 탭 (가로등·안전시설·높낮이·버스·관광 데이터)"""
     return _static_page("sources.html")
 
+@app.get("/ads")
+def page_ads():
+    return _static_page("ads.html")
+
 @app.get("/privacy")
 def page_privacy():
     return _static_page("privacy.html")
@@ -2167,7 +2204,7 @@ def page_privacy():
 def read_config():
     """지도 페이지가 카카오 지도를 띄울 때 쓰는 JavaScript 키.
     (JavaScript 키는 원래 웹페이지에 공개되는 키라 내보내도 됨. 등록한 도메인에서만 동작함)"""
-    return {"kakao_js_key": KAKAO_JS_KEY}
+    return {"kakao_js_key": KAKAO_JS_KEY, "contact": os.environ.get("SUPPORT_EMAIL", "").strip() or None}
 
 @app.api_route("/api/status", methods=["GET", "HEAD"])
 def read_status():

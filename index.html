@@ -76,6 +76,12 @@
   #psBtn { flex: none; border: 0; border-radius: 12px; padding: 0 16px; background: var(--ink); color: var(--paper); font: inherit; font-weight: 700; cursor: pointer; }
   #psChips { margin-top: 8px; }
   #psList li { cursor: default; }
+  /* [2026-11-09] 제휴(광고) 칸 */
+  #psList li.ad { border: 2px dashed var(--lamp); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; background: var(--paper); }
+  #psList li.ad.on { border-style: solid; }
+  #psList .adtag { display: inline-block; background: var(--lamp); color: #fff; font-size: 11px; font-weight: 800; border-radius: 5px; padding: 0 6px; margin-right: 6px; vertical-align: 1px; }
+  #psList li.ad img { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; flex: none; }
+  #psList li.ad .offer { display: block; margin-top: 4px; color: var(--lamp); font-weight: 700; font-size: 13px; }
   #psList .acts { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
   #psList .acts button { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 5px 10px; font: inherit; font-size: 12.5px; font-weight: 700; color: var(--sea-deep); cursor: pointer; }
   #psList .acts button.go { background: var(--sea); border-color: var(--sea); color: #fff; }
@@ -1406,7 +1412,28 @@
                               `<b>${esc(c.name)}</b> 周边 ${fmtM(d.query.radius_m)} 内的 <b>${esc(d.query.what_zh || ({ '카페': '咖啡店', '음식점': '餐厅', '편의점': '便利店', '화장실': '厕所', '약국': '药店' })[d.query.what] || d.query.what)}</b> ${d.count} 处 · 按距离排序`);
     $('psNote').textContent = d.source === 'local' ? L('출처: 제주 공공데이터 파일 (화장실은 제주시 자료만)', '来源：济州公共数据文件') : L('출처: 카카오 장소 검색 · 별점·리뷰는 쓰지 않아요. 영업 여부는 가기 전에 확인해 주세요.', '来源：Kakao 地点搜索 · 不使用评分和评论，去之前请确认是否营业。');
     const list = $('psList'); list.innerHTML = '';
-    if (!items.length) list.innerHTML = `<li class="empty">${d.kind === 'name' ? L('그 이름으로 제주에서 찾은 곳이 없어요. 이름을 조금 바꿔 보세요.', '在济州没有找到这个名称，请换个说法再试。') : L('이 근처에서 찾지 못했어요. 더 넓은 동네 이름으로 찾아 보세요.', '附近没有找到，请换个更大的地名再试。')}</li>`;
+    // [2026-11-09] 제휴(광고) 칸: 제휴 가게가 있으면 '광고' 표시와 함께 맨 위 1곳, 없으면 '광고 문의를 기다려요' 안내
+    if (d.ad) {
+      const a = d.ad, li = document.createElement('li'); li.className = 'ad on';
+      const intro = (ZH && a.intro_zh) || a.intro || '', offer = (ZH && a.offer_zh) || a.offer || '';
+      li.innerHTML = (a.logo ? `<img src="${esc(a.logo)}" alt="">` : `<span class="n" style="background:var(--lamp);color:#fff">★</span>`) +
+        `<span><span class="adtag">${L('광고', '广告')}</span><b>${esc(a.name)}</b> <small style="color:var(--sub)">${fmtM(a.dist_m)}</small>` +
+        (intro ? `<span class="hours">${esc(intro)}</span>` : '') + (offer ? `<span class="offer">🎁 ${esc(offer)}</span>` : '') +
+        `<span class="acts"><button type="button" class="go">${L('여기까지 길 찾기', '到这里的路线')}</button>` +
+        (a.url ? `<button type="button" class="web">${L('가게 정보', '店铺信息')}</button>` : '') + `</span></span>`;
+      li.querySelector('.go').onclick = () => routeTo(a, c);
+      if (a.url) li.querySelector('.web').onclick = () => window.open(a.url, '_blank', 'noopener');
+      list.appendChild(li);
+      if (map && c) psLayer.add(pin(a.lat, a.lng, '★', css('--lamp'), `<b>${esc(a.name)}</b> <small>(${L('광고', '广告')})</small>` + (intro ? `<br>${esc(intro)}` : ''), 970, 'stop'));
+    } else if (d.ad_slot) {
+      const li = document.createElement('li'); li.className = 'ad';
+      li.innerHTML = `<span class="n" style="background:var(--lamp);color:#fff">📣</span><span><span class="adtag">${L('광고', '广告')}</span>` +
+        L(`<b>이 자리에 우리 가게를 소개해 보세요</b><span class="hours">근처에서 '${esc(d.query.what)}'을(를) 찾는 사람에게 가장 먼저 보여요. 지금 첫 제휴 가게를 기다리고 있어요.</span>`,
+          `<b>在这里介绍您的店铺</b><span class="hours">附近找店的人会最先看到这里。我们正在等待第一家合作店铺。</span>`) +
+        `<span class="acts"><a class="go" href="/ads" style="text-decoration:none;border:1px solid var(--lamp);background:var(--lamp);color:#fff;border-radius:999px;padding:5px 10px;font-size:12.5px;font-weight:700">${L('광고 문의', '广告咨询')}</a></span></span>`;
+      list.appendChild(li);
+    }
+    if (!items.length) list.insertAdjacentHTML('beforeend', `<li class="empty">${d.kind === 'name' ? L('그 이름으로 제주에서 찾은 곳이 없어요. 이름을 조금 바꿔 보세요.', '在济州没有找到这个名称，请换个说法再试。') : L('이 근처에서 찾지 못했어요. 더 넓은 동네 이름으로 찾아 보세요.', '附近没有找到，请换个更大的地名再试。')}</li>`);
     if (!map || !c) return;
     if (!c.fake) psLayer.add(pin(c.lat, c.lng, '◎', css('--ink'), `<b>${esc(c.name)}</b><br><small>${L('찾은 기준 위치', '查找的中心位置')}</small>`, 960, 'stop'));
     const b = new kakao.maps.LatLngBounds(); b.extend(ll(c.lat, c.lng));
