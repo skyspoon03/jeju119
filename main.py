@@ -1056,12 +1056,12 @@ def search_place_candidates(query: str, limit: int = 4):
     """[수정 2026-10-14 #17] 같은 이름의 다른 장소가 많아서, 후보를 여러 개 돌려줘 사용자에게 확인받을 수 있게 함"""
     out, seen = [], set()
     query = _ko_place_query(query)          # [2026-11-02] 중국어 관광지·정류장 이름
-    def add(name, address, category, lat, lng):
+    def add(name, address, category, lat, lng, kind=None, url=None):
         key = (round(lat, 4), round(lng, 4))
         if key in seen or not is_in_jeju(lat, lng): return
         seen.add(key)
         out.append({"name": name, "address": address or "", "category": category or "", "lat": lat, "lng": lng,
-                    "xy": f"{lat:.6f},{lng:.6f}"})
+                    "xy": f"{lat:.6f},{lng:.6f}", "kind": kind, "url": url})
     looks_like_address = bool(ADDRESS_PATTERN.search(str(query)))
     if looks_like_address:
         hit = _kakao_address_lookup(query)
@@ -1077,7 +1077,8 @@ def search_place_candidates(query: str, limit: int = 4):
             if stop: add(stop["name"], "", "버스 정류장", stop["lat"], stop["lng"])
         for d in docs:
             add(d.get('place_name'), d.get('road_address_name') or d.get('address_name'),
-                (d.get('category_name') or '').split('>')[-1].strip(), float(d['y']), float(d['x']))
+                (d.get('category_name') or '').split('>')[-1].strip(), float(d['y']), float(d['x']),
+                _kind_path(d.get('category_name')), _place_link(d))
     except Exception:
         pass
     if not out and not looks_like_address:
@@ -1187,7 +1188,8 @@ def place_search(request: Request, q: str = Query(""), near: str = Query(None), 
     if not key0 and (not near or (cxy and not n0)):
         # [2026-11-05] '서문시장'처럼 종류가 아니라 장소 이름이면 → 그 장소 자체를 찾음 (내 위치가 있으면 가까운 순)
         cands = search_place_candidates(what, limit=8)
-        out = [{"name": c["name"], "category": c.get("category") or None, "address": c.get("address") or None, "lat": c["lat"], "lng": c["lng"],
+        out = [{"name": c["name"], "category": c.get("category") or None, "kind": c.get("kind"), "url": c.get("url"),
+                "address": c.get("address") or None, "lat": c["lat"], "lng": c["lng"],
                 "dist_m": (int(haversine_distance(cxy[0], cxy[1], c["lat"], c["lng"])) if cxy else None)} for c in cands]
         return {"success": True, "kind": "name", "query": {"q": q, "near": near, "what": what, "radius_m": None},
                 "center": ({"name": near or "내 위치 근처", "lat": cxy[0], "lng": cxy[1]} if cxy else None),
@@ -1225,7 +1227,8 @@ def place_search(request: Request, q: str = Query(""), near: str = Query(None), 
         if any(o["name"] == p.get("name") and haversine_distance(o["lat"], o["lng"], p["lat"], p["lng"]) < 120 for o in out):
             continue          # 길 건너 같은 이름 정류장 등은 하나만
         sv = lambda v: v if isinstance(v, str) and v.strip() and v.lower() != "nan" else None      # 공공데이터 빈칸(nan) 정리
-        out.append({"name": sv(p.get("name")) or "이름 없음", "category": sv(p.get("category")), "address": sv(p.get("address")),
+        out.append({"name": sv(p.get("name")) or "이름 없음", "category": sv(p.get("category")), "kind": p.get("kind"), "url": p.get("url"),
+                    "address": sv(p.get("address")),
                     "lat": p["lat"], "lng": p["lng"], "dist_m": int(haversine_distance(center["lat"], center["lng"], p["lat"], p["lng"]))})
     out.sort(key=lambda x: x["dist_m"])
     kind_ko = SEARCH_KIND_KO.get(key, key)
@@ -1787,7 +1790,7 @@ def _tmap_poi_search(word, lat, lng, radius_km=1, count=200):
         addr = " ".join([x for x in (p.get("upperAddrName"), p.get("middleAddrName"), p.get("lowerAddrName"),
                                      p.get("roadName"), p.get("firstBuildNo")) if x])
         out.append({"id": f"tmap{p.get('id') or p.get('pkey') or (round(plat, 6), round(plng, 6))}", "poi_id": p.get("id"),
-                    "name": p.get("name") or word, "category": cat, "full_category": full_cat,
+                    "name": p.get("name") or word, "category": cat, "full_category": full_cat, "kind": _kind_path(full_cat),
                     "address": addr, "lat": plat, "lng": plng})
     return out, True
 
@@ -1812,7 +1815,8 @@ def _kakao_keyword_wide(word, lat, lng, radius_m=PROBE_RADIUS_M):
             cat_full = d.get("category_name", "")
             if _closed_name(d.get("place_name")): continue
             out.append({"id": d.get("id"), "name": d.get("place_name"), "category": cat_full.split(">")[-1].strip(),
-                        "full_category": cat_full, "address": d.get("road_address_name") or d.get("address_name"),
+                        "full_category": cat_full, "kind": _kind_path(cat_full), "url": _place_link(d),
+                        "address": d.get("road_address_name") or d.get("address_name"),
                         "lat": float(d["y"]), "lng": float(d["x"])})
         if data.get("meta", {}).get("is_end", True): break
     return out
@@ -1865,6 +1869,16 @@ def get_theme_poi_rules(purpose):
             return [{"type": "category", "code": KAKAO_CATEGORY_WORDS[word]}]
         return [{"type": "keyword", "query": word, "require": [word], "require_in_category": True}]
     return [{"type": "keyword", "query": p}] if p else []
+
+def _kind_path(cat_name):
+    """[2026-11-09] 가게 종류를 '음식점 › 한식 › 국수'처럼 (카카오 분류 그대로, 저장하지 않고 보여 주기만)"""
+    parts = [x.strip() for x in str(cat_name or "").split(">") if x.strip()]
+    return " › ".join(parts) or None
+
+def _place_link(doc):
+    """[2026-11-09] 카카오맵 가게 정보 주소 (메뉴·영업시간은 카카오맵에서 직접 보게 링크만 줌)"""
+    u = str(doc.get("place_url") or "").strip()
+    return u.replace("http://", "https://", 1) if u.startswith("http") else None
 
 def fetch_kakao_poi_worker(lat, lng, radius_m, rule):
     """[수정사항 6] 캐시 크기 제한(1000개) 및 예외 처리(빈 목록과 실패 구분)
@@ -1928,6 +1942,7 @@ def fetch_kakao_poi_worker(lat, lng, radius_m, rule):
             valid_pois.append({
                 "id": doc.get('id'), "name": doc.get('place_name'),
                 "category": fixed_label or cat_name.split('>')[-1].strip(),
+                "kind": _kind_path(cat_name), "url": _place_link(doc),
                 "address": doc.get('road_address_name') or doc.get('address_name'),
                 "lat": float(doc['y']), "lng": float(doc['x'])
             })
@@ -4285,7 +4300,8 @@ def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, r
     map_url = f"{PUBLIC_BASE_URL or str(request.base_url).rstrip('/')}/map?" + urllib.parse.urlencode({k: v for k, v in query.items() if v not in ("", None)})
 
     def _place(p):
-        return {"name": p.get("name"), "category": p.get("category"), "address": p.get("address"), "lat": p["lat"], "lng": p["lng"]}
+        return {"name": p.get("name"), "category": p.get("category"), "kind": p.get("kind"), "url": p.get("url"),
+                "address": p.get("address"), "lat": p["lat"], "lng": p["lng"]}
 
     try:
         # [수정 2026-10-15 #39] 공개 서버에서는 사용자가 입력한 장소를 파일에 남기지 않음 (ROUTE_DEBUG_LOG=0)

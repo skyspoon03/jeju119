@@ -211,6 +211,8 @@
   .kpop::after { content: ''; position: absolute; left: 50%; bottom: -7px; margin-left: -7px; border: 7px solid transparent; border-bottom: 0; border-top-color: var(--paper); }
   .kpop .x { position: absolute; top: 5px; right: 8px; cursor: pointer; color: var(--faint); font-size: 14px; }
   .kpop small { color: var(--sub); }
+  .kpop .pk { display: inline-block; margin-top: 3px; font-size: 12.5px; color: var(--ink); background: var(--sea-soft); border-radius: 6px; padding: 1px 6px; }
+  .kpop .pk-link { display: inline-block; margin-top: 5px; font-size: 12.5px; font-weight: 700; color: var(--sea-deep); text-decoration: none; }
   .dotmk { border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 .5px rgba(35,41,46,.35); cursor: pointer; }
   .pin { width: 30px; height: 30px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); display: grid; place-items: center;
          border: 2px solid #fff; box-shadow: 0 2px 6px rgba(35,41,46,.35); margin-bottom: 22px; }
@@ -1363,8 +1365,36 @@
   $('fCenter').onclick = () => { if (fw && fw.me) { fw.auto = true; map.panTo(fw.me.getPosition()); map.setLevel(Math.min(map.getLevel(), 3)); } };
 
   // ── 결과 그리기 ─────────────────────────────────────────────
+  // [2026-11-09] 가게를 누르면 '무슨 가게인지'(카카오 분류: 음식점 › 한식 › 국수)와 카카오맵 가게 정보 링크를 함께 보여 줌
+  const KIND_ICON = [[/카페|커피|디저트|제과|베이커리/, '☕'], [/편의점/, '🏪'], [/약국/, '💊'], [/병원|의원/, '🏥'], [/화장실/, '🚻'],
+                     [/정류장|정류소/, '🚌'], [/숙박|호텔|펜션|게스트하우스|숙소/, '🏨'], [/마트|슈퍼/, '🛒'], [/관광|명소|해수욕장|오름|공원|문화|박물관|미술관/, '📍'],
+                     [/음식점|식당|한식|중식|일식|양식|분식|해물|고기|국수|치킨|술집/, '🍽️'], [/은행/, '🏦'], [/주차장/, '🅿️'], [/파출소|지구대|경찰/, '🚓'], [/옷|의류|패션/, '👕']];
+  const KIND_ZH = { '음식점': '餐厅', '카페': '咖啡店', '커피전문점': '咖啡专卖店', '디저트카페': '甜品咖啡店', '제과,베이커리': '面包店', '편의점': '便利店', '약국': '药店',
+                    '병원': '医院', '한식': '韩餐', '중식': '中餐', '중국요리': '中餐', '일식': '日料', '양식': '西餐', '분식': '小吃', '해물,생선': '海鲜', '회': '生鱼片',
+                    '육류,고기': '烤肉', '돼지고기구이': '烤猪肉', '고기뷔페': '烤肉自助', '국수': '面条', '고기국수': '肉汤面', '치킨': '炸鸡', '패스트푸드': '快餐',
+                    '술집': '酒吧', '여행': '旅游', '관광,명소': '景点', '숙박': '住宿', '호텔': '酒店', '펜션': '民宿', '게스트하우스': '青年旅舍', '가정,생활': '生活',
+                    '슈퍼마켓': '超市', '대형마트': '大型超市', '공중화장실': '公共厕所', '버스정류장': '公交站', '버스 정류장': '公交站', '해수욕장,해변': '海水浴场',
+                    '오름': '火山丘', '문화,예술': '文化艺术', '박물관': '博物馆', '미술관': '美术馆', '전통시장': '传统市场', '시장': '市场', '흑돼지': '黑猪肉',
+                    '간식': '零食', '아이스크림': '冰淇淋', '도넛': '甜甜圈', '떡,한과': '年糕', '주차장': '停车场', '은행': '银行' };
+  function placeKind(p) {
+    const k = p.kind || p.category || '';
+    if (!k) return '';
+    const icon = (KIND_ICON.find(([re]) => re.test(k)) || [, '🏷️'])[1];
+    const txt = ZH ? k.split(' › ').map(w => KIND_ZH[w] ? `${KIND_ZH[w]}(${w})` : w).join(' › ') : k;
+    return `${icon} ${esc(txt)}`;
+  }
+  // 목록에는 짧게: '음식점 › 한식 › 국수' → '한식 › 국수'
+  function shortKind(p) {
+    const parts = String(p.kind || p.category || '').split(' › ').filter(Boolean);
+    const sh = parts.length > 2 ? parts.slice(-2) : parts;
+    return (ZH ? sh.map(w => KIND_ZH[w] || w) : sh).join(' › ');
+  }
   function placePopup(p) {
-    return `<b>${esc(p.name)}</b>${p.category ? '<br><small>' + esc(p.category) + '</small>' : ''}${p.address ? '<br><small>' + esc(p.address) + '</small>' : ''}`;
+    const kind = placeKind(p);
+    return `<b>${esc(p.name)}</b>` +
+      (kind ? `<br><span class="pk">${L('종류', '类型')}: ${kind}</span>` : '') +
+      (p.address ? '<br><small>' + esc(p.address) + '</small>' : '') +
+      (p.url && /^https:\/\/place\.map\.kakao\.com\//.test(p.url) ? `<br><a class="pk-link" href="${esc(p.url)}" target="_blank" rel="noopener">${L('카카오맵에서 가게 정보 보기 ›', '在 Kakao 地图查看店铺信息 ›')}</a>` : '');
   }
   // ── [2026-11-05] 장소 찾기 (예: 시청 주변 카페) ─────────────────
   //  카카오 장소 검색을 그때그때 씀(서버도 저장하지 않음). 가까운 순, 별점·리뷰 없음
@@ -1441,8 +1471,10 @@
       const mk = psLayer.add(pin(p.lat, p.lng, String(i + 1), css('--sea'), placePopup(p) + (p.dist_m != null ? `<br><small>${L('기준에서', '距中心')} ${fmtM(p.dist_m)}</small>` : ''), 950, 'stop'));
       b.extend(mk.pos);
       const li = document.createElement('li');
-      li.innerHTML = `<span class="n" style="background:var(--sea);color:#fff">${i + 1}</span><span><b>${esc(p.name)}</b> <small style="color:var(--sub)">${esc(p.category || '')}${p.dist_m != null ? ' · ' + fmtM(p.dist_m) : ''}</small>` +
-        `<span class="hours">${esc(p.address || '')}</span><span class="acts"><button type="button" class="go">${L('여기까지 길 찾기', '到这里的路线')}</button><button type="button" class="from">${L('여기서 출발', '从这里出发')}</button><button type="button" class="see">${L('지도에서 보기', '在地图上看')}</button></span></span>`;
+      li.innerHTML = `<span class="n" style="background:var(--sea);color:#fff">${i + 1}</span><span><b>${esc(p.name)}</b> <small style="color:var(--sub)">${esc(shortKind(p))}${p.dist_m != null ? ' · ' + fmtM(p.dist_m) : ''}</small>` +
+        `<span class="hours">${esc(p.address || '')}</span><span class="acts"><button type="button" class="go">${L('여기까지 길 찾기', '到这里的路线')}</button><button type="button" class="from">${L('여기서 출발', '从这里出发')}</button><button type="button" class="see">${L('지도에서 보기', '在地图上看')}</button>` +
+        (p.url && /^https:\/\/place\.map\.kakao\.com\//.test(p.url) ? `<button type="button" class="web">${L('가게 정보', '店铺信息')}</button>` : '') + `</span></span>`;
+      if (li.querySelector('.web')) li.querySelector('.web').onclick = () => window.open(p.url, '_blank', 'noopener');
       li.querySelector('.see').onclick = () => { zoomTo(mk.pos, 3); mk.openPopup(); if (window.innerWidth < 760) window.scrollTo({ top: 0, behavior: 'smooth' }); };
       li.querySelector('.go').onclick = () => routeTo(p, c);
       li.querySelector('.from').onclick = () => {
@@ -1711,7 +1743,7 @@
       const html = placePopup(p) + `<br><small>${L(`출발 후 ${fmtM(p.along_m)} · 길에서 ${p.off_route_m}m`, `出发后 ${fmtM(p.along_m)} · 离路 ${p.off_route_m}m`)}</small>`;
       const mk = layers.theme.add(htmlMarker(p.lat, p.lng, `<div class="rec-pin">${i + 1}</div>`, html, 900));
       const li = document.createElement('li');
-      li.innerHTML = `<span class="n" style="background:var(--lamp);color:#fff">${i + 1}</span><span>${esc(p.name)}<span class="hours">${esc(p.category || '')} · ${L(`출발 후 ${fmtM(p.along_m)}, 길에서 ${p.off_route_m}m`, `出发后 ${fmtM(p.along_m)}，离路 ${p.off_route_m}m`)}</span></span>`;
+      li.innerHTML = `<span class="n" style="background:var(--lamp);color:#fff">${i + 1}</span><span>${esc(p.name)}<span class="hours">${esc(shortKind(p))} · ${L(`출발 후 ${fmtM(p.along_m)}, 길에서 ${p.off_route_m}m`, `出发后 ${fmtM(p.along_m)}，离路 ${p.off_route_m}m`)}</span></span>`;
       li.onclick = () => { zoomTo(mk.pos, 3); mk.openPopup(); };
       recList.appendChild(li);
     });
