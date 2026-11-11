@@ -2223,7 +2223,8 @@ def page_analysis():
     """[추가 2026-10-24] 데이터 분석 탭: 동네별 관광객 수 vs 가로등·보안등 수
     - 관광객: 최근 1년(2025.9~2026.8) 방문 패턴 보고서 12개월치 월평균 (data/tourism/visitors_monthly.csv)
     - 가로등: data/tourism/lamps_vs_tourists.csv
-    - 용담2동(공항)은 넣은 결과·뺀 결과를 둘 다 보여 줌, 계절별 결과도 같이"""
+    - 용담2동(공항)은 넣은 결과·뺀 결과를 둘 다 보여 줌, 계절별 결과도 같이
+    - [2026-11-11] 동네 넓이(면적_km2)를 넣어, 넓이가 비슷한 동네끼리 비교한 결과를 중심으로 보여 줌"""
     import csv, html as _h
     from fastapi.responses import HTMLResponse
     base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "tourism")
@@ -2247,13 +2248,67 @@ def page_analysis():
         C, D = sum(t[k] for k in top), sum(lamps[k] for k in top)
         return {"top": top, "names": names, "ts": C / A * 100, "ls": D / B * 100, "pt": D / C * 1e4,
                 "pr": (B - D) / (A - C) * 1e4, "rest_n": len(names) - 10}
+    # [2026-11-11] 동네 넓이 반영 (교수님 조언): 가로등 수는 동네가 넓을수록 많아서, 넓이가 비슷한 동네끼리 비교
+    area = {k: float(v["면적_km2"]) for k, v in info.items()}
+    def size_groups(names):
+        """넓이 순으로 줄 세워 작은·중간·큰 3묶음으로 나눔"""
+        o = sorted(names, key=lambda k: area[k]); n = len(o)
+        return {k: min(2, i * 3 // n) for i, k in enumerate(o)}
+    def matched(t, names, group, key):
+        """group 동네의 관광객 1만 명당 가로등이, 같은 묶음 안 나머지 동네와 비교해 몇 %인지"""
+        got = exp = 0.0
+        for b in set(key.values()):
+            g = [k for k in names if key[k] == b and k in group]
+            r = [k for k in names if key[k] == b and k not in group]
+            if not g: continue
+            if not r: return None
+            got += sum(lamps[k] for k in g)
+            exp += sum(t[k] for k in g) * sum(lamps[k] for k in r) / sum(t[k] for k in r)
+        return got / exp * 100 if exp else None
+    def by_type(names):
+        return {k: 1 if k.endswith(("읍", "면")) else 0 for k in names}
+    def fit(t, names):
+        """log(가로등) = a + b·log(넓이) + c·log(관광객) → 넓이로 설명되는 몫, 넓이가 같을 때 관광객 2배면 가로등 몇 배"""
+        import numpy as np
+        y = np.log([lamps[k] for k in names]); la = np.log([area[k] for k in names]); lv = np.log([t[k] for k in names])
+        def r2(X):
+            X = np.column_stack([np.ones(len(y))] + X); c = np.linalg.lstsq(X, y, rcond=None)[0]
+            return 1 - ((y - X @ c) ** 2).sum() / ((y - y.mean()) ** 2).sum(), c
+        ra, _ = r2([la]); rv, _ = r2([lv]); _, c = r2([la, lv])
+        return {"r2_area": ra * 100, "r2_vis": rv * 100, "x2": 2 ** c[2]}
+    def dens(names):
+        return sum(lamps[k] for k in names) / sum(area[k] for k in names)
     year = avg(yms)
     rank_all = {k: i + 1 for i, k in enumerate(sorted(year, key=lambda k: -year[k]))}
     s_all, s_ex = summ(year, False), summ(year, True)
     per = {k: lamps[k] / year[k] * 1e4 for k in year}
-    tiles = (f'<div class="tile"><span>관광객 많은 10개 동네에 몰린 관광객</span><b>{s_ex["ts"]:.0f}%</b></div>'
-             f'<div class="tile"><span>같은 10개 동네에 있는 가로등·보안등</span><b>{s_ex["ls"]:.0f}%</b></div>'
-             f'<div class="tile"><span>관광객 1만 명당 가로등 (10개 동네 / 나머지)</span><b>{s_ex["pt"]:.1f} / {s_ex["pr"]:.1f}</b></div>')
+    used = s_ex["names"]; top10 = set(s_ex["top"])
+    m_size = matched(year, used, top10, size_groups(used))
+    m_all = matched(year, s_all["names"], set(s_all["top"]), size_groups(s_all["names"]))
+    tk = by_type(used)
+    m_eup = matched(year, [k for k in used if tk[k]], top10, {k: 0 for k in used if tk[k]})
+    m_dong = matched(year, [k for k in used if not tk[k]], top10, {k: 0 for k in used if not tk[k]})
+    d_eup = dens([k for k in used if tk[k] and k in top10]) / dens([k for k in used if tk[k] and k not in top10]) * 100
+    d_dong = dens([k for k in used if not tk[k] and k in top10]) / dens([k for k in used if not tk[k] and k not in top10]) * 100
+    fx = fit(year, used)
+    night_set = {k for k in used if night.get(k)}
+    dis_rank = {k: (int(v["장애인관광객_순위"]) if v.get("장애인관광객_순위") else None) for k, v in info.items()}
+    dis_set = {k for k in used if dis_rank.get(k) and dis_rank[k] <= 10}
+    sg = size_groups(used)
+    m_night, m_dis = matched(year, used, night_set, sg), matched(year, used, dis_set, sg)
+    mon = [matched(avg([m]), used, top10, sg) for m in yms]
+    tiles = (f'<div class="tile"><span>동네마다 가로등 수가 다른 이유 중 동네 넓이로 설명되는 몫</span><b>{fx["r2_area"]:.0f}%</b></div>'
+             f'<div class="tile"><span>넓이가 같을 때, 관광객이 2배인 동네의 가로등</span><b>{fx["x2"]:.2f}배</b></div>'
+             f'<div class="tile"><span>넓이가 비슷한 동네끼리 비교한 관광객 1만 명당 가로등 (10개 동네 ÷ 나머지)</span><b>{m_size:.0f}%</b></div>')
+    area_tbl = ("<tr><th>비교 방법</th><th class=n>관광객 1만 명당 가로등<br><span class=mu>나머지 = 100%</span></th><th class=n>1km²당 가로등<br><span class=mu>나머지 = 100%</span></th></tr>"
+                f"<tr><td>읍·면끼리 (관광객 많은 {sum(1 for k in top10 if tk[k])}곳 vs 나머지 {sum(1 for k in used if tk[k] and k not in top10)}곳)</td><td class=n>{m_eup:.0f}%</td><td class=n>{d_eup:.0f}%</td></tr>"
+                f"<tr><td>시내 동끼리 (관광객 많은 {sum(1 for k in top10 if not tk[k])}곳 vs 나머지 {sum(1 for k in used if not tk[k] and k not in top10)}곳)</td><td class=n>{m_dong:.0f}%</td><td class=n>{d_dong:.0f}%</td></tr>"
+                f"<tr class=top><td>넓이 순 작은·중간·큰 3묶음 안에서 비교</td><td class=n>{m_size:.0f}%</td><td class=n>–</td></tr>")
+    group_tbl = ("<tr><th>동네 묶음</th><th class=n>동네 수</th><th class=n>관광객 1만 명당 가로등<br><span class=mu>넓이 비슷한 나머지 = 100%</span></th></tr>"
+                 f"<tr><td>관광객이 가장 많은 동네</td><td class=n>{len(top10)}</td><td class=n>{m_size:.0f}%</td></tr>"
+                 f"<tr><td>저녁 6~9시 도착이 많은 동네 (티맵)</td><td class=n>{len(night_set)}</td><td class=n>{m_night:.0f}%</td></tr>"
+                 f"<tr><td>장애인 관광객이 많은 동네</td><td class=n>{len(dis_set)}</td><td class=n>{m_dis:.0f}%</td></tr>"
+                 f"<tr><td>12개월 달마다 따로 계산</td><td class=n>{len(top10)}</td><td class=n>{min(mon):.0f}~{max(mon):.0f}%</td></tr>")
     top = s_ex["top"]
     vmax = max([per[k] for k in top] + [s_ex["pr"]]) * 1.08
     pct = lambda v: f"{v / vmax * 100:.1f}%"
@@ -2268,12 +2323,13 @@ def page_analysis():
     chart = (f'<div class="chart" role="img" aria-label="관광객 방문 상위 10개 동네의 관광객 1만 명당 가로등 수">{"".join(bars)}'
              f'<div class="row"><div class="lab"></div><div class="track legend">'
              f'<span class="rf" style="left:{pct(s_ex["pr"])}">나머지 {s_ex["rest_n"]}개 동네 평균 {s_ex["pr"]:.1f}</span></div><div class="val"></div></div></div>')
-    compare = ("<tr><th></th><th class=n>용담2동 포함<br><span class=mu>43개 동네 전부</span></th><th class=n>용담2동 제외<br><span class=mu>공항 이용객 섞임</span></th></tr>"
+    compare = ("<tr><th></th><th class=n>용담2동 포함<br><span class=mu>43개 동네, 공항 이용객 섞임</span></th><th class=n>용담2동 제외<br><span class=mu>42개 동네</span></th></tr>"
                f"<tr><td>상위 10개 동네에 몰린 관광객</td><td class=n>{s_all['ts']:.0f}%</td><td class=n>{s_ex['ts']:.0f}%</td></tr>"
                f"<tr><td>같은 동네의 가로등·보안등</td><td class=n>{s_all['ls']:.0f}%</td><td class=n>{s_ex['ls']:.0f}%</td></tr>"
                f"<tr><td>관광객 1만 명당 가로등 (상위 10개 동네)</td><td class=n>{s_all['pt']:.1f}</td><td class=n>{s_ex['pt']:.1f}</td></tr>"
                f"<tr><td>관광객 1만 명당 가로등 (나머지 동네)</td><td class=n>{s_all['pr']:.1f}</td><td class=n>{s_ex['pr']:.1f}</td></tr>"
-               f"<tr><td>상위 10개 동네가 나머지의 몇 %</td><td class=n>{s_all['pt'] / s_all['pr'] * 100:.0f}%</td><td class=n>{s_ex['pt'] / s_ex['pr'] * 100:.0f}%</td></tr>")
+               f"<tr><td>상위 10개 동네가 나머지의 몇 % (넓이 보정 전)</td><td class=n>{s_all['pt'] / s_all['pr'] * 100:.0f}%</td><td class=n>{s_ex['pt'] / s_ex['pr'] * 100:.0f}%</td></tr>"
+               f"<tr class=top><td>넓이가 비슷한 동네끼리 비교하면 몇 %</td><td class=n>{m_all:.0f}%</td><td class=n>{m_size:.0f}%</td></tr>")
     seasons = [("가을", "9~11월", ["2025-09", "2025-10", "2025-11"]), ("겨울", "12~2월", ["2025-12", "2026-01", "2026-02"]),
                ("봄", "3~5월", ["2026-03", "2026-04", "2026-05"]), ("여름", "6~8월", ["2026-06", "2026-07", "2026-08"]),
                ("1년 전체", "2025.9~2026.8", yms)]
@@ -2281,20 +2337,22 @@ def page_analysis():
     for nm, rng, ms in seasons:
         ms = [m for m in ms if m in yms]
         if not ms: continue
-        t = avg(ms); a, b = summ(t, False), summ(t, True)
+        t = avg(ms); b = summ(t, True)
         srows.append(f'<tr{" class=top" if nm == "1년 전체" else ""}><td>{nm} <span class=mu>({rng})</span></td>'
-                     f'<td class=n>{a["pt"] / a["pr"] * 100:.0f}%</td><td class=n>{b["pt"] / b["pr"] * 100:.0f}%</td>'
+                     f'<td class=n>{matched(t, b["names"], set(b["top"]), size_groups(b["names"])):.0f}%</td><td class=n>{b["pt"] / b["pr"] * 100:.0f}%</td>'
                      f'<td style="white-space:normal">{_h.escape(", ".join(b["top"][:5]))} …</td></tr>')
-    season_tbl = ("<tr><th>기간</th><th class=n>용담2동 포함</th><th class=n>용담2동 제외</th><th>관광객 많은 동네 (제외 기준, 1~5위)</th></tr>" + "".join(srows))
+    season_tbl = ("<tr><th>기간</th><th class=n>넓이 비슷한 동네끼리</th><th class=n>넓이 보정 전</th><th>관광객 많은 동네 (1~5위)</th></tr>" + "".join(srows))
     order = sorted(year, key=lambda k: rank_all[k])
     table = "".join(
         f'<tr{" class=top" if k in top else (" class=ex" if k in EXCLUDED else "")}><td>{_h.escape(k)}{" *" if k in EXCLUDED else ""}</td>'
         f'<td>{_h.escape(info[k]["시"])}</td><td class="n">{rank_all[k]}</td><td class="n">{round(year[k]):,}</td><td class="n">{lamps[k]:,}</td>'
-        f'<td class="n">{per[k]:.1f}</td><td class="n">{night[k] or "–"}</td></tr>' for k in order)
+        f'<td class="n">{area[k]:.1f}</td><td class="n">{per[k]:.1f}</td><td class="n">{lamps[k] / area[k]:.0f}</td><td class="n">{night[k] or "–"}</td></tr>' for k in order)
     below = sum(1 for k in top if per[k] < s_ex["pr"])
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages", "analysis.html"), encoding="utf-8") as f:
         page = f.read()
-    rep = {"{{TILES}}": tiles, "{{CHART}}": chart, "{{TABLE}}": table, "{{COMPARE}}": compare, "{{SEASONS}}": season_tbl,
+    rep = {"{{TILES}}": tiles, "{{CHART}}": chart, "{{AREA_TBL}}": area_tbl, "{{GROUP_TBL}}": group_tbl,
+           "{{R2_AREA}}": f"{fx['r2_area']:.0f}", "{{R2_VIS}}": f"{fx['r2_vis']:.0f}", "{{X2}}": f"{fx['x2']:.2f}",
+           "{{X2_PCT}}": f"{(fx['x2'] - 1) * 100:.0f}", "{{M_SIZE}}": f"{m_size:.0f}", "{{RAW_PCT}}": f"{s_ex['pt'] / s_ex['pr'] * 100:.0f}", "{{TABLE}}": table, "{{COMPARE}}": compare, "{{SEASONS}}": season_tbl,
            "{{N_REGIONS}}": str(len(year)), "{{N_USED}}": str(len(s_ex["names"])), "{{N_LAMPS}}": f"{sum(lamps.values()):,}",
            "{{N_MONTHS}}": str(len(yms)), "{{PERIOD}}": f"{yms[0][:4]}년 {int(yms[0][5:])}월 ~ {yms[-1][:4]}년 {int(yms[-1][5:])}월",
            "{{AVG}}": f"{s_ex['pr']:.1f}", "{{BELOW}}": str(below), "{{REST_N}}": str(s_ex["rest_n"])}
