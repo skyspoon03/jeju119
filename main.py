@@ -3138,14 +3138,22 @@ def _tmap_car_path(pts):
     via = list(pts[1:-1])
     if len(via) > 5:
         via = [via[int(round(i * (len(via) - 1) / 4.0))] for i in range(5)]
-    payload = {"startX": f"{pts[0][1]:.6f}", "startY": f"{pts[0][0]:.6f}", "endX": f"{pts[-1][1]:.6f}", "endY": f"{pts[-1][0]:.6f}",
-               "reqCoordType": "WGS84GEO", "resCoordType": "WGS84GEO", "searchOption": "0", "trafficInfo": "N"}
+    # 티맵 '자동차 경로안내' 문서 기준: POST /tmap/routes?version=1, 본문은 JSON, passList 는 "경도,위도_경도,위도"(5곳까지)
+    payload = {"startX": round(pts[0][1], 6), "startY": round(pts[0][0], 6), "endX": round(pts[-1][1], 6), "endY": round(pts[-1][0], 6),
+               "reqCoordType": "WGS84GEO", "resCoordType": "WGS84GEO", "searchOption": "0", "trafficInfo": "N", "totalValue": 1}
     if via: payload["passList"] = "_".join(f"{p[1]:.6f},{p[0]:.6f}" for p in via)
+    url = "https://apis.openapi.sk.com/tmap/routes?version=1"
     try:
         with _TMAP_SLOTS:
-            res = _HTTP.post("https://apis.openapi.sk.com/tmap/routes?version=1",
-                             headers={"appKey": TMAP_API_KEY, "Content-Type": "application/x-www-form-urlencoded"},
-                             data=payload, timeout=4).json()
+            rr = _HTTP.post(url, headers={"appKey": TMAP_API_KEY, "Content-Type": "application/json", "Accept": "application/json"},
+                            json=payload, timeout=4)
+            if rr.status_code in (400, 415):      # 본문 형식을 못 읽었다고 하면, 걷는 길 찾기와 같은 방식(form)으로 한 번 더
+                rr = _HTTP.post(url, headers={"appKey": TMAP_API_KEY, "Content-Type": "application/x-www-form-urlencoded"},
+                                data={k: str(v) for k, v in payload.items()}, timeout=4)
+        if rr.status_code != 200:
+            print(f"⚠️ [버스 길] 티맵 자동차 길찾기 응답 {rr.status_code} → 정류장을 이은 선으로 그려요")
+            return None
+        res = rr.json()
         poly = []
         for f in (res.get("features") or []) if isinstance(res, dict) else []:
             g = f.get("geometry") or {}
