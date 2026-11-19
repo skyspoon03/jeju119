@@ -3132,9 +3132,15 @@ def _poly_len(pts):
     return sum(haversine_distance(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]) for i in range(len(pts) - 1))
 
 
-def _tmap_car_path(pts):
-    """pts = [(위도, 경도), …] 를 차례로 지나는 찻길 (티맵 자동차 길찾기, 경유지는 5곳까지). 못 받으면 None"""
-    if not TMAP_API_KEY or len(pts) < 2 or not _tmap_quota_ok(): return None
+def _tmap_car_path(pts, why=None):
+    """pts = [(위도, 경도), …] 를 차례로 지나는 찻길 (티맵 자동차 길찾기, 경유지는 5곳까지). 못 받으면 None
+    why: 못 받은 까닭을 적어 둘 목록 (키 같은 비밀은 넣지 않음) — 왜 정류장을 이은 선으로 그렸는지 확인하려고"""
+    def no(msg):
+        if why is not None: why.append(msg)
+        return None
+    if not TMAP_API_KEY: return no("티맵 키 없음")
+    if len(pts) < 2: return no("정류장 부족")
+    if not _tmap_quota_ok(): return no("오늘 티맵 한도 다 씀")
     via = list(pts[1:-1])
     if len(via) > 5:
         via = [via[int(round(i * (len(via) - 1) / 4.0))] for i in range(5)]
@@ -3152,25 +3158,35 @@ def _tmap_car_path(pts):
                                 data={k: str(v) for k, v in payload.items()}, timeout=4)
         if rr.status_code != 200:
             print(f"⚠️ [버스 길] 티맵 자동차 길찾기 응답 {rr.status_code} → 정류장을 이은 선으로 그려요")
-            return None
+            try:
+                ej = rr.json(); er = ej.get("error") if isinstance(ej, dict) else None
+                em = str((er or {}).get("code") or (er or {}).get("message") or "")[:60] if isinstance(er, dict) else ""
+            except Exception: em = ""
+            return no(f"티맵 응답 {rr.status_code}" + (f" ({em})" if em else ""))
         res = rr.json()
-        poly = []
+        poly, kinds = [], set()
         for f in (res.get("features") or []) if isinstance(res, dict) else []:
             g = f.get("geometry") or {}
+            kinds.add(str(g.get("type")))
             if g.get("type") != "LineString": continue
             for c in g.get("coordinates") or []:
                 pt = [round(float(c[1]), 5), round(float(c[0]), 5)]
                 if not poly or poly[-1] != pt: poly.append(pt)
-        if len(poly) < 2: return None
+        if len(poly) < 2:
+            keys = ",".join(sorted(res.keys())[:5]) if isinstance(res, dict) else type(res).__name__
+            return no(f"길 좌표 없음 (받은 항목: {keys}; 모양: {','.join(sorted(kinds)) or '없음'})")
         # 엉뚱하게 돌아가는 길(유턴·먼 우회)이면 쓰지 않음: 정류장을 곧게 이은 길이의 0.8~1.5배 안, 양 끝이 정류장 근처
-        base = _poly_len(pts)
-        if not (0.8 * base - 100 <= _poly_len(poly) <= 1.5 * base + 300): return None
-        if haversine_distance(poly[0][0], poly[0][1], pts[0][0], pts[0][1]) > 300: return None
-        if haversine_distance(poly[-1][0], poly[-1][1], pts[-1][0], pts[-1][1]) > 300: return None
+        base, got = _poly_len(pts), _poly_len(poly)
+        if not (0.8 * base - 100 <= got <= 1.5 * base + 300): return no(f"길이가 안 맞음 (정류장 {int(base)}m, 찻길 {int(got)}m)")
+        d0 = haversine_distance(poly[0][0], poly[0][1], pts[0][0], pts[0][1])
+        d1 = haversine_distance(poly[-1][0], poly[-1][1], pts[-1][0], pts[-1][1])
+        if d0 > 300 or d1 > 300: return no(f"끝점이 정류장에서 멂 ({int(d0)}m, {int(d1)}m)")
         return poly
+    except requests.exceptions.Timeout:
+        return no("티맵 응답 시간 초과")
     except Exception as e:
         print(f"⚠️ [버스 길] 찻길을 받지 못해 정류장을 이은 선으로 그려요 ({type(e).__name__})")
-        return None
+        return no(f"오류 {type(e).__name__}")
 
 
 def _bus_ride_path(o):
@@ -3183,12 +3199,14 @@ def _bus_ride_path(o):
         k = max(1, min(4, -(-hops // 12)))
         cut = [round(i * hops / k) for i in range(k + 1)]
         chunks = [pts[cut[i]:cut[i + 1] + 1] for i in range(k)]
-        got = _parallel([(lambda c=c: _tmap_car_path(c)) for c in chunks])
+        why = []
+        got = _parallel([(lambda c=c: _tmap_car_path(c, why)) for c in chunks])
         coords = []
         for c, g in zip(chunks, got):
             for pt in (g or [[round(a, 5), round(b, 5)] for a, b in c]):
                 if not coords or coords[-1] != pt: coords.append(pt)
         return {"coords": coords, "kind": "road" if all(got) else ("mixed" if any(got) else "stops"),
+                "why_not_road": (sorted(set(why)) or None),      # 도로를 따라 그리지 못한 까닭 (확인용, 화면에는 안 씀)
                 "stops": [{"name": s.get("name"), "lat": float(s["lat"]), "lng": float(s["lng"])} for s in stops]}
     except Exception as e:
         print(f"⚠️ [버스 길] 버스가 가는 길을 만들지 못했어요 ({type(e).__name__}: {e})")
