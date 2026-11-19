@@ -3723,6 +3723,15 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     _req_state.timing = [("시작", t0)]
     _req_state.budget_s = None
     run_req = _parse_run(purpose)          # [추가 2026-11-05] 러닝 코스는 따로 (5km 제한 없음, 해안 따라)
+    # [추가 2026-11-19] '산책'·'마실' 같은 말은 '길 종류'가 아니라 '둘러 가라'는 신호 → 테마에서 떼어내고 신호만 기억.
+    #   (안 떼면 '산책'이라는 이름의 장소를 찾다가 '산책이 없다'는 오류가 났음)
+    stroll_word = (not run_req) and bool(purpose) and any(w in str(purpose) for w in STROLL_WORDS)
+    if stroll_word:
+        _cleaned = str(purpose)
+        for _w in sorted(STROLL_WORDS, key=len, reverse=True):
+            _cleaned = _cleaned.replace(_w, " ")
+        _cleaned = re.sub(r"\s+", " ", _cleaned).strip(" +,&/＋")
+        purpose = _cleaned if len(_cleaned.replace(" ", "")) >= 2 else "밝은 길"      # 남은 게 없거나 너무 짧으면 밝은 길
     if run_req:
         themes, theme_name, theme_err = ["안심"], "러닝 코스", None
     else:
@@ -3748,7 +3757,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     #   (최단 직진이 아니라 원하는 방향으로 갔다 돌아오는 코스. 옷가게·카페 등 테마도 함께 적용.
     #    새 라우팅을 짜지 않고, 이미 검증된 '들를 곳 한 바퀴 산책' 기능을 그대로 재사용함)
     if (not run_req) and (bool(exy) or (bool(end) and end.strip() != start.strip())) \
-            and (loop_minutes is not None or any(w in str(purpose or "") for w in STROLL_WORDS)):
+            and (loop_minutes is not None or stroll_word):
         if exy:
             via_xy = f"{exy[0]:.6f},{exy[1]:.6f}" + (("|" + via_xy) if via_xy else "")
             end_xy = None
