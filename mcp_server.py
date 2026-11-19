@@ -33,13 +33,13 @@ ROUTE_REPLY_GUIDE = (
 BUS_REPLY_GUIDE = (
     "\n💬 답하는 법: 탈 정류장까지 걷는 시간 → 몇 번 버스(어느 방향) → 몇 정류장 뒤 어디서 내리는지 → 목적지까지 걷는 길, "
     "배차간격·첫차·막차를 짧게 전하세요. 버스 타는 시간은 어림값이니 실제 도착 시간은 버스 앱으로 확인하라고 덧붙이세요. "
-    "'전체 경로 지도' 링크가 있으면 그 링크 하나를 꼭 함께 주세요 (타는 곳·내리는 곳·걷는 길이 한 화면에 나와요). "
-    "구간별 걷는 길 지도는 사용자가 그 구간을 자세히 보고 싶어 할 때만 주세요.\n")
+    "'전체 경로 지도' 링크가 있으면 그 링크 하나를 꼭 함께 주세요 (걷는 길·버스가 가는 길·타는 곳·내리는 곳이 한 화면에 나와요). "
+    "전체 경로 지도가 없을 때만 구간별 걷는 길 지도를 주세요.\n")
 
 
 def _bus_map_line(res):
     """[추가 2026-11-19] 걷기 + 버스 + 걷기를 한 화면에 보여 주는 지도 링크 한 줄"""
-    return f"🗺️ 전체 경로 지도(타는 곳·내리는 곳·걷는 길을 한 화면에): {res['map_url']}\n\n" if res.get("map_url") else "\n"
+    return f"🗺️ 전체 경로 지도(걷는 길·버스가 가는 길·타는 곳·내리는 곳을 한 화면에): {res['map_url']}\n\n" if res.get("map_url") else "\n"
 SUGGEST_REPLY_GUIDE = (
     "\n\n💬 답하는 법: 후보 2~4곳을 한 줄씩(이름, 왜 골랐는지, 가는 방법) 보여 주고 \"어디로 갈까요?\"라고 한 번만 물으세요. "
     "사용자가 '아무 데나', '가까운 데'라고 했으면 묻지 말고 1번으로 진행하세요. "
@@ -458,7 +458,8 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
             line = (f"🚶 {label}: {w.get('from')} → {w.get('to')} 약 {w.get('distance_m', 0):,}m, {w.get('time_min')}분"
                     + (f" ({', '.join(extra)})" if extra else "") + "\n")
             if w.get("roads"): line += f"   지나는 길: {w['roads']}\n"
-            if w.get("map_url"): line += f"   🗺️ 이 걷는 구간만 보는 지도: {w['map_url']}\n"
+            # [2026-11-19] 전체 경로 지도에 걷는 길까지 그려지므로, 그 링크가 있으면 구간별 지도 링크는 내지 않음 (링크 하나로)
+            if w.get("map_url") and not res.get("map_url"): line += f"   🗺️ 이 걷는 구간만 보는 지도: {w['map_url']}\n"
             if w.get("error"): line += f"   (걷는 길 계산 실패: {w['error']} — 직선거리로 어림)\n"
             return line
 

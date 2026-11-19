@@ -3066,12 +3066,16 @@ def _walk_leg(request, a, b, purpose):
                 "note": "바로 앞이에요"}
     r = _navigate_impl(request, a["name"], b["name"], purpose or "빠른 길",
                        f"{a['lat']:.6f},{a['lng']:.6f}", f"{b['lat']:.6f},{b['lng']:.6f}",
-                       None, None, None, None, 0, None, 0)
+                       None, None, None, None, 0, None, 1)
     if not r.get("success"):
         return {"from": a["name"], "to": b["name"], "distance_m": int(d * 1.3), "time_min": max(1, int(d * 1.3 / 67)),
                 "error": r.get("error")}
     rec, st = r.get("recommended_route", {}), r.get("spatial_stats", {})
+    # [2026-11-19] 버스 지도 한 화면에 걷는 길도 바로 그리도록 좌표를 같이 줌 (예전엔 '걷는 길 보기'를 눌러 다른 지도로 가야 했음)
+    try: wcoords = [[round(float(c[0]), 6), round(float(c[1]), 6)] for c in ((r.get("map_data") or {}).get("route") or {}).get("coords") or []]
+    except Exception: wcoords = []
     return {"from": a["name"], "to": b["name"], "distance_m": rec.get("distance_m"), "time_min": rec.get("time_min"),
+            "coords": wcoords or None,
             "roads": rec.get("main_roads"), "safety_score": st.get("safety_total_score"),
             "dark_sections": len(rec.get("dark_sections") or []), "reason": r.get("selection_reason"),
             "elevation": (r.get("elevation") or {}).get("summary") if isinstance(r.get("elevation"), dict) else None,
@@ -3110,6 +3114,82 @@ def _bus_stats_for(o):
         st["first"], st["last"] = ts[0], ts[-1]
         st["first_last_at_stop"] = True
     return st
+
+
+# [2026-11-19] 버스가 가는 길을 지도에 그리기: 타는 곳~내리는 곳 사이 정류장을 순서대로 잇고, 될 때는 도로를 따라 그림
+#  (예전엔 타는 곳과 내리는 곳을 곧은 선 하나로만 이었음). 받은 길은 이 요청에서만 쓰고 저장하지 않음
+def _bus_leg_stops(o):
+    st = (o.get("route") or {}).get("stops") or []
+    n = int(o.get("n_stops") or 0)
+    for same in (lambda x, y: x is y, lambda x, y: x.get("id") is not None and x.get("id") == y.get("id")):
+        for i, s in enumerate(st):
+            if n > 0 and i + n < len(st) and same(s, o["board"]) and same(st[i + n], o["alight"]):
+                return st[i:i + n + 1]
+    return [o["board"], o["alight"]]
+
+
+def _poly_len(pts):
+    return sum(haversine_distance(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]) for i in range(len(pts) - 1))
+
+
+def _tmap_car_path(pts):
+    """pts = [(위도, 경도), …] 를 차례로 지나는 찻길 (티맵 자동차 길찾기, 경유지는 5곳까지). 못 받으면 None"""
+    if not TMAP_API_KEY or len(pts) < 2 or not _tmap_quota_ok(): return None
+    via = list(pts[1:-1])
+    if len(via) > 5:
+        via = [via[int(round(i * (len(via) - 1) / 4.0))] for i in range(5)]
+    payload = {"startX": f"{pts[0][1]:.6f}", "startY": f"{pts[0][0]:.6f}", "endX": f"{pts[-1][1]:.6f}", "endY": f"{pts[-1][0]:.6f}",
+               "reqCoordType": "WGS84GEO", "resCoordType": "WGS84GEO", "searchOption": "0", "trafficInfo": "N"}
+    if via: payload["passList"] = "_".join(f"{p[1]:.6f},{p[0]:.6f}" for p in via)
+    try:
+        with _TMAP_SLOTS:
+            res = _HTTP.post("https://apis.openapi.sk.com/tmap/routes?version=1",
+                             headers={"appKey": TMAP_API_KEY, "Content-Type": "application/x-www-form-urlencoded"},
+                             data=payload, timeout=4).json()
+        poly = []
+        for f in (res.get("features") or []) if isinstance(res, dict) else []:
+            g = f.get("geometry") or {}
+            if g.get("type") != "LineString": continue
+            for c in g.get("coordinates") or []:
+                pt = [round(float(c[1]), 5), round(float(c[0]), 5)]
+                if not poly or poly[-1] != pt: poly.append(pt)
+        if len(poly) < 2: return None
+        # 엉뚱하게 돌아가는 길(유턴·먼 우회)이면 쓰지 않음: 정류장을 곧게 이은 길이의 0.8~1.5배 안, 양 끝이 정류장 근처
+        base = _poly_len(pts)
+        if not (0.8 * base - 100 <= _poly_len(poly) <= 1.5 * base + 300): return None
+        if haversine_distance(poly[0][0], poly[0][1], pts[0][0], pts[0][1]) > 300: return None
+        if haversine_distance(poly[-1][0], poly[-1][1], pts[-1][0], pts[-1][1]) > 300: return None
+        return poly
+    except Exception as e:
+        print(f"⚠️ [버스 길] 찻길을 받지 못해 정류장을 이은 선으로 그려요 ({type(e).__name__})")
+        return None
+
+
+def _bus_ride_path(o):
+    """→ {"coords": [[위도, 경도], …], "kind": "road"(도로 따라)/"stops"(정류장을 곧게 이음), "stops": [지나는 정류장 …]}"""
+    try:
+        stops = _bus_leg_stops(o)
+        pts = [(float(s["lat"]), float(s["lng"])) for s in stops]
+        # 정류장이 많으면 나눠서 받음 (한 번에 경유지 5곳까지라 촘촘할수록 실제 버스 길에 가까움. 티맵 호출은 많아도 4번)
+        hops = len(pts) - 1
+        k = max(1, min(4, -(-hops // 12)))
+        cut = [round(i * hops / k) for i in range(k + 1)]
+        chunks = [pts[cut[i]:cut[i + 1] + 1] for i in range(k)]
+        got = _parallel([(lambda c=c: _tmap_car_path(c)) for c in chunks])
+        coords = []
+        for c, g in zip(chunks, got):
+            for pt in (g or [[round(a, 5), round(b, 5)] for a, b in c]):
+                if not coords or coords[-1] != pt: coords.append(pt)
+        return {"coords": coords, "kind": "road" if all(got) else ("mixed" if any(got) else "stops"),
+                "stops": [{"name": s.get("name"), "lat": float(s["lat"]), "lng": float(s["lng"])} for s in stops]}
+    except Exception as e:
+        print(f"⚠️ [버스 길] 버스가 가는 길을 만들지 못했어요 ({type(e).__name__}: {e})")
+        return None
+
+
+def _xy(info):
+    try: return [round(float(info["lat"]), 6), round(float(info["lng"]), 6)]
+    except Exception: return None
 
 
 def _bus_option_brief(o):
@@ -3166,10 +3246,14 @@ def _bus_transfer_result(request, s_info, e_info, xfers, purpose, t0):
                           {"name": e_info["name"], "lat": e_info["lat"], "lng": e_info["lng"]}, purpose),
         lambda: bus.arrivals(l1["board"].get("id")),
         lambda: _bus_live(l1["route"]["id"]),
-        lambda: _bus_live(l2["route"]["id"])])
+        lambda: _bus_live(l2["route"]["id"]),
+        lambda: _bus_ride_path(l1),
+        lambda: _bus_ride_path(l2)])
     b = _bus_transfer_brief(best)
     b["legs"][0]["live"], b["legs"][1]["live"] = got[3], got[4]
+    b["legs"][0]["ride"], b["legs"][1]["ride"] = got[5], got[6]
     return {"success": True, "mode": "bus_transfer", "start": s_info["name"], "end": e_info["name"],
+            "start_xy": _xy(s_info), "end_xy": _xy(e_info),
             "map_url": _bus_map_url(request, s_info["name"], e_info["name"]),
             "direct_m": int(haversine_distance(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"])),
             "purpose": purpose or "빠른 길", "purpose_chosen": bool(purpose), "best": b,
@@ -3247,14 +3331,18 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
                               {"name": e_info["name"], "lat": e_info["lat"], "lng": e_info["lng"]}, purpose),
             lambda: _bus_live(best["route"]["id"]),
             lambda: _places_near_end(purpose, best["alight"], e_info),
-            lambda: bus.arrivals(best["board"].get("id"))])
+            lambda: bus.arrivals(best["board"].get("id")),
+            lambda: _bus_ride_path(best)])
+        best_brief = _bus_option_brief(best)
+        best_brief["ride"] = legs[5]           # [2026-11-19] 버스가 가는 길(지도에 그릴 선)과 지나는 정류장
         return {"success": True, "mode": "bus", "start": s_info["name"], "end": e_info["name"],
+                "start_xy": _xy(s_info), "end_xy": _xy(e_info),
                 # 버스 번호를 정해 준 경우는 웹 지도가 다른 버스를 고를 수 있어 전체 지도 링크를 주지 않음
                 "map_url": (None if route_no else _bus_map_url(request, s_info["name"], e_info["name"])),
                 # [2026-10-30] 출발지~목적지 직선거리: 가까우면 화면에서 '걸어가는 게 빠를 수 있어요' 안내
                 "direct_m": int(haversine_distance(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"])),
                 "places_near_end": legs[3],
-                "purpose": purpose or "빠른 길", "purpose_chosen": bool(purpose), "best": _bus_option_brief(best), "live": legs[2],
+                "purpose": purpose or "빠른 길", "purpose_chosen": bool(purpose), "best": best_brief, "live": legs[2],
                 "walk_to_stop": legs[0], "walk_from_stop": legs[1],
                 "arrivals": legs[4],       # [2026-10-30] 탈 정류장에 지금 오는 버스 (TAGO 실시간)
                 "transfer_options": [_bus_transfer_brief(x) for x in faster_xfer],

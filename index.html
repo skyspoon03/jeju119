@@ -1870,10 +1870,11 @@
     if (!b) return '';
     return a === b ? L('순환 노선', '环线') : L(`${b} 방향`, `开往「${b}」方向`);
   }
-  function walkLine(w, toName) {
+  function walkLine(w, toName, leg) {
     if (!w) return '';
     const m = w.distance_m != null ? fmtM(w.distance_m) : '';
-    const link = w.map_url && !w.skipped ? ` · <a href="${esc(w.map_url + (ZH ? '&lang=zh' : ''))}" target="_blank" rel="noopener">${L('걷는 길 보기', '查看步行路线')}</a>` : '';
+    // [2026-11-19] 걷는 길은 이제 이 지도에 바로 그려짐 → 다른 지도로 가는 '걷는 길 보기' 대신, 누르면 이 지도에서 그 구간을 크게 보여 줌
+    const link = leg && !w.skipped ? ` · <a href="#" class="wzoom" data-leg="${leg}">${L('지도에서 크게 보기', '在地图上放大查看')}</a>` : '';
     return L(`${m} 걸어서 ${esc(toName)}${w.time_min ? ` (약 ${w.time_min}분)` : ''}`,
              `步行 ${m} 到 ${esc(toName)}${w.time_min ? `（约 ${w.time_min} 分钟）` : ''}`) + link;
   }
@@ -1934,8 +1935,15 @@
   const zhStop = st => ZH && st.names && st.names.zh ? `<span style="display:block;font-size:14px;font-weight:600;color:var(--ink)">${esc(st.names.zh)}</span>` : '';
   const stopLi = (icon, head, st) => `<li><span class="ic">${icon}</span><span>${head}<br><span class="stopname">${esc(stopBase(st.name))}</span>${zhStop(st)}
          <small>${[stopSide(st.name), st.landmark && L(`표시: ${esc(landmark(st.landmark))}`, `标志：${esc(landmark(st.landmark))}`)].filter(Boolean).join(' · ')}</small></span></li>`;
+  // [2026-11-19] 타고 가는 동안 지나는 정류장 이름 (많으면 앞 4곳 … 뒤 3곳)
+  const passStops = o => {
+    const st = (((o.ride || {}).stops) || []).slice(1, -1).map(s => stopBase(s.name));
+    if (!st.length) return '';
+    const show = st.length > 8 ? [...st.slice(0, 4), '…', ...st.slice(-3)] : st;
+    return `<small>${L(`지나는 정류장 ${st.length}곳`, `途经 ${st.length} 站`)}: ${show.map(esc).join(' → ')}</small>`;
+  };
   const busLi = (o, lv) => `<li><span class="ic bus">${esc(o.route_no)}</span><span><b>${L(`<span class="busno">${esc(o.route_no)}번</span> 버스 타기`, `乘坐 <span class="busno">${esc(o.route_no)}路</span>`)}</b>
-         <small>${legTexts(o, lv).map(esc).join(' · ')}</small></span></li>`;
+         <small>${legTexts(o, lv).map(esc).join(' · ')}</small>${passStops(o)}</span></li>`;
   function renderBus(d) {
     if (arrTimer) { clearInterval(arrTimer); arrTimer = null; }
     if (fw) stopFollow();
@@ -1959,7 +1967,7 @@
     const sameStop = xfer ? [] : (d.other_options || []).filter(x => stopBase(x.board_stop.name) === stopBase(bd.name));
     const want = [first.route_no, ...sameStop.map(x => x.route_no)];
     want.ids = [first.route_id, ...sameStop.map(x => x.route_id)].filter(Boolean);
-    const items = [`<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_to_stop, L(stopBase(bd.name) + ' 정류장', '「' + ((bd.names || {}).zh || stopBase(bd.name)) + '」站'))}</b></span></li>`];
+    const items = [`<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_to_stop, L(stopBase(bd.name) + ' 정류장', '「' + ((bd.names || {}).zh || stopBase(bd.name)) + '」站'), 'to')}</b></span></li>`];
     legs.forEach((o, i) => {
       if (i === 0) {
         items.push(stopLi('🚏', L('여기서 타요', '在这里上车'), o.board_stop));
@@ -1977,7 +1985,7 @@
       items.push(busLi(o, lives[i]));
       items.push(stopLi('🔔', i === legs.length - 1 ? L('여기서 내려요', '在这里下车') : L('여기서 내려서 갈아타요', '在这里下车换乘'), o.alight_stop));
     });
-    items.push(`<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_from_stop, eN)}</b></span></li>`);
+    items.push(`<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_from_stop, eN, 'from')}</b></span></li>`);
     $('bSteps').innerHTML = items.join('');
     // 기사님·주변 사람에게 보여 줄 카드 (항상 한국어)
     const ko = legs.map((o, i) => `${esc(stopBase(o.board_stop.name))} 정류장에서 ${esc(o.route_no)}번 버스를 타고, ${esc(stopBase(o.alight_stop.name))} 정류장에서 ` +
@@ -2005,20 +2013,60 @@
       $('bArrRefresh').onclick = e => { e.preventDefault(); refreshArrivals(bd.id, want); };
       arrTimer = setInterval(() => { if (!document.hidden && $('busResult').style.display === 'block') refreshArrivals(bd.id, want); }, 30000);
     }
-    // 지도: 타는 곳 · (갈아타는 곳) · 내리는 곳
-    const pts = [];
+    // [2026-11-19] 지도: 걷는 길 → 버스가 가는 길(정류장을 순서대로, 될 때는 도로를 따라) → 걷는 길을 한 화면에.
+    //  예전엔 타는 곳과 내리는 곳을 곧은 선 하나로만 이었고, 걷는 길은 '걷는 길 보기'를 눌러 다른 지도로 가야 했음
+    const pts = [], legCoords = {};
+    const okXY = v => Array.isArray(v) && v.length === 2 && isFinite(v[0]) && isFinite(v[1]);
+    const sxy = okXY(d.start_xy) ? d.start_xy : null, exy = okXY(d.end_xy) ? d.end_xy : null;
+    const walkDraw = (key, w, from, to, label) => {
+      const cs = w && Array.isArray(w.coords) && w.coords.length > 1 ? w.coords : (from && to ? [from, to] : null);
+      if (!cs) return;
+      legCoords[key] = cs;
+      const html = `<b>${label}</b>` + (w && w.distance_m != null ? `<br>${fmtM(w.distance_m)}${w.time_min ? L(` · 약 ${w.time_min}분`, ` · 约 ${w.time_min} 分钟`) : ''}` : '');
+      layers.route.add(line(cs, { color: '#FFFFFF', weight: 9, opacity: 1, z: 2 }));
+      layers.route.add(line(cs, { color: css('--lamp'), weight: 5, opacity: 1, z: 3 }, html));
+      cs.forEach(c => pts.push(c));
+    };
+    walkDraw('to', d.walk_to_stop, sxy, [bd.lat, bd.lng], L('정류장까지 걷는 길', '步行到车站'));
+    walkDraw('from', d.walk_from_stop, [al.lat, al.lng], exy, L('내려서 걷는 길', '下车后步行'));
+    if (sxy) layers.ends.add(pin(sxy[0], sxy[1], L('출', '起'), css('--ink'), L('출발: ', '出发：') + esc(sN), 980));
+    if (exy) layers.ends.add(pin(exy[0], exy[1], L('도', '终'), css('--ink'), L('도착: ', '到达：') + esc(eN), 980));
     legs.forEach((o, i) => {
-      const b = o.board_stop, a = o.alight_stop;
+      const b = o.board_stop, a = o.alight_stop, ride = o.ride || {};
+      const rc = Array.isArray(ride.coords) && ride.coords.length > 1 ? ride.coords : null;
+      if (rc) {
+        const tip = ride.kind === 'stops'
+          ? L(`<b>${esc(o.route_no)}번 버스가 가는 길</b><br><small>정류장을 순서대로 이은 선이에요</small>`, `<b>${esc(o.route_no)}路行驶路线</b><br><small>按车站顺序连接的示意线</small>`)
+          : L(`<b>${esc(o.route_no)}번 버스가 가는 길</b><br><small>정류장을 순서대로 이어 도로를 따라 그린 선이라 실제와 조금 다를 수 있어요</small>`,
+              `<b>${esc(o.route_no)}路行驶路线</b><br><small>按车站顺序沿道路绘制，可能与实际略有不同</small>`);
+        layers.route.add(line(rc, { color: '#FFFFFF', weight: 10, opacity: 1, z: 2 }));
+        layers.route.add(line(rc, { color: css('--sea'), weight: 6, opacity: 1, z: 3 }, tip));
+        rc.forEach(c => pts.push(c));
+        (ride.stops || []).slice(1, -1).forEach(s => layers.ends.add(htmlMarker(s.lat, s.lng,
+          `<div class="dotmk" style="width:12px;height:12px;background:#fff;border:3px solid ${css('--sea')}"></div>`,
+          `<b>${L('지나는 정류장', '途经站')}</b><br>${esc(s.name)} · ${esc(o.route_no)}${L('번', '路')}`, 950)));
+      } else {
+        layers.route.add(line([[b.lat, b.lng], [a.lat, a.lng]], { color: css('--sea'), weight: 3, opacity: .5, dash: true, z: 1 },
+          L(`${esc(o.route_no)}번 버스 (실제 버스 길이 아니라 타는 곳과 내리는 곳을 이은 선)`, `${esc(o.route_no)}路（示意线，不是实际行驶路线）`)));
+      }
+      if (i > 0 && (d.best.xfer_walk_m || 0) >= 30) {     // 갈아타러 걷는 짧은 구간
+        const pv = legs[i - 1].alight_stop;
+        layers.route.add(line([[pv.lat, pv.lng], [b.lat, b.lng]], { color: css('--lamp'), weight: 5, opacity: 1, dash: true, z: 3 }, `<b>${L('갈아타러 걷는 길', '步行换乘')}</b><br>${fmtM(d.best.xfer_walk_m)}`));
+      }
       layers.ends.add(pin(b.lat, b.lng, i === 0 ? L('타', '上') : L('환', '换'), i === 0 ? css('--sea') : css('--stop'),
         `<b>${i === 0 ? L('타는 곳', '上车') : L('갈아타는 곳', '换乘')}</b><br>${esc(b.name)} · ${esc(o.route_no)}${L('번', '路')}`, 1000, i === 0 ? '' : 'stop'));
       if (i === legs.length - 1) layers.ends.add(pin(a.lat, a.lng, L('내', '下'), css('--lamp'), `<b>${L('내리는 곳', '下车')}</b><br>${esc(a.name)}`, 1000));
-      layers.route.add(line([[b.lat, b.lng], [a.lat, a.lng]], { color: css('--sea'), weight: 3, opacity: .5, dash: true, z: 1 },
-        L(`${esc(o.route_no)}번 버스 (실제 버스 길이 아니라 타는 곳과 내리는 곳을 이은 선)`, `${esc(o.route_no)}路（示意线，不是实际行驶路线）`)));
       pts.push([b.lat, b.lng], [a.lat, a.lng]);
     });
-    // [2026-11-19] 타는 곳·내리는 곳 표시가 위쪽 단추('지도에 보일 것')나 아래 단추에 가려 못 누르던 것 → 위·아래 여백을 넉넉히
+    // 타는 곳·내리는 곳 표시가 위쪽 단추('지도에 보일 것')나 아래 단추에 가리지 않게 위·아래 여백을 넉넉히
     const nw = window.innerWidth < 760;
     map.setBounds(boundsOf(pts), nw ? 84 : 96, nw ? 44 : 70, nw ? 64 : 70, nw ? 44 : 70);
+    // '지도에서 크게 보기': 그 걷는 구간만 크게 (그릴 좌표가 없으면 글자를 뺌)
+    $('bSteps').querySelectorAll('a.wzoom').forEach(el => {
+      const cs = legCoords[el.dataset.leg];
+      if (!cs) { const pv = el.previousSibling; if (pv && pv.nodeType === 3) pv.textContent = pv.textContent.replace(/\s*·\s*$/, ''); el.remove(); return; }
+      el.onclick = e => { e.preventDefault(); if (popup) popup.setMap(null); map.setBounds(boundsOf(cs), nw ? 84 : 96, nw ? 50 : 80, nw ? 64 : 80, nw ? 50 : 80); };
+    });
     $('panelScroll').scrollTop = 0;
   }
   async function runBus(params, btn) {
