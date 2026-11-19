@@ -1052,10 +1052,20 @@ def _kakao_keyword_lookup(query):
         return None, {"name": doc['place_name'], "lat": float(doc['y']), "lng": float(doc['x']), "out_of_jeju": True}
     return None, None
 
+# [추가 2026-11-19] 사람들이 부르는 이름 → 카카오에 등록된 이름.
+#   '제주시외버스터미널'로 찾으면 터미널 안의 ATM('하나은행365 제주 시외버스터미널')이 먼저 잡혔음 (등록 이름은 '제주시버스터미널')
+KO_PLACE_ALIAS = {"제주시외버스터미널": "제주시버스터미널", "제주시외터미널": "제주시버스터미널",
+                  "시외버스터미널": "제주시버스터미널", "제주터미널": "제주시버스터미널"}
+
+def _ko_alias(query):
+    return KO_PLACE_ALIAS.get(re.sub(r"\s+", "", str(query or "")), query)
+
+
 def search_place_candidates(query: str, limit: int = 4):
     """[수정 2026-10-14 #17] 같은 이름의 다른 장소가 많아서, 후보를 여러 개 돌려줘 사용자에게 확인받을 수 있게 함"""
     out, seen = [], set()
     query = _ko_place_query(query)          # [2026-11-02] 중국어 관광지·정류장 이름
+    query = _ko_alias(query)
     def add(name, address, category, lat, lng, kind=None, url=None):
         key = (round(lat, 4), round(lng, 4))
         if key in seen or not is_in_jeju(lat, lng): return
@@ -1470,6 +1480,7 @@ def search_kakao_place(query: str):
     # [추가 2026-11-19] '용담'처럼 동네 이름만 쳤으면 가게가 아니라 그 동네 중심으로
     dc = _dong_center(query)
     if dc: return dc
+    query = _ko_alias(query)       # '제주시외버스터미널' → 등록 이름 '제주시버스터미널'
     looks_like_address = bool(ADDRESS_PATTERN.search(str(query)))
     if looks_like_address:
         hit = _kakao_address_lookup(query)
@@ -3540,8 +3551,10 @@ def _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=""):
         if d <= R:
             rows.append((d, it, hit))
     rows.sort(key=lambda x: x[0])
+    limit = max(1, min(int(k or 4), 8))
     cands = []
-    for d, it, hit in rows[:max(1, min(int(k or 4), 8))]:
+    # 밤산책은 아래에서 '가까운 곳 먼저 + 먼 곳은 도착 순위순'으로 다시 줄 세우므로 여기서는 자르지 않음
+    for d, it, hit in (rows if kind == "밤산책" else rows[:limit]):
         region = tourism_data.region_of(hit["lat"], hit["lng"])
         if kind == "밤산책":
             why = (f"2024년 여름 저녁 6~9시 관광객 {'쇼핑' if it.get('rank_group') == '쇼핑' else '관광지'} 도착 {it['rank']}위"
@@ -3553,7 +3566,8 @@ def _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=""):
         if facts:
             why += f"\n   {region}: " + ", ".join(facts)
         cands.append({"name": it["name"], "type": it.get("kind") or ("무장애 관광지 · 휠체어·유모차 편한 곳" if kind == "무장애" else "밤 산책"),
-                      "address": hit.get("address"), "lat": hit["lat"], "lng": hit["lng"], "why": why, "region": region})
+                      "address": hit.get("address"), "lat": hit["lat"], "lng": hit["lng"], "why": why, "region": region,
+                      "_d": d, "_rank": it.get("rank") or 99})
     # [추가 2026-11-19] 밤산책: 출발지 근처 바닷가·야경 명소(탑동·용두암·용연 등)를 거리순으로 함께.
     #   보고서 해변은 섬에서 유명한 곳이라 시내에서 부르면 멀게만 나왔음 → 가까운 해안 명소를 빠뜨리지 않도록.
     coast_added = False
@@ -3566,6 +3580,8 @@ def _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=""):
                 continue
             if want_sea and not sea:
                 continue
+            if d < 150:          # 이미 그곳에 있으면(출발지가 탑동광장 등) 다시 추천하지 않음
+                continue
             if any(haversine_distance(la, ln, a, b) < 500 for a, b in exist):
                 continue
             facts = tourism_data.region_facts(region)[:2] if region else []
@@ -3573,18 +3589,26 @@ def _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=""):
             if facts:
                 why += f"\n   {region}: " + ", ".join(facts)
             cands.append({"name": nm, "type": ("밤바다·야경 명소" if view else "밤 바닷가 산책"),
-                          "address": None, "lat": la, "lng": ln, "why": why, "region": region, "_coast": True})
+                          "address": None, "lat": la, "lng": ln, "why": why, "region": region, "_coast": True, "_d": d})
             exist.append((la, ln))
-        cands.sort(key=lambda c: haversine_distance(c_lat, c_lng, c["lat"], c["lng"]))
-        cands = cands[:max(1, min(int(k or 4), 8))]
+    if kind == "밤산책":
+        # [수정 2026-11-19] 줄 세우기: ① 걸어갈 만한 곳(5km 안)은 가까운 순 ② 그보다 먼 곳은 관광 데이터의 '도착 순위'가 높고
+        #   가까운 곳부터(순위 + 거리 3km마다 1칸) ③ 순위 자료가 없는 먼 명소는 맨 뒤.
+        #   (전부 거리순으로 하면 도착 2위 함덕이 잘려서 근거로 삼는 순위와 어긋났고, 순위만 보면 섬 반대편이 앞에 왔음)
+        near = sorted((c for c in cands if c["_d"] <= WALK_MAX_M), key=lambda c: c["_d"])
+        far_data = sorted((c for c in cands if c["_d"] > WALK_MAX_M and not c.get("_coast")),
+                          key=lambda c: c.get("_rank", 99) + c["_d"] / 3000.0)
+        far_coast = sorted((c for c in cands if c["_d"] > WALK_MAX_M and c.get("_coast")), key=lambda c: c["_d"])
+        cands = (near + far_data + far_coast)[:limit]
         coast_added = any(c.get("_coast") for c in cands)
-        for c in cands:
-            c.pop("_coast", None)
+    for c in cands:
+        for _key in ("_coast", "_d", "_rank"):
+            c.pop(_key, None)
     if not cands:
         return [], f"출발지에서 {R / 1000:.0f}km 안에는 보고서에 나온 {'밤 산책' if kind == '밤산책' else '무장애(휠체어·유모차로 다니기 편한)'} 장소가 없어요."
     if kind == "밤산책" and coast_added:
-        note = ("가까운 바닷가·야경 명소를 거리순으로 먼저, 그 밖에는 저녁 6~9시에 관광객이 실제로 많이 도착한 곳"
-                "(내비 도착 순위)으로 골랐어요. 어떤 길로 갈지(빠른 길·밝은 길·바닷가 길 등)는 선택지를 모두 보여 주고 "
+        note = ("걸어갈 만한 가까운 바닷가·야경 명소를 먼저, 그 밖에는 저녁 6~9시에 관광객이 실제로 많이 도착한 곳"
+                "(내비 도착 순위가 높고 가까운 곳부터)을 골랐어요. 어떤 길로 갈지(빠른 길·밝은 길·바닷가 길 등)는 선택지를 모두 보여 주고 "
                 f"사용자가 고르게 하세요. (출처: 제주 주요 해안·야경 명소 + {spec.get('source')})")
     elif kind == "밤산책":
         note = ("저녁 6~9시에 관광객이 실제로 많이 도착한 곳(내비 도착 순위)이에요. "
@@ -3797,15 +3821,19 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     # [추가 2026-11-19] '산책' 요청 + 방향(장소): 그 장소를 '들러서' 출발지로 돌아오는 한 바퀴 산책으로 바꿈.
     #   (최단 직진이 아니라 원하는 방향으로 갔다 돌아오는 코스. 옷가게·카페 등 테마도 함께 적용.
     #    새 라우팅을 짜지 않고, 이미 검증된 '들를 곳 한 바퀴 산책' 기능을 그대로 재사용함)
+    if exy and sxy and haversine_distance(sxy[0], sxy[1], exy[0], exy[1]) < 60 and (loop_minutes is not None or stroll_word):
+        end, end_xy, exy = None, None, None       # 도착지 좌표가 출발지와 같으면 그냥 한 바퀴 산책
+        loop_minutes = loop_minutes or LOOP_DEFAULT_MIN
     if (not run_req) and (bool(exy) or (bool(end) and end.strip() != start.strip())) \
             and (loop_minutes is not None or stroll_word):
-        if exy:
+        if exy and not (stops and not via_xy and end):
+            # 좌표로 받은 장소는 좌표 그대로 들를 곳에 넣고, 이름도 같은 순서로 붙임
+            via_name = (end.strip() if end else "들를 곳") + (("|" + via_name) if via_name else "")
             via_xy = f"{exy[0]:.6f},{exy[1]:.6f}" + (("|" + via_xy) if via_xy else "")
-            end_xy = None
-            exy = None
         elif end:
+            # 이름으로 받았거나, 이름으로 적은 다른 들를 곳이 이미 있으면 이름 목록에 함께 넣음
             stops = end.strip() + ((", " + stops) if stops else "")
-        end = None
+        end, end_xy, exy = None, None, None
         loop_minutes = loop_minutes or LOOP_DEFAULT_MIN
     need_end = bool(end) and not exy and end.strip() != start.strip() and loop_minutes is None
     if not sxy and need_end:      # 출발지·도착지를 동시에 찾음
@@ -3824,7 +3852,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
             return {"success": False, "error": f"도착지 '{end}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
     # [수정 2026-11-19] 사용자가 말한 이름으로 알려 줌 ('강남역' → 예전엔 찾은 가게 '제주은희네해장국 강남역점'으로 나왔음)
     outside = [f"{label} '{inp}'" for label, info, inp in (("출발지", s_info, start), ("도착지", e_info, end or e_info.get("name")))
-               if info.get("out_of_jeju")]
+               if info.get("out_of_jeju") and (label == "출발지" or not is_loop)]     # 산책(한 바퀴)은 도착지가 따로 없음
     if outside:
         return {"success": False, "error": f"{', '.join(outside)}이(가) 제주 밖에 있습니다. 안심제주는 제주 지역 안의 보행 경로만 지원합니다."}
     if not is_loop and haversine_distance(s_info['lat'], s_info['lng'], e_info['lat'], e_info['lng']) < 30.0:
@@ -4670,12 +4698,35 @@ def _plan_run(request, t0, query, s_info, e_info, run, include_map):
     return res
 
 
+# (이름, 위도, 경도, 반경 m) — 공공 가로등·보안등 자료에 안쪽 조명이 없는 것을 직접 확인한 광장
+NO_LAMP_DATA_SPOTS = [("탑동광장", 33.51804, 126.52653, 350.0)]
+
+def _data_gap_notice(darks, distance_m):
+    """길의 절반 넘게 어두운 구간이고 그 구간이 위 광장 근처면 알림 문구, 아니면 None"""
+    try:
+        dark_m = sum(max(0, d.get("end_m", 0) - d.get("start_m", 0)) for d in (darks or []))
+        if not darks or dark_m < 0.5 * max(1, distance_m or 1):
+            return None
+        for nm, la, ln, r in NO_LAMP_DATA_SPOTS:
+            if any(haversine_distance(la, ln, p[0], p[1]) <= r for d in darks for p in d.get("coords", [])):
+                return (f"{nm} 근처는 실제보다 어둡게 계산됐을 수 있어요. 공공 가로등·보안등 자료만 쓰는데, "
+                        "광장 안 조명은 그 자료에 들어 있지 않아요.")
+    except Exception as ex:
+        print(f"⚠️ 자료 한계 알림 실패: {ex}")
+    return None
+
 def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, reason, notice, mode,
                   base, has_alt, nearby, probe_source, probe_info, stops_info, include_map, cand_log, loop=None):
     if getattr(_req_state, "substitute_note", None):
         reason = f"{reason} ({_req_state.substitute_note})"
     clean_steps = tidy_steps(best.get("steps", []))
     darks = best.get("dark_sections", [])
+    # [추가 2026-11-19] 자료의 한계 알림: 광장 안 조명은 공공 가로등·보안등 자료에 없음(탑동광장은 100m 안에 0개).
+    #   길의 절반 넘게 '어두운 구간'으로 나오고 그 구간이 광장 근처면, 실제보다 어둡게 계산됐을 수 있다고 알려 줌
+    #   (점수는 고치지 않음 — 근거 없는 숫자를 넣지 않기 위해)
+    _gap = _data_gap_notice(darks, best.get("distance_m"))
+    if _gap:
+        notice = f"{notice} {_gap}" if notice else _gap
     s_enc, e_enc = urllib.parse.quote(s_info['name']), urllib.parse.quote(e_info['name'])
     kmap_url = f"https://map.kakao.com/link/from/{s_enc},{s_info['lat']},{s_info['lng']}/to/{e_enc},{e_info['lat']},{e_info['lng']}"
     # [수정 2026-10-15 #26] 지도 링크에는 '검색 조건'만 담고, 페이지를 열 때 다시 계산함 (서버에 검색 결과를 저장하지 않음)

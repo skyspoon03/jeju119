@@ -54,9 +54,9 @@ def _items(js):
     return (it if isinstance(it, list) else [it]), int(body.get("totalCount") or 0)
 
 
-def _get(op, **params):
+def _get(op, _timeout=15, **params):
     params.update(serviceKey=_key(), _type="json")
-    r = _http.get(f"{BASE}/{op}", params=params, timeout=15)
+    r = _http.get(f"{BASE}/{op}", params=params, timeout=_timeout)
     try:
         js = r.json()
     except ValueError:
@@ -702,9 +702,10 @@ def route_numbers():
 
 
 def route_live_info(route_id):
-    """노선의 첫차·막차·배차간격 (그때그때 TAGO 에 물어봄)"""
+    """노선의 첫차·막차·배차간격 (그때그때 TAGO 에 물어봄)
+    [수정 2026-11-19] TAGO 가 늦게 답하면 버스 안내 전체가 15초 넘게 걸렸음 → 4초만 기다리고, 안 오면 안내책자 시간표로 안내"""
     try:
-        items, _ = _items(_get("getRouteInfoIem", cityCode=BUS.get("city", 39), routeId=route_id))
+        items, _ = _items(_get("getRouteInfoIem", _timeout=4, cityCode=BUS.get("city", 39), routeId=route_id))
         return items[0] if items else {}
     except Exception:
         return {}
@@ -726,7 +727,7 @@ def arrivals(node_id):
     hit = _arr_cache.get(node_id)
     if hit and now - hit[0] < ARR_CACHE_SEC: return hit[1]
     try:
-        r = _http.get(f"{ARR_BASE}/getSttnAcctoArvlPrearngeInfoList", timeout=6,
+        r = _http.get(f"{ARR_BASE}/getSttnAcctoArvlPrearngeInfoList", timeout=4,
                       params=dict(serviceKey=_key(), _type="json", cityCode=BUS.get("city", 39), nodeId=node_id, numOfRows=40, pageNo=1))
         try:
             js = r.json()

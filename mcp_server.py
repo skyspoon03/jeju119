@@ -140,9 +140,12 @@ def calculate_context_route(
     Follow the reply guide at the end of the result and always share the map link."""
     try:
         params = {"start": start, "purpose": purpose}
-        if end and end.strip() and not minutes: params["end"] = end
+        # [수정 2026-11-19] 산책 시간(minutes)과 장소(end)를 함께 주면 '그 장소를 들렀다 돌아오는 산책' → 서버가 들를 곳으로 바꿈.
+        #   (예전엔 minutes 가 있으면 end 를 버려서 "앨리스 쪽으로 30분 산책"이 그냥 동네 한 바퀴가 됐음. 러닝은 종전대로)
+        keep_end = (not minutes) or not any(k in str(purpose or "") for k in RUN_WORDS)
+        if end and end.strip() and keep_end: params["end"] = end
         if start_xy: params["start_xy"] = start_xy
-        if end_xy and not minutes: params["end_xy"] = end_xy
+        if end_xy and keep_end: params["end_xy"] = end_xy
         vx, vn = stops_xy or via_xy, stops_name or via_name
         if vx: params["via_xy"] = vx
         if vn: params["via_name"] = vn
