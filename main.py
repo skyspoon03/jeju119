@@ -3249,6 +3249,42 @@ WANT_WORDS = {
 MEAL_TIME_WORDS = ("저녁", "점심", "아침")   # 밥 먹는 때이기도 하지만 산책 시간을 말할 때도 씀
 SEA_WORDS = ("해수욕장", "해변", "포구", "해안", "등대", "바다", "항구")
 
+# [추가 2026-11-19] 출발지 근처 '바닷가·야경·밤 산책' 명소 좌표를 내장.
+#   왜: 보고서(제주관광공사 야간관광 도착 순위)는 '섬 전체에서 유명한 해변'이라, 시내(시청·공항)에서
+#   "밤바다"·"바다"를 부르면 바로 앞 탑동·용두암·용연을 빼놓고 함덕·이호테우(버스 50~60분)만 나왔음.
+#   카카오 '해수욕장/해변' 키워드 검색도 탑동광장·용두암(분류가 '관광명소')을 걸러내서 같은 문제가 있었음.
+#   → 가까운 해안 명소를 거리순으로 함께 보여 주기 위한 기준 좌표. (name, lat, lng, 행정동/리, 야경_좋음, 바다_앞)
+COAST_SPOTS = [
+    ("탑동광장",            33.51804, 126.52653, "건입동", True,  True),
+    ("용두암",              33.51576, 126.51163, "용담2동", True,  True),
+    ("용연구름다리",         33.51486, 126.51445, "용담2동", True,  True),
+    ("사라봉공원",           33.51774, 126.54491, "건입동", True,  False),
+    ("별도봉 산책로",         33.51877, 126.54841, "화북동", True,  False),
+    ("도두봉",              33.50810, 126.46859, "도두동", True,  False),
+    ("이호테우해변",          33.49793, 126.45316, "이호동", False, True),
+    ("삼양검은모래해변",       33.52601, 126.58639, "삼양동", False, True),
+    ("함덕해수욕장",          33.54272, 126.66924, "조천읍", False, True),
+    ("김녕해안",             33.55787, 126.74886, "구좌읍", False, True),
+    ("월정리해변",           33.55597, 126.79617, "구좌읍", False, True),
+    ("애월 한담해안산책로",     33.45913, 126.31038, "애월읍", False, True),
+    ("곽지해수욕장",          33.45064, 126.30468, "애월읍", False, True),
+    ("협재해수욕장",          33.39429, 126.23988, "한림읍", False, True),
+    ("새연교",              33.23827, 126.55917, "서귀동", True,  True),
+    ("외돌개",              33.23911, 126.54483, "서홍동", False, True),
+    ("중문색달해수욕장",       33.24520, 126.41119, "색달동", False, True),
+]
+
+
+def _coast_near(c_lat, c_lng, R):
+    """내장한 해안 명소 중 반경 R 안을 가까운 순으로. (d, name, lat, lng, region, 야경, 바다앞)"""
+    out = []
+    for nm, la, ln, region, view, sea in COAST_SPOTS:
+        d = haversine_distance(c_lat, c_lng, la, ln)
+        if d <= R:
+            out.append((d, nm, la, ln, region, view, sea))
+    out.sort(key=lambda x: x[0])
+    return out
+
 
 def _resolve_area(q):
     """'애월', '함덕' 같은 동네 이름 → 그 동네 가운데 (가게 이름이 아니라 읍·면·동 주소로 먼저 찾음)"""
@@ -3445,12 +3481,34 @@ def _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=""):
             why += f"\n   {region}: " + ", ".join(facts)
         cands.append({"name": it["name"], "type": it.get("kind") or ("무장애 관광지 · 휠체어·유모차 편한 곳" if kind == "무장애" else "밤 산책"),
                       "address": hit.get("address"), "lat": hit["lat"], "lng": hit["lng"], "why": why, "region": region})
+    # [추가 2026-11-19] 밤산책: 출발지 근처 바닷가·야경 명소(탑동·용두암·용연 등)를 거리순으로 함께.
+    #   보고서 해변은 섬에서 유명한 곳이라 시내에서 부르면 멀게만 나왔음 → 가까운 해안 명소를 빠뜨리지 않도록.
+    if kind == "밤산책" and not any(w in want for w in ("시장", "쇼핑", "야시장")):
+        want_view = "야경" in want
+        want_sea = any(w in want for w in ("바다", "해변", "해수욕장", "바닷가", "해안"))
+        exist = [(c["lat"], c["lng"]) for c in cands]
+        for d, nm, la, ln, region, view, sea in _coast_near(c_lat, c_lng, R):
+            if want_view and not view:
+                continue
+            if want_sea and not sea:
+                continue
+            if any(haversine_distance(la, ln, a, b) < 500 for a, b in exist):
+                continue
+            facts = tourism_data.region_facts(region)[:2] if region else []
+            why = "밤에 걷기 좋은 가까운 바닷가·야경 명소"
+            if facts:
+                why += f"\n   {region}: " + ", ".join(facts)
+            cands.append({"name": nm, "type": ("밤바다·야경 명소" if view else "밤 바닷가 산책"),
+                          "address": None, "lat": la, "lng": ln, "why": why, "region": region})
+            exist.append((la, ln))
+        cands.sort(key=lambda c: haversine_distance(c_lat, c_lng, c["lat"], c["lng"]))
+        cands = cands[:max(1, min(int(k or 4), 8))]
     if not cands:
         return [], f"출발지에서 {R / 1000:.0f}km 안에는 보고서에 나온 {'밤 산책' if kind == '밤산책' else '무장애(휠체어·유모차로 다니기 편한)'} 장소가 없어요."
     if kind == "밤산책":
-        note = ("저녁 6~9시에 관광객이 실제로 많이 도착한 곳(내비 도착 순위)이에요. "
-                "어떤 길로 갈지(빠른 길·밝은 길·바닷가 길 등)는 선택지를 모두 보여 주고 사용자가 고르게 하세요. "
-                f"(출처: {spec.get('source')})")
+        note = ("가까운 바닷가·야경 명소를 거리순으로 먼저, 그 밖에는 저녁 6~9시에 관광객이 실제로 많이 도착한 곳"
+                "(내비 도착 순위)으로 골랐어요. 어떤 길로 갈지(빠른 길·밝은 길·바닷가 길 등)는 선택지를 모두 보여 주고 "
+                f"사용자가 고르게 하세요. (출처: 제주 주요 해안·야경 명소 + {spec.get('source')})")
     else:
         s = tourism_data.fact("survey_2025")
         note = ("휠체어·유모차로 다니기 편한 곳으로 알려진 관광지예요. 길 자체의 턱·계단 정보는 없어서 현장 확인이 필요해요. "
@@ -3545,6 +3603,20 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
             for p in seen:
                 cands.append({"name": p["name"], "type": p.get("category"), "address": p.get("address"),
                               "lat": p["lat"], "lng": p["lng"], **({"detour_m": int(_detour(p) * 1.3)} if exy2 else {})})
+            # [추가 2026-11-19] 바다: 출발지 근처 해안 명소(탑동·용두암·용연 등)를 함께.
+            #   카카오 '해수욕장/해변' 검색만으로는 분류가 '관광명소'인 탑동·용두암을 걸러내서
+            #   시내 바로 앞 바다를 빼놓고 섬 반대편 해수욕장만 나왔음.
+            if kind == "바다" and not exy2:
+                exist = [(c["lat"], c["lng"]) for c in cands]
+                for d, nm, la, ln, region, view, sea in _coast_near(c_lat, c_lng, rad):
+                    if not sea:
+                        continue
+                    if any(haversine_distance(la, ln, a, b) < 300 for a, b in exist):
+                        continue
+                    cands.append({"name": nm, "type": "바닷가 명소", "address": None, "lat": la, "lng": ln})
+                    exist.append((la, ln))
+                cands.sort(key=lambda c: haversine_distance(c_lat, c_lng, c["lat"], c["lng"]))
+                cands = cands[:max(1, min(int(k or 4), 8))]
             if exy2 and cands:      # 가는 길 순서대로 (출발지에서 가까운 것부터)
                 cands.sort(key=lambda c: haversine_distance(s_info["lat"], s_info["lng"], c["lat"], c["lng"]))
             if not cands:
