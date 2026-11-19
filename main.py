@@ -3629,11 +3629,11 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                                                               "상황실", "샤워", "화장실", "탈의", "안내소", "센터")): continue
                 if exact and exact not in cat and not (exact in (p.get("name") or "") and "관광,명소" in cat): continue
                 if kind != "바다" and any(w in cat for w in ("음식점", "카페", "편의점", "주차장", "부동산", "숙박", "학원", "병원", "약국")): continue
-                # [추가 2026-11-19] 관광지: '오름유통(정육점)'처럼 이름만 걸린 가게·동네 어린이공원은 관광지가 아님
-                if kind == "관광지":
-                    _nm = p.get("name") or ""
-                    if any(w in _nm for w in ("유통", "정육", "상회", "마트", "공인중개", "부동산", "대리점")): continue
-                    if ("어린이공원" in _nm) or ("근린공원" in cat) or ("생활,편의" in cat) or ("가정,생활" in cat): continue
+                # [추가 2026-11-19] 관광지: '노무법인오름(노무사)'·'오름유통(정육점)'처럼 이름만 걸린 가게,
+                #   동네 하천·샘터·광장·어린이공원은 관광지가 아님 → 카카오 분류가 '관광,명소'·'문화,예술'인 것만 받음
+                if kind == "관광지" and not exact:
+                    if not any(w in cat for w in ("관광,명소", "문화,예술")): continue
+                    if any(w in cat for w in ("광장", "하천", "샘터", "약수터", "근린공원", "어린이공원")): continue
                 if exy2 and _detour(p) > 900: continue
                 if any(haversine_distance(p["lat"], p["lng"], q["lat"], q["lng"]) < 300 for q in seen): continue
                 seen.append(p)
