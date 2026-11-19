@@ -3317,10 +3317,23 @@ ATTRACTION_SPOTS = [
 ]
 
 
-def _attr_near(c_lat, c_lng, R):
-    """내장한 주요 관광지 중 반경 R 안을 가까운 순으로. (d, name, lat, lng, region)"""
+# [추가 2026-11-19] '공원' 요청 때 쓸 제주 주요 공원 좌표.
+#   왜: 카카오 '공원' 검색이 가까운 순 45곳이라, 시청 주변은 '32호어린이공원' 같은 번호 붙은 놀이터로 다 채워졌음.
+PARK_SPOTS = [
+    ("신산공원",        33.50593, 126.53298, "일도2동"),
+    ("사라봉공원",       33.51774, 126.54491, "건입동"),
+    ("삼무공원",        33.49182, 126.49173, "연동"),
+    ("한라수목원",       33.46993, 126.49324, "연동"),
+    ("탑동광장",        33.51804, 126.52653, "건입동"),
+    ("걸매생태공원",      33.24999, 126.55515, "서홍동"),
+    ("칠십리시공원",      33.24709, 126.55326, "천지동"),
+]
+
+
+def _attr_near(c_lat, c_lng, R, spots=None):
+    """내장한 주요 관광지(또는 spots) 중 반경 R 안을 가까운 순으로. (d, name, lat, lng, region)"""
     out = []
-    for nm, la, ln, region in ATTRACTION_SPOTS:
+    for nm, la, ln, region in (spots or ATTRACTION_SPOTS):
         d = haversine_distance(c_lat, c_lng, la, ln)
         if d <= R:
             out.append((d, nm, la, ln, region))
@@ -3543,6 +3556,7 @@ def _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=""):
                       "address": hit.get("address"), "lat": hit["lat"], "lng": hit["lng"], "why": why, "region": region})
     # [추가 2026-11-19] 밤산책: 출발지 근처 바닷가·야경 명소(탑동·용두암·용연 등)를 거리순으로 함께.
     #   보고서 해변은 섬에서 유명한 곳이라 시내에서 부르면 멀게만 나왔음 → 가까운 해안 명소를 빠뜨리지 않도록.
+    coast_added = False
     if kind == "밤산책" and not any(w in want for w in ("시장", "쇼핑", "야시장")):
         want_view = "야경" in want
         want_sea = any(w in want for w in ("바다", "해변", "해수욕장", "바닷가", "해안"))
@@ -3559,16 +3573,23 @@ def _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=""):
             if facts:
                 why += f"\n   {region}: " + ", ".join(facts)
             cands.append({"name": nm, "type": ("밤바다·야경 명소" if view else "밤 바닷가 산책"),
-                          "address": None, "lat": la, "lng": ln, "why": why, "region": region})
+                          "address": None, "lat": la, "lng": ln, "why": why, "region": region, "_coast": True})
             exist.append((la, ln))
         cands.sort(key=lambda c: haversine_distance(c_lat, c_lng, c["lat"], c["lng"]))
         cands = cands[:max(1, min(int(k or 4), 8))]
+        coast_added = any(c.get("_coast") for c in cands)
+        for c in cands:
+            c.pop("_coast", None)
     if not cands:
         return [], f"출발지에서 {R / 1000:.0f}km 안에는 보고서에 나온 {'밤 산책' if kind == '밤산책' else '무장애(휠체어·유모차로 다니기 편한)'} 장소가 없어요."
-    if kind == "밤산책":
+    if kind == "밤산책" and coast_added:
         note = ("가까운 바닷가·야경 명소를 거리순으로 먼저, 그 밖에는 저녁 6~9시에 관광객이 실제로 많이 도착한 곳"
                 "(내비 도착 순위)으로 골랐어요. 어떤 길로 갈지(빠른 길·밝은 길·바닷가 길 등)는 선택지를 모두 보여 주고 "
                 f"사용자가 고르게 하세요. (출처: 제주 주요 해안·야경 명소 + {spec.get('source')})")
+    elif kind == "밤산책":
+        note = ("저녁 6~9시에 관광객이 실제로 많이 도착한 곳(내비 도착 순위)이에요. "
+                "어떤 길로 갈지(빠른 길·밝은 길·바닷가 길 등)는 선택지를 모두 보여 주고 사용자가 고르게 하세요. "
+                f"(출처: {spec.get('source')})")
     else:
         s = tourism_data.fact("survey_2025")
         note = ("휠체어·유모차로 다니기 편한 곳으로 알려진 관광지예요. 길 자체의 턱·계단 정보는 없어서 현장 확인이 필요해요. "
@@ -3577,6 +3598,11 @@ def _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=""):
                 + (f"제주 관광객 {s['with_vulnerable_companion_pct']:g}%가 유아·고령자·장애인과 함께 여행해요(2025 방문관광객 실태조사). "
                    if s.get("with_vulnerable_companion_pct") else "")
                 + f"(출처: {spec.get('source')})")
+        # [추가 2026-11-19] 보고서의 무장애 관광지 10곳은 모두 시내 밖이라, 시내에서 부르면 버스 1시간 넘는 곳만 나옴.
+        #   확인 안 된 '가까운 무장애 장소'를 지어내면 휠체어 이용자를 잘못 안내할 수 있어서 넣지 않고, 솔직하게 알려 줌.
+        if all(haversine_distance(s_info["lat"], s_info["lng"], c["lat"], c["lng"]) > SUGGEST_WALK_M for c in cands):
+            note += (" 참고: 보고서에 나온 무장애 관광지는 모두 시내에서 먼 곳이라 버스(저상버스 안내 가능)로 가야 해요. "
+                     "출발지 근처를 걷고 싶다면, 오르막이 가장 적은 '평지 길' 산책 코스를 만들 수 있다고 함께 알려 주세요.")
     return cands, note
 
 
@@ -3603,6 +3629,17 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
         for nm_, info_ in ((f"출발지 '{start}'", s_info), (f"'{area}' 지역", c_info if area_q else None)):
             if info_ and (info_.get("out_of_jeju") or not is_in_jeju(info_["lat"], info_["lng"])):
                 return {"success": False, "error": f"{nm_}이(가) 제주 밖으로 찾아졌어요. 제주 안의 장소를 알려 주세요."}
+        # [추가 2026-11-19] 중국어로 원하는 것을 말하면(예: 咖啡) 한국어 종류로 바꿔서 찾음
+        #   (예전엔 '咖啡'를 그대로 카카오에 넣어서 '찾지 못했어요'가 나왔음)
+        if want and not re.search(r"[가-힣]", str(want)):
+            _ws = zh_simplified(str(want).strip())
+            _zh = {**SEARCH_KIND_KO, "海边": "바다", "大海": "바다", "海滩": "바다", "海": "바다",
+                   "夜景": "야경", "夜市": "야시장", "散步": "밤 산책", "轮椅": "무장애", "无障碍": "무장애",
+                   "景点": "관광지", "公园": "공원"}
+            for _k in sorted(_zh, key=len, reverse=True):
+                if _k in _ws:
+                    want = _zh[_k]
+                    break
         kind = _want_kind(want)
         c_lat, c_lng = c_info["lat"], c_info["lng"]
         cands, note = [], None
@@ -3655,6 +3692,9 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                                                               "항만", "터미널", "선착장", "여객", "물류", "공사",
                                                               "상황실", "샤워", "화장실", "탈의", "안내소", "센터")): continue
                 if exact and exact not in cat and not (exact in (p.get("name") or "") and "관광,명소" in cat): continue
+                # [추가 2026-11-19] '공원'을 찾을 때 번호 붙은 동네 놀이터(32호어린이공원 등)는 빼기 (어린이·놀이터를 직접 말한 경우만 남김)
+                if exact == "공원" and not any(w in str(want) for w in ("어린이", "놀이터")) \
+                        and ("어린이공원" in (p.get("name") or "") or re.search(r"제?\d+호", p.get("name") or "")): continue
                 if kind != "바다" and any(w in cat for w in ("음식점", "카페", "편의점", "주차장", "부동산", "숙박", "학원", "병원", "약국")): continue
                 # [추가 2026-11-19] 관광지: '노무법인오름(노무사)'·'오름유통(정육점)'처럼 이름만 걸린 가게,
                 #   동네 하천·샘터·광장·어린이공원은 관광지가 아님 → 카카오 분류가 '관광,명소'·'문화,예술'인 것만 받음
@@ -3685,12 +3725,12 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
             # [추가 2026-11-19] 관광지: 제주 주요 관광지(삼성혈·박물관·목관아 등)를 가까운 순으로 '먼저' 세우고,
             #   남는 자리는 카카오 관광명소로 채움. (카카오만 쓰면 동네 유적·올레코스가 유명 명소를 거리로 눌러서
             #   삼성혈·박물관이 빠졌음. 반경 안에 내장 명소가 없으면 자연히 카카오 결과만 나옴)
-            if kind == "관광지" and not exy2 and not exact:
+            if kind == "관광지" and not exy2 and (not exact or (exact == "공원" and not any(w in str(want) for w in ("어린이", "놀이터")))):
                 picked, exist = [], []
-                for d, nm, la, ln, region in _attr_near(c_lat, c_lng, rad):
+                for d, nm, la, ln, region in _attr_near(c_lat, c_lng, rad, spots=(PARK_SPOTS if exact == "공원" else None)):
                     if any(haversine_distance(la, ln, a, b) < 300 for a, b in exist):
                         continue
-                    picked.append({"name": nm, "type": "관광지", "address": None, "lat": la, "lng": ln})
+                    picked.append({"name": nm, "type": ("공원" if exact == "공원" else "관광지"), "address": None, "lat": la, "lng": ln})
                     exist.append((la, ln))
                 for c in sorted(cands, key=lambda c: haversine_distance(c_lat, c_lng, c["lat"], c["lng"])):
                     if any(haversine_distance(c["lat"], c["lng"], a, b) < 300 for a, b in exist):
@@ -3781,7 +3821,9 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         e_info = {"name": end, "lat": exy[0], "lng": exy[1]} if exy else (e_found or search_kakao_place(end))
         if not e_info:
             return {"success": False, "error": f"도착지 '{end}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
-    outside = [f"{label} '{info['name']}'" for label, info in (("출발지", s_info), ("도착지", e_info)) if info.get("out_of_jeju")]
+    # [수정 2026-11-19] 사용자가 말한 이름으로 알려 줌 ('강남역' → 예전엔 찾은 가게 '제주은희네해장국 강남역점'으로 나왔음)
+    outside = [f"{label} '{inp}'" for label, info, inp in (("출발지", s_info, start), ("도착지", e_info, end or e_info.get("name")))
+               if info.get("out_of_jeju")]
     if outside:
         return {"success": False, "error": f"{', '.join(outside)}이(가) 제주 밖에 있습니다. 안심제주는 제주 지역 안의 보행 경로만 지원합니다."}
     if not is_loop and haversine_distance(s_info['lat'], s_info['lng'], e_info['lat'], e_info['lng']) < 30.0:
