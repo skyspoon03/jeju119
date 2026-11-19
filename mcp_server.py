@@ -32,7 +32,14 @@ ROUTE_REPLY_GUIDE = (
     "'들렀다 가기 제안'이 있으면 \"○○이 △m 떨어져 있는데 들르면 □분 더 걸려요. 들렀다 갈까요?\"라고 묻고, 좋다고 하면 그 xy·이름을 stops_xy·stops_name 에 넣어 다시 부르세요.\n")
 BUS_REPLY_GUIDE = (
     "\n💬 답하는 법: 탈 정류장까지 걷는 시간 → 몇 번 버스(어느 방향) → 몇 정류장 뒤 어디서 내리는지 → 목적지까지 걷는 길, "
-    "배차간격·첫차·막차를 짧게 전하세요. 버스 타는 시간은 어림값이니 실제 도착 시간은 버스 앱으로 확인하라고 덧붙이세요.\n")
+    "배차간격·첫차·막차를 짧게 전하세요. 버스 타는 시간은 어림값이니 실제 도착 시간은 버스 앱으로 확인하라고 덧붙이세요. "
+    "'전체 경로 지도' 링크가 있으면 그 링크 하나를 꼭 함께 주세요 (타는 곳·내리는 곳·걷는 길이 한 화면에 나와요). "
+    "구간별 걷는 길 지도는 사용자가 그 구간을 자세히 보고 싶어 할 때만 주세요.\n")
+
+
+def _bus_map_line(res):
+    """[추가 2026-11-19] 걷기 + 버스 + 걷기를 한 화면에 보여 주는 지도 링크 한 줄"""
+    return f"🗺️ 전체 경로 지도(타는 곳·내리는 곳·걷는 길을 한 화면에): {res['map_url']}\n\n" if res.get("map_url") else "\n"
 SUGGEST_REPLY_GUIDE = (
     "\n\n💬 답하는 법: 후보 2~4곳을 한 줄씩(이름, 왜 골랐는지, 가는 방법) 보여 주고 \"어디로 갈까요?\"라고 한 번만 물으세요. "
     "사용자가 '아무 데나', '가까운 데'라고 했으면 묻지 말고 1번으로 진행하세요. "
@@ -408,7 +415,8 @@ def _bus_transfer_text(res, walk_line, took):
     xfer = (f"🔁 ③ 같은 정류장에서 {l2['route_no']}번으로 갈아타기\n" if xw < 30 else
             f"🔁 ③ '{l2['board_stop']['name']}' 정류장까지 약 {xw}m 걸어가서 {l2['route_no']}번으로 갈아타기 (길 건너편일 수 있어요)\n")
     out = (f"🚌 {res['start']} → {res['end']} 버스 갈아타기 안내 (한 번에 가는 버스가 없어서 한 번 갈아타요)\n"
-           f"⏰ 전체 약 {bt['total_min_est']}분 예상 (기다리는 시간·갈아타기 포함, 어림값){took}\n\n"
+           f"⏰ 전체 약 {bt['total_min_est']}분 예상 (기다리는 시간·갈아타기 포함, 어림값){took}\n"
+           + _bus_map_line(res)
            + walk_line("① 정류장까지", res.get("walk_to_stop")) + _bus_leg_line("②", l1) + arr_str + xfer
            + _bus_leg_line("④", l2) + walk_line("⑤ 내려서 목적지까지", res.get("walk_from_stop")))
     if res.get("other_options"):
@@ -450,7 +458,7 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
             line = (f"🚶 {label}: {w.get('from')} → {w.get('to')} 약 {w.get('distance_m', 0):,}m, {w.get('time_min')}분"
                     + (f" ({', '.join(extra)})" if extra else "") + "\n")
             if w.get("roads"): line += f"   지나는 길: {w['roads']}\n"
-            if w.get("map_url"): line += f"   🗺️ 지도: {w['map_url']}\n"
+            if w.get("map_url"): line += f"   🗺️ 이 걷는 구간만 보는 지도: {w['map_url']}\n"
             if w.get("error"): line += f"   (걷는 길 계산 실패: {w['error']} — 직선거리로 어림)\n"
             return line
 
@@ -497,7 +505,8 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
             f"{x['route_no']}번 약 {x['min']}분 뒤({x['stops_left']}정거장 전)" for x in soon) + "\n") if soon else (
             "   🕒 지금 이 정류장으로 오는 해당 버스 실시간 정보가 없어요 (운행 전·막차 이후일 수 있음)\n" if arr.get("ok") else "")
         out = (f"🚌 {res['start']} → {res['end']} 버스 + 걷기 안내 (걷는 구간: {res.get('purpose')})\n"
-               f"⏰ 전체 약 {b['total_min_est']}분 예상 (기다리는 시간 약 {10 if b.get('wait_min') is None else b['wait_min']}분 포함, 어림값){took}\n\n"
+               f"⏰ 전체 약 {b['total_min_est']}분 예상 (기다리는 시간 약 {10 if b.get('wait_min') is None else b['wait_min']}분 포함, 어림값){took}\n"
+               + _bus_map_line(res)
                + walk_line("① 정류장까지", res.get("walk_to_stop")) +
                f"🚍 ② {b['route_no']}번 {_bus_kind(b)}버스 ({_dir_text(b)}) — '{b['board_stop']['name']}'"
                + (f"({b['board_stop']['landmark']})" if b['board_stop'].get('landmark') else "") +

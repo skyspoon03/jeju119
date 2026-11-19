@@ -1097,7 +1097,9 @@ def search_place_candidates(query: str, limit: int = 4):
     # [추가 2026-11-19] '용담'처럼 동네 이름만 쳤으면 그 동네 중심을 첫 후보로 (가게 '스테이용담'보다 먼저)
     dc = _dong_center(query)
     if dc and not any(haversine_distance(dc["lat"], dc["lng"], c["lat"], c["lng"]) < 150 for c in out):
-        out.insert(0, {"name": f"{dc['name']} (동네 중심)", "address": "", "category": "행정동",
+        _town = re.sub(r"\s+", "", str(query or "")) in EUP_MYEON_CENTER
+        out.insert(0, {"name": (dc["name"] if _town else f"{dc['name']} (동네 중심)"), "address": dc.get("address") or "",
+                       "category": ("읍·면 중심" if _town else "행정동"),
                        "lat": dc["lat"], "lng": dc["lng"], "xy": f"{dc['lat']:.6f},{dc['lng']:.6f}",
                        "kind": None, "url": None})
     return out[:limit]
@@ -3129,6 +3131,15 @@ def _bus_transfer_brief(x):
             "total_min_est": int(round(x["cost"]))}
 
 
+def _bus_map_url(request, s_name, e_name):
+    """[추가 2026-11-19] 걷기 + 버스 + 걷기를 한 화면에 보여 주는 웹 지도 링크 (/map?mode=bus).
+    예전엔 걷는 구간마다 지도 링크가 따로 나가서, 채팅에서는 '내려서 걷는 길' 지도만 보이는 일이 있었음"""
+    if not s_name or not e_name or is_here_word(s_name):
+        return None
+    return (f"{PUBLIC_BASE_URL or str(request.base_url).rstrip('/')}/map?"
+            + urllib.parse.urlencode({"mode": "bus", "start": s_name, "end": e_name}))
+
+
 def _bus_transfer_result(request, s_info, e_info, xfers, purpose, t0):
     """[2026-10-30] 한 번 갈아타기 안내 결과"""
     best = xfers[0]
@@ -3144,6 +3155,7 @@ def _bus_transfer_result(request, s_info, e_info, xfers, purpose, t0):
     b = _bus_transfer_brief(best)
     b["legs"][0]["live"], b["legs"][1]["live"] = got[3], got[4]
     return {"success": True, "mode": "bus_transfer", "start": s_info["name"], "end": e_info["name"],
+            "map_url": _bus_map_url(request, s_info["name"], e_info["name"]),
             "direct_m": int(haversine_distance(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"])),
             "purpose": purpose or "빠른 길", "purpose_chosen": bool(purpose), "best": b,
             "walk_to_stop": got[0], "walk_from_stop": got[1], "arrivals": got[2],
@@ -3222,6 +3234,8 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
             lambda: _places_near_end(purpose, best["alight"], e_info),
             lambda: bus.arrivals(best["board"].get("id"))])
         return {"success": True, "mode": "bus", "start": s_info["name"], "end": e_info["name"],
+                # 버스 번호를 정해 준 경우는 웹 지도가 다른 버스를 고를 수 있어 전체 지도 링크를 주지 않음
+                "map_url": (None if route_no else _bus_map_url(request, s_info["name"], e_info["name"])),
                 # [2026-10-30] 출발지~목적지 직선거리: 가까우면 화면에서 '걸어가는 게 빠를 수 있어요' 안내
                 "direct_m": int(haversine_distance(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"])),
                 "places_near_end": legs[3],
@@ -3369,8 +3383,19 @@ def _resolve_area(q):
 #   (주소 검색만 써서 search_kakao_place 와 서로 부르는 무한 반복을 피함)
 DONG_STEMS = ("용담", "노형", "연동", "아라", "오라", "외도", "도남", "이도", "일도", "삼도", "건입", "봉개", "화북")
 
+# [추가 2026-11-19] '애월'처럼 읍·면 이름만 쳤을 때는 읍내 중심(읍·면사무소)으로.
+#   ('애월'이 올레길 16코스 시작점(안쪽 수산리)으로 잡혀서, 공항→애월 버스가 엉뚱한 동네로 안내됐음)
+EUP_MYEON_CENTER = {"애월": "애월읍사무소", "한림": "한림읍사무소", "구좌": "구좌읍사무소", "조천": "조천읍사무소",
+                    "한경": "한경면사무소", "표선": "표선면사무소", "남원": "남원읍사무소", "안덕": "안덕면사무소", "대정": "대정읍사무소"}
+
 def _dong_center(query):
     q = re.sub(r"\s+", "", str(query or ""))
+    if q in EUP_MYEON_CENTER:
+        try:
+            hit, _outside = _kakao_keyword_lookup(EUP_MYEON_CENTER[q])
+        except Exception:
+            hit = None
+        return hit if (hit and is_in_jeju(hit["lat"], hit["lng"])) else None
     if q not in DONG_STEMS:
         return None
     for t in (q + "동", q + "1동", q + "2동"):
