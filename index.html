@@ -207,7 +207,8 @@
   #mapWrap { flex: 1; height: 100%; position: relative; }
   #map { width: 100%; height: 100%; position: relative; z-index: 0; }   /* 지도 위 표시가 소개 카드를 덮지 않게 */
   .kpop { position: relative; bottom: 18px; background: var(--paper); border-radius: 10px; padding: 10px 28px 10px 12px; font-size: 13px;
-          line-height: 1.5; box-shadow: 0 4px 14px rgba(35,41,46,.22); max-width: 260px; white-space: normal; }
+          line-height: 1.5; box-shadow: 0 4px 14px rgba(35,41,46,.22); max-width: 260px; white-space: normal;
+          width: -webkit-max-content; width: max-content; }   /* [2026-11-19] 지도를 움직인 뒤 누르면 안내창이 한 글자 폭으로 찌그러지던 것 막음 */
   .kpop::after { content: ''; position: absolute; left: 50%; bottom: -7px; margin-left: -7px; border: 7px solid transparent; border-bottom: 0; border-top-color: var(--paper); }
   .kpop .x { position: absolute; top: 5px; right: 8px; cursor: pointer; color: var(--faint); font-size: 14px; }
   .kpop small { color: var(--sub); }
@@ -884,7 +885,7 @@
         <button type="button" class="sv">☆ ${L('저장', '保存')}</button>
       </div>
       ${items.length > 1 ? `<div class="pc-more">${L('이 근처 다른 곳', '附近其他地点')}<br>${items.map((q, i) => i === idx ? '' : `<button type="button" data-i="${i}">${esc(q.name)}</button>`).join('')}</div>` : ''}
-      <div class="pc-src">${L('출처: 카카오 장소 검색 · 영업 여부는 가기 전에 확인해 주세요', '来源：Kakao 地点搜索 · 去之前请确认是否营业')}</div>`;
+      <div class="pc-src">${p.kind === '버스정류장' ? L('출처: 제주 버스 정류장 자료', '来源：济州公交站数据') : L('출처: 카카오 장소 검색 · 영업 여부는 가기 전에 확인해 주세요', '来源：Kakao 地点搜索 · 去之前请确认是否营业')}</div>`;
     el.querySelector('.pc-x').onclick = closePlaceCard;
     el.querySelector('.go').onclick = () => { closePlaceCard(); routeTo(p, null); };
     el.querySelector('.from').onclick = () => {
@@ -2015,7 +2016,9 @@
         L(`${esc(o.route_no)}번 버스 (실제 버스 길이 아니라 타는 곳과 내리는 곳을 이은 선)`, `${esc(o.route_no)}路（示意线，不是实际行驶路线）`)));
       pts.push([b.lat, b.lng], [a.lat, a.lng]);
     });
-    fitRoute(pts);
+    // [2026-11-19] 타는 곳·내리는 곳 표시가 위쪽 단추('지도에 보일 것')나 아래 단추에 가려 못 누르던 것 → 위·아래 여백을 넉넉히
+    const nw = window.innerWidth < 760;
+    map.setBounds(boundsOf(pts), nw ? 84 : 96, nw ? 44 : 70, nw ? 64 : 70, nw ? 44 : 70);
     $('panelScroll').scrollTop = 0;
   }
   async function runBus(params, btn) {

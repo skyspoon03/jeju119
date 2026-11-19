@@ -1291,9 +1291,24 @@ def place_at(request: Request, lat: float = Query(...), lng: float = Query(...),
         out.append({"name": d.get("place_name"), "category": cat.split(">")[-1].strip() or None, "kind": _kind_path(cat),
                     "address": d.get("road_address_name") or d.get("address_name") or None, "phone": d.get("phone") or None,
                     "url": _place_link(d), "lat": plat, "lng": plng, "dist_m": int(dist), "_rank": dist + TAP_BEHIND.get(code, 0)})
+    # [2026-11-19] 지도 바탕의 버스 정류장 그림을 눌러도 정류장 이름이 나오게 (버스 안내용 정류장 자료에서 찾음.
+    #  정류장 자료의 좌표가 지도 그림과 10~20m 어긋날 수 있어 조금 넓게 찾고, 비슷한 거리면 정류장을 먼저 보여 줌)
+    try:
+        if bus.BUS.get("ready"):
+            for sid, dist in bus._near(lat, lng, max(r, 25))[:3]:
+                s = bus.BUS["stops"][sid]
+                m = re.search(r"\[(동|서|남|북)\]\s*$", s.get("name") or "")
+                base = re.sub(r"\s*\[(동|서|남|북)\]\s*$", "", s.get("name") or "").strip()
+                if not base: continue
+                lm = bus.stop_landmark(sid)
+                info = " · ".join(x for x in ((f"[{m.group(1)}] 쪽 정류장" if m else ""), (f"표시: {lm}" if lm else "")) if x)
+                out.append({"name": f"{base} 정류장", "category": "버스정류장", "kind": "버스정류장", "address": info or None, "phone": None,
+                            "url": None, "lat": float(s["lat"]), "lng": float(s["lng"]), "dist_m": int(dist), "_rank": dist - 5})
+    except Exception:
+        pass
     out.sort(key=lambda x: x.pop("_rank"))
     return {"success": True, "radius_m": r, "count": len(out), "items": out[:8],
-            "source": "카카오 장소 검색 (저장하지 않음)"}
+            "source": "카카오 장소 검색 (저장하지 않음) · 버스 정류장은 제주 버스 정류장 자료"}
 
 @app.get("/api/search")
 def place_search(request: Request, q: str = Query(""), near: str = Query(None), near_xy: str = Query(None), what: str = Query(None),
