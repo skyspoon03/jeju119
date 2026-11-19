@@ -3692,9 +3692,6 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                                                               "항만", "터미널", "선착장", "여객", "물류", "공사",
                                                               "상황실", "샤워", "화장실", "탈의", "안내소", "센터")): continue
                 if exact and exact not in cat and not (exact in (p.get("name") or "") and "관광,명소" in cat): continue
-                # [추가 2026-11-19] '공원'을 찾을 때 번호 붙은 동네 놀이터(32호어린이공원 등)는 빼기 (어린이·놀이터를 직접 말한 경우만 남김)
-                if exact == "공원" and not any(w in str(want) for w in ("어린이", "놀이터")) \
-                        and ("어린이공원" in (p.get("name") or "") or re.search(r"제?\d+호", p.get("name") or "")): continue
                 if kind != "바다" and any(w in cat for w in ("음식점", "카페", "편의점", "주차장", "부동산", "숙박", "학원", "병원", "약국")): continue
                 # [추가 2026-11-19] 관광지: '노무법인오름(노무사)'·'오름유통(정육점)'처럼 이름만 걸린 가게,
                 #   동네 하천·샘터·광장·어린이공원은 관광지가 아님 → 카카오 분류가 '관광,명소'·'문화,예술'인 것만 받음
@@ -3727,7 +3724,9 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
             #   삼성혈·박물관이 빠졌음. 반경 안에 내장 명소가 없으면 자연히 카카오 결과만 나옴)
             if kind == "관광지" and not exy2 and (not exact or (exact == "공원" and not any(w in str(want) for w in ("어린이", "놀이터")))):
                 picked, exist = [], []
-                for d, nm, la, ln, region in _attr_near(c_lat, c_lng, rad, spots=(PARK_SPOTS if exact == "공원" else None)):
+                # 공원은 큰 공원 2곳 + 가까운 동네(어린이)공원을 섞어서 (아이와 산책하다 들르기도 하니 놀이터도 남김)
+                _cur = _attr_near(c_lat, c_lng, rad, spots=(PARK_SPOTS if exact == "공원" else None))
+                for d, nm, la, ln, region in (_cur[:2] if exact == "공원" else _cur):
                     if any(haversine_distance(la, ln, a, b) < 300 for a, b in exist):
                         continue
                     picked.append({"name": nm, "type": ("공원" if exact == "공원" else "관광지"), "address": None, "lat": la, "lng": ln})
@@ -3738,6 +3737,8 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                     picked.append(c)
                     exist.append((c["lat"], c["lng"]))
                 cands = picked[:max(1, min(int(k or 4), 8))]
+                if exact == "공원":       # 섞은 뒤엔 가까운 순으로
+                    cands.sort(key=lambda c: haversine_distance(c_lat, c_lng, c["lat"], c["lng"]))
             if exy2 and cands:      # 가는 길 순서대로 (출발지에서 가까운 것부터)
                 cands.sort(key=lambda c: haversine_distance(s_info["lat"], s_info["lng"], c["lat"], c["lng"]))
             if not cands:
