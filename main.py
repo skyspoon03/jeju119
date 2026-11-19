@@ -3132,30 +3132,40 @@ def _poly_len(pts):
     return sum(haversine_distance(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]) for i in range(len(pts) - 1))
 
 
-def _tmap_car_path(pts, why=None):
-    """pts = [(위도, 경도), …] 를 차례로 지나는 찻길 (티맵 자동차 길찾기, 경유지는 5곳까지). 못 받으면 None
-    why: 못 받은 까닭을 적어 둘 목록 (키 같은 비밀은 넣지 않음) — 왜 정류장을 이은 선으로 그렸는지 확인하려고"""
+def _pt_seg_m(p, a, b):
+    """점 p 에서 선분 a-b 까지 거리(m). 좌표는 (위도, 경도)"""
+    ky, kx = 111195.0, 111195.0 * math.cos(math.radians(p[0]))
+    ax, ay, bx, by = (a[1] - p[1]) * kx, (a[0] - p[0]) * ky, (b[1] - p[1]) * kx, (b[0] - p[0]) * ky
+    dx, dy = bx - ax, by - ay
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 <= 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / L2))
+    return math.hypot(ax + t * dx, ay + t * dy)
+
+
+def _far_from_line(pts, poly):
+    """정류장들 가운데 선에서 가장 멀리 떨어진 거리(m)"""
+    return max(min(_pt_seg_m(p, poly[i], poly[i + 1]) for i in range(len(poly) - 1)) for p in pts)
+
+
+def _tmap_car_once(pts, via, option, why):
+    """티맵 자동차 길찾기 한 번. → 선 좌표 또는 None (까닭은 why 에 적음. 키 같은 비밀은 넣지 않음)"""
+    tag = f"[옵션 {option}, 경유 {len(via)}곳] "
     def no(msg):
-        if why is not None: why.append(msg)
+        if why is not None: why.append(tag + msg)
         return None
-    if not TMAP_API_KEY: return no("티맵 키 없음")
-    if len(pts) < 2: return no("정류장 부족")
     if not _tmap_quota_ok(): return no("오늘 티맵 한도 다 씀")
-    via = list(pts[1:-1])
-    if len(via) > 5:
-        via = [via[int(round(i * (len(via) - 1) / 4.0))] for i in range(5)]
     # 티맵 '자동차 경로안내' 문서 기준: POST /tmap/routes?version=1, 본문은 JSON, passList 는 "경도,위도_경도,위도"(5곳까지)
     payload = {"startX": round(pts[0][1], 6), "startY": round(pts[0][0], 6), "endX": round(pts[-1][1], 6), "endY": round(pts[-1][0], 6),
-               "reqCoordType": "WGS84GEO", "resCoordType": "WGS84GEO", "searchOption": "0", "trafficInfo": "N", "totalValue": 1}
+               "reqCoordType": "WGS84GEO", "resCoordType": "WGS84GEO", "searchOption": str(option), "trafficInfo": "N", "totalValue": 1}
     if via: payload["passList"] = "_".join(f"{p[1]:.6f},{p[0]:.6f}" for p in via)
     url = "https://apis.openapi.sk.com/tmap/routes?version=1"
     try:
         with _TMAP_SLOTS:
             rr = _HTTP.post(url, headers={"appKey": TMAP_API_KEY, "Content-Type": "application/json", "Accept": "application/json"},
-                            json=payload, timeout=4)
+                            json=payload, timeout=3.5)
             if rr.status_code in (400, 415):      # 본문 형식을 못 읽었다고 하면, 걷는 길 찾기와 같은 방식(form)으로 한 번 더
                 rr = _HTTP.post(url, headers={"appKey": TMAP_API_KEY, "Content-Type": "application/x-www-form-urlencoded"},
-                                data={k: str(v) for k, v in payload.items()}, timeout=4)
+                                data={k: str(v) for k, v in payload.items()}, timeout=3.5)
         if rr.status_code != 200:
             print(f"⚠️ [버스 길] 티맵 자동차 길찾기 응답 {rr.status_code} → 정류장을 이은 선으로 그려요")
             try:
@@ -3164,29 +3174,64 @@ def _tmap_car_path(pts, why=None):
             except Exception: em = ""
             return no(f"티맵 응답 {rr.status_code}" + (f" ({em})" if em else ""))
         res = rr.json()
-        poly, kinds = [], set()
-        for f in (res.get("features") or []) if isinstance(res, dict) else []:
+        feats = (res.get("features") or []) if isinstance(res, dict) else []
+        try: total = float(((feats[0].get("properties") or {}).get("totalDistance")) or 0) if feats else 0.0
+        except Exception: total = 0.0
+        # 선 조각을 차례로 이음. 같은 조각이 두 번 들어 있으면 한 번만 쓰고, 티맵이 알려 준 전체 거리만큼 이으면 멈춤
+        #  (실제로 받아 보니 선 길이가 전체 거리의 딱 두 배로 나와서, 조각이 겹쳐 들어오는 것으로 보고 막음)
+        poly, seen, n_line, n_dup, acc = [], set(), 0, 0, 0.0
+        for f in feats:
             g = f.get("geometry") or {}
-            kinds.add(str(g.get("type")))
             if g.get("type") != "LineString": continue
-            for c in g.get("coordinates") or []:
-                pt = [round(float(c[1]), 5), round(float(c[0]), 5)]
+            cs = [[round(float(c[1]), 5), round(float(c[0]), 5)] for c in (g.get("coordinates") or [])]
+            if len(cs) < 2: continue
+            n_line += 1
+            sig = (tuple(cs[0]), tuple(cs[-1]), len(cs))
+            if sig in seen: n_dup += 1; continue
+            seen.add(sig)
+            if total > 0 and acc >= total * 1.03: n_dup += 1; continue
+            # 이어지는 조각은 앞 조각이 끝난 곳에서 시작함. 멀리 떨어진 데서 다시 시작하는 조각(처음부터 한 번 더 들어온 것)은 뺌
+            if poly and haversine_distance(poly[-1][0], poly[-1][1], cs[0][0], cs[0][1]) > 80: n_dup += 1; continue
+            acc += _poly_len(cs)
+            for pt in cs:
                 if not poly or poly[-1] != pt: poly.append(pt)
         if len(poly) < 2:
             keys = ",".join(sorted(res.keys())[:5]) if isinstance(res, dict) else type(res).__name__
-            return no(f"길 좌표 없음 (받은 항목: {keys}; 모양: {','.join(sorted(kinds)) or '없음'})")
-        # 엉뚱하게 돌아가는 길(유턴·먼 우회)이면 쓰지 않음: 정류장을 곧게 이은 길이의 0.8~1.5배 안, 양 끝이 정류장 근처
+            return no(f"길 좌표 없음 (받은 항목: {keys})")
+        info = f"선 조각 {n_line}개(겹침 {n_dup}개 뺌), 티맵 거리 {int(total)}m"
+        # 엉뚱하게 돌아가는 길(유턴·먼 우회)이면 쓰지 않음: 정류장을 곧게 이은 길이의 0.8~1.5배 안, 양 끝과 모든 정류장이 선 근처
         base, got = _poly_len(pts), _poly_len(poly)
-        if not (0.8 * base - 100 <= got <= 1.5 * base + 300): return no(f"길이가 안 맞음 (정류장 {int(base)}m, 찻길 {int(got)}m)")
+        if not (0.8 * base - 100 <= got <= 1.5 * base + 300): return no(f"길이가 안 맞음 (정류장 {int(base)}m, 찻길 {int(got)}m; {info})")
         d0 = haversine_distance(poly[0][0], poly[0][1], pts[0][0], pts[0][1])
         d1 = haversine_distance(poly[-1][0], poly[-1][1], pts[-1][0], pts[-1][1])
-        if d0 > 300 or d1 > 300: return no(f"끝점이 정류장에서 멂 ({int(d0)}m, {int(d1)}m)")
+        if d0 > 300 or d1 > 300: return no(f"끝점이 정류장에서 멂 ({int(d0)}m, {int(d1)}m; {info})")
+        far = _far_from_line(pts, poly)
+        if far > 250: return no(f"선이 정류장을 지나지 않음 (가장 먼 정류장 {int(far)}m; {info})")
         return poly
     except requests.exceptions.Timeout:
         return no("티맵 응답 시간 초과")
     except Exception as e:
         print(f"⚠️ [버스 길] 찻길을 받지 못해 정류장을 이은 선으로 그려요 ({type(e).__name__})")
         return no(f"오류 {type(e).__name__}")
+
+
+def _tmap_car_path(pts, why=None, max_tries=3):
+    """pts = [(위도, 경도), …] 정류장을 차례로 지나는 찻길 (티맵 자동차 길찾기, 경유지는 5곳까지). 못 받으면 None
+    why: 못 받은 까닭을 적어 둘 목록 — 왜 정류장을 이은 선으로 그렸는지 확인하려고"""
+    if not TMAP_API_KEY:
+        if why is not None: why.append("티맵 키 없음")
+        return None
+    if len(pts) < 2: return None
+    via = list(pts[1:-1])
+    if len(via) > 5:
+        via = [via[int(round(i * (len(via) - 1) / 4.0))] for i in range(5)]
+    # ① 정류장을 경유지로, 큰길 위주(추천) → ② 같은 경유지로 가장 짧은 길 → ③ 경유지 없이 가장 짧은 길(정류장을 다 지날 때만 씀)
+    tries = [(0, via), (10, via)] + ([(10, [])] if via else [])
+    for option, v in tries[:max_tries]:
+        got = _tmap_car_once(pts, v, option, why)
+        if got: return got
+        if why and any(k in why[-1] for k in ("한도", "응답 4", "응답 5", "시간 초과")): break      # 키·한도·서버 문제면 다시 불러도 같음
+    return None
 
 
 def _bus_ride_path(o):
@@ -3200,7 +3245,7 @@ def _bus_ride_path(o):
         cut = [round(i * hops / k) for i in range(k + 1)]
         chunks = [pts[cut[i]:cut[i + 1] + 1] for i in range(k)]
         why = []
-        got = _parallel([(lambda c=c: _tmap_car_path(c, why)) for c in chunks])
+        got = _parallel([(lambda c=c: _tmap_car_path(c, why, 3 if k == 1 else 2)) for c in chunks])   # 티맵 호출을 아끼려고 긴 노선은 두 번까지만
         coords = []
         for c, g in zip(chunks, got):
             for pt in (g or [[round(a, 5), round(b, 5)] for a, b in c]):
