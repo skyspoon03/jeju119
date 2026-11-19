@@ -1084,6 +1084,12 @@ def search_place_candidates(query: str, limit: int = 4):
     if not out and not looks_like_address:
         hit = _kakao_address_lookup(query)
         if hit: add(hit["name"], hit["name"], "주소", hit["lat"], hit["lng"])
+    # [추가 2026-11-19] '용담'처럼 동네 이름만 쳤으면 그 동네 중심을 첫 후보로 (가게 '스테이용담'보다 먼저)
+    dc = _dong_center(query)
+    if dc and not any(haversine_distance(dc["lat"], dc["lng"], c["lat"], c["lng"]) < 150 for c in out):
+        out.insert(0, {"name": f"{dc['name']} (동네 중심)", "address": "", "category": "행정동",
+                       "lat": dc["lat"], "lng": dc["lng"], "xy": f"{dc['lat']:.6f},{dc['lng']:.6f}",
+                       "kind": None, "url": None})
     return out[:limit]
 
 @app.get("/api/places")
@@ -1461,6 +1467,9 @@ def search_kakao_place(query: str):
             hit = bus.stop_from_foreign(query) or bus.stop_from_foreign(qs)
             if hit: return hit
             query = _ko_place_query(query)
+    # [추가 2026-11-19] '용담'처럼 동네 이름만 쳤으면 가게가 아니라 그 동네 중심으로
+    dc = _dong_center(query)
+    if dc: return dc
     looks_like_address = bool(ADDRESS_PATTERN.search(str(query)))
     if looks_like_address:
         hit = _kakao_address_lookup(query)
@@ -3329,6 +3338,24 @@ def _resolve_area(q):
             hit["name"] = t
             return hit
     return search_kakao_place(q if "제주" in q else f"제주 {q}")
+
+
+# [추가 2026-11-19] '용담'처럼 번호·접미사 없이 동네 이름만 쳤을 때, 가게('스테이용담')가 아니라
+#   그 행정동 중심을 쓰도록. 아는 제주시 동 이름일 때만 작동해서 '함덕'(해수욕장) 같은 건 안 건드림.
+#   (주소 검색만 써서 search_kakao_place 와 서로 부르는 무한 반복을 피함)
+DONG_STEMS = ("용담", "노형", "연동", "아라", "오라", "외도", "도남", "이도", "일도", "삼도", "건입", "봉개", "화북")
+
+def _dong_center(query):
+    q = re.sub(r"\s+", "", str(query or ""))
+    if q not in DONG_STEMS:
+        return None
+    for t in (q + "동", q + "1동", q + "2동"):
+        hit = _kakao_address_lookup(t)
+        if hit and is_in_jeju(hit["lat"], hit["lng"]):
+            hit = dict(hit)
+            hit["name"] = f"{q}동"
+            return hit
+    return None
 
 
 def _want_kind(want):
