@@ -3744,10 +3744,20 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         if run_req.get("target_m") is None and loop_minutes:      # '40분 러닝' → 천천히 달리는 속도로 거리 계산
             run_req["target_m"] = max(RUN_MIN_M, min(RUN_MAX_M, float(loop_minutes) / RUN_PACE_MIN_PER_KM * 1000.0))
         loop_minutes = None                # 러닝 코스는 '산책 한 바퀴'가 아니라 왕복·편도 코스로 만듦
-    # [추가 2026-11-19] 도착지가 있고 '산책' 신호(산책이라는 말 또는 산책 시간)가 오면 → 둘러 가는 산책 코스
-    has_dest = bool(exy) or (bool(end) and end.strip() != start.strip())
-    stroll_sig = (not run_req) and has_dest and (loop_minutes is not None or any(w in str(purpose or "") for w in STROLL_WORDS))
-    need_end = bool(end) and not exy and end.strip() != start.strip() and (loop_minutes is None or stroll_sig)
+    # [추가 2026-11-19] '산책' 요청 + 방향(장소): 그 장소를 '들러서' 출발지로 돌아오는 한 바퀴 산책으로 바꿈.
+    #   (최단 직진이 아니라 원하는 방향으로 갔다 돌아오는 코스. 옷가게·카페 등 테마도 함께 적용.
+    #    새 라우팅을 짜지 않고, 이미 검증된 '들를 곳 한 바퀴 산책' 기능을 그대로 재사용함)
+    if (not run_req) and (bool(exy) or (bool(end) and end.strip() != start.strip())) \
+            and (loop_minutes is not None or any(w in str(purpose or "") for w in STROLL_WORDS)):
+        if exy:
+            via_xy = f"{exy[0]:.6f},{exy[1]:.6f}" + (("|" + via_xy) if via_xy else "")
+            end_xy = None
+            exy = None
+        elif end:
+            stops = end.strip() + ((", " + stops) if stops else "")
+        end = None
+        loop_minutes = loop_minutes or LOOP_DEFAULT_MIN
+    need_end = bool(end) and not exy and end.strip() != start.strip() and loop_minutes is None
     if not sxy and need_end:      # 출발지·도착지를 동시에 찾음
         s_found, e_found = _parallel([lambda: search_kakao_place(start), lambda: search_kakao_place(end)])
     else:
@@ -3755,7 +3765,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     s_info = {"name": start, "lat": sxy[0], "lng": sxy[1]} if sxy else s_found
     if not s_info:
         return {"success": False, "error": f"출발지 '{start}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
-    is_loop = (loop_minutes is not None or not end or (end.strip() == start.strip() and not exy)) and not stroll_sig
+    is_loop = loop_minutes is not None or not end or (end.strip() == start.strip() and not exy)
     if is_loop:
         e_info = dict(s_info)
     else:
@@ -3791,16 +3801,6 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     if is_loop:
         return _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_minutes, variant, avoid, include_map,
                           themes=themes)
-
-    # [추가 2026-11-19] 산책 신호가 오면: 도착지까지 '조금 둘러 가는' 산책 코스. 실패하면 아래 일반 길안내로 넘어감.
-    if stroll_sig:
-        try:
-            res = _plan_stroll_to(request, t0, dict(query), s_info, e_info, theme, theme_name, themes,
-                                  loop_minutes, variant, avoid, include_map)
-            if res and res.get("success"):
-                return res
-        except Exception as ex:
-            print(f"⚠️ 산책 코스 생성 실패, 일반 길안내로 진행: {ex}")
 
     # ── 일반 길안내 (출발 → 도착) ──
     pre_runs = {}
@@ -4229,88 +4229,6 @@ def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_mi
                          loop={"minutes": minutes, "target_m": int(target), "variant": int(variant or 0),
                                "direction": (_dir_name(best["bearing"]) if best.get("bearing") is not None else None),
                                "retrace_pct": int(best.get("retrace", 0) * 100), "compared": len(allowed)})
-
-
-def _plan_stroll_to(request, t0, query, s_info, e_info, theme, theme_name, themes, loop_minutes, variant, avoid, include_map):
-    """[추가 2026-11-19] '산책' 신호가 왔을 때: 최단 직진이 아니라 조금 둘러 가되 '도착지에서 끝나는' 산책 코스.
-    (일반 길안내는 최단의 1.25배로 길이를 제한해서 '산책답게 길게'가 안 됐고, 산책 모드는 출발지로 되돌아왔음)
-    못 만들면 None 을 돌려줘서 호출한 쪽이 평범한 길안내로 넘어가게 함 → 발표 중 핵심(길찾기)은 절대 안 깨짐."""
-    themes = themes or [theme]
-    S, E = (s_info["lat"], s_info["lng"]), (e_info["lat"], e_info["lng"])
-    d_se = haversine_distance(S[0], S[1], E[0], E[1])
-    if d_se < 60 or d_se > WALK_MAX_M:
-        return None       # 너무 가깝거나(산책 의미 없음) 너무 멀면(걷기 무리) 평범한 안내로
-    minutes = int(max(LOOP_MIN_MIN, min(LOOP_MAX_MIN,
-                      loop_minutes or max(20, int(round(d_se / WALK_SPEED_M_PER_MIN * 1.7 / 5.0)) * 5))))
-    target = max(minutes * WALK_SPEED_M_PER_MIN, d_se * 1.3)
-    mid = ((S[0] + E[0]) / 2.0, (S[1] + E[1]) / 2.0)
-    probe_source, probe_items, probe_info, err = _prepare_custom_theme(theme, mid[0], mid[1])
-    if err:
-        return None
-    b_se = _bearing(S, E)
-    pad = max(150.0, min((target - d_se) / 2.0, 1500.0))
-    jobs = [("최단", [S, E])]
-    for side in (90, -90):
-        w = _offset_point(mid[0], mid[1], b_se + side, pad)
-        jobs.append((f"둘러가기{'+' if side > 0 else '-'}", [S, (w[0], w[1]), E]))
-        w1 = _offset_point(S[0], S[1], b_se + side, pad * 0.8)
-        w2 = _offset_point(E[0], E[1], b_se + side, pad * 0.8)
-        jobs.append((f"크게둘러가기{'+' if side > 0 else '-'}", [S, (w1[0], w1[1]), (w2[0], w2[1]), E]))
-    if "바닷가" in themes and COAST_TREE is not None:
-        for f in (0.5,):
-            q = _offset_point(S[0], S[1], b_se, d_se * f)
-            cp = coast_near(q[0], q[1], 1500.0)
-            if cp:
-                jobs.append(("바닷가 둘러가기", [S, (cp[0], cp[1]), E]))
-                break
-    _req_state.tmap_err = {}
-    got = _parallel([(lambda pts=pts: _route_points(pts, 0)) for nm, pts in jobs], workers=6,
-                    deadline=_budget_left(t0, keep=ROUTE_EVAL_RESERVE_S), fail=(None, 0, 0, [], []), min_done=1)
-    raw = [_cand(nm, r) for (nm, pts), r in zip(jobs, got) if r[0]]
-    if not raw:
-        return None
-    kept = []
-    for c in sorted(raw, key=lambda c: c["dist"]):
-        if not any(c["poly"] == k["poly"] for k in kept):
-            kept.append(c)
-    evals = _evaluate(kept, theme)
-    if not evals:
-        return None
-    base = min(evals, key=lambda c: c["distance_m"])       # 가장 짧은 코스를 '최단' 기준으로
-    longer = [c for c in evals if c["distance_m"] >= base["distance_m"] * 1.12
-              and c["distance_m"] <= max(target * 1.6, base["distance_m"] * 2.3)]
-    pool = longer or evals
-    max_pk = max([c["pois_per_km"] for c in pool] + [0.01])
-    def _s(c):
-        fit = 1.0 - min(1.0, abs(c["distance_m"] - target) / target)
-        if theme in ("안심", "새로운길"):
-            base_s = c["score"]
-        elif theme == "빠른길":
-            base_s = fit * 100
-        elif theme == "바닷가" and c.get("coast_pct") is not None:
-            base_s = c["coast_pct"] * 100.0
-        else:
-            base_s = c["pois_per_km"] / max_pk * 100.0
-        rt = _retrace_ratio(c["polyline"])
-        return base_s * 0.5 + fit * 100.0 * 0.3 + (1.0 - rt) * 100.0 * 0.2
-    best = max(pool, key=_s)
-    head = (f"{e_info['name']}까지 바로 가지 않고 조금 둘러 가는 약 {minutes}분 산책 코스예요. "
-            f"{best['distance_m']:,}m(약 {best['time_min']}분)이고, 최단({int(base['distance_m']):,}m)보다 조금 더 걸어요.")
-    if theme == "안심":
-        head += f" 비교한 코스 중 안전 점수가 가장 높아요 ({best['score']}점)."
-    elif theme == "바닷가" and best.get("coast_pct") is not None:
-        head += f" 길의 {int(round(best['coast_pct'] * 100))}%가 바다 옆이에요."
-    elif best.get("pois"):
-        head += f" 길 주변에 {theme_name.replace(' 많은 길', '').replace(' 길', '')} 장소가 {len(best['pois'])}곳 있어요."
-    head += " 더 짧게 가고 싶으면 '빠른 길'이라고 해 주세요."
-    if best is base:       # 둘러 가는 코스를 못 찾았으면(최단밖에 없음) 평범한 안내에 맡김
-        return None
-    query = dict(query)
-    query["loop_minutes"] = str(minutes)      # 지도 페이지가 같은 산책 코스를 다시 그리도록
-    cand_log = [{"name": c["name"], "dist": c["distance_m"], "score": c.get("score"),
-                 "status": "채택" if c is best else "후보"} for c in evals]
-    return _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, head, None, "route",
-                         base, len(pool) > 1, None, probe_source, probe_info, [], include_map, cand_log, loop=None)
 
 
 ROUTE_BUDGET_S = float(os.environ.get("ROUTE_BUDGET_S", "2.6"))      # [추가 2026-10-24] 길찾기 전체 목표 시간 (PlayMCP: 3초 안)
