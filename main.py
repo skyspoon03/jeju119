@@ -3655,16 +3655,22 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                     exist.append((la, ln))
                 cands.sort(key=lambda c: haversine_distance(c_lat, c_lng, c["lat"], c["lng"]))
                 cands = cands[:max(1, min(int(k or 4), 8))]
-            # [추가 2026-11-19] 관광지: 제주 주요 관광지(삼성혈·박물관·목관아 등)를 거리순으로 함께.
+            # [추가 2026-11-19] 관광지: 제주 주요 관광지(삼성혈·박물관·목관아 등)를 가까운 순으로 '먼저' 세우고,
+            #   남는 자리는 카카오 관광명소로 채움. (카카오만 쓰면 동네 유적·올레코스가 유명 명소를 거리로 눌러서
+            #   삼성혈·박물관이 빠졌음. 반경 안에 내장 명소가 없으면 자연히 카카오 결과만 나옴)
             if kind == "관광지" and not exy2 and not exact:
-                exist = [(c["lat"], c["lng"]) for c in cands]
+                picked, exist = [], []
                 for d, nm, la, ln, region in _attr_near(c_lat, c_lng, rad):
                     if any(haversine_distance(la, ln, a, b) < 300 for a, b in exist):
                         continue
-                    cands.append({"name": nm, "type": "관광지", "address": None, "lat": la, "lng": ln})
+                    picked.append({"name": nm, "type": "관광지", "address": None, "lat": la, "lng": ln})
                     exist.append((la, ln))
-                cands.sort(key=lambda c: haversine_distance(c_lat, c_lng, c["lat"], c["lng"]))
-                cands = cands[:max(1, min(int(k or 4), 8))]
+                for c in sorted(cands, key=lambda c: haversine_distance(c_lat, c_lng, c["lat"], c["lng"])):
+                    if any(haversine_distance(c["lat"], c["lng"], a, b) < 300 for a, b in exist):
+                        continue
+                    picked.append(c)
+                    exist.append((c["lat"], c["lng"]))
+                cands = picked[:max(1, min(int(k or 4), 8))]
             if exy2 and cands:      # 가는 길 순서대로 (출발지에서 가까운 것부터)
                 cands.sort(key=lambda c: haversine_distance(s_info["lat"], s_info["lng"], c["lat"], c["lng"]))
             if not cands:
