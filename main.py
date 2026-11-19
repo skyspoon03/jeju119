@@ -3286,6 +3286,39 @@ def _coast_near(c_lat, c_lng, R):
     return out
 
 
+# [추가 2026-11-19] '관광지' 요청 때 쓸 제주 주요 관광지 좌표.
+#   왜: 카카오 키워드('공원','오름')가 '오름유통(정육점)'·동네 어린이공원을 관광지로 올려서,
+#   시청에서 '관광지'를 부르면 진짜 명소(삼성혈·박물관·목관아)가 하나도 안 나왔음.
+ATTRACTION_SPOTS = [
+    ("삼성혈",             33.50415, 126.52899, "이도1동"),
+    ("제주민속자연사박물관",  33.50651, 126.53162, "일도2동"),
+    ("국립제주박물관",       33.51342, 126.54872, "건입동"),
+    ("제주목관아",          33.51362, 126.52203, "삼도2동"),
+    ("관덕정",             33.51335, 126.52153, "삼도2동"),
+    ("동문재래시장",         33.51278, 126.52830, "일도1동"),
+    ("사라봉공원",          33.51774, 126.54491, "건입동"),
+    ("탑동광장",            33.51804, 126.52653, "건입동"),
+    ("용두암",             33.51576, 126.51163, "용담2동"),
+    ("도두봉",             33.50810, 126.46859, "도두동"),
+    ("천지연폭포",          33.24694, 126.55442, "서홍동"),
+    ("정방폭포",           33.24486, 126.57158, "동홍동"),
+    ("이중섭거리",          33.24490, 126.56446, "서귀동"),
+    ("새연교",             33.23827, 126.55917, "서귀동"),
+    ("외돌개",             33.23911, 126.54483, "서홍동"),
+]
+
+
+def _attr_near(c_lat, c_lng, R):
+    """내장한 주요 관광지 중 반경 R 안을 가까운 순으로. (d, name, lat, lng, region)"""
+    out = []
+    for nm, la, ln, region in ATTRACTION_SPOTS:
+        d = haversine_distance(c_lat, c_lng, la, ln)
+        if d <= R:
+            out.append((d, nm, la, ln, region))
+    out.sort(key=lambda x: x[0])
+    return out
+
+
 def _resolve_area(q):
     """'애월', '함덕' 같은 동네 이름 → 그 동네 가운데 (가게 이름이 아니라 읍·면·동 주소로 먼저 찾음)"""
     q = q.replace("제주도", "").strip()
@@ -3596,6 +3629,11 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                                                               "상황실", "샤워", "화장실", "탈의", "안내소", "센터")): continue
                 if exact and exact not in cat and not (exact in (p.get("name") or "") and "관광,명소" in cat): continue
                 if kind != "바다" and any(w in cat for w in ("음식점", "카페", "편의점", "주차장", "부동산", "숙박", "학원", "병원", "약국")): continue
+                # [추가 2026-11-19] 관광지: '오름유통(정육점)'처럼 이름만 걸린 가게·동네 어린이공원은 관광지가 아님
+                if kind == "관광지":
+                    _nm = p.get("name") or ""
+                    if any(w in _nm for w in ("유통", "정육", "상회", "마트", "공인중개", "부동산", "대리점")): continue
+                    if ("어린이공원" in _nm) or ("근린공원" in cat) or ("생활,편의" in cat) or ("가정,생활" in cat): continue
                 if exy2 and _detour(p) > 900: continue
                 if any(haversine_distance(p["lat"], p["lng"], q["lat"], q["lng"]) < 300 for q in seen): continue
                 seen.append(p)
@@ -3614,6 +3652,16 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                     if any(haversine_distance(la, ln, a, b) < 300 for a, b in exist):
                         continue
                     cands.append({"name": nm, "type": "바닷가 명소", "address": None, "lat": la, "lng": ln})
+                    exist.append((la, ln))
+                cands.sort(key=lambda c: haversine_distance(c_lat, c_lng, c["lat"], c["lng"]))
+                cands = cands[:max(1, min(int(k or 4), 8))]
+            # [추가 2026-11-19] 관광지: 제주 주요 관광지(삼성혈·박물관·목관아 등)를 거리순으로 함께.
+            if kind == "관광지" and not exy2 and not exact:
+                exist = [(c["lat"], c["lng"]) for c in cands]
+                for d, nm, la, ln, region in _attr_near(c_lat, c_lng, rad):
+                    if any(haversine_distance(la, ln, a, b) < 300 for a, b in exist):
+                        continue
+                    cands.append({"name": nm, "type": "관광지", "address": None, "lat": la, "lng": ln})
                     exist.append((la, ln))
                 cands.sort(key=lambda c: haversine_distance(c_lat, c_lng, c["lat"], c["lng"]))
                 cands = cands[:max(1, min(int(k or 4), 8))]
