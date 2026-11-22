@@ -2419,6 +2419,118 @@ def read_config():
     (JavaScript 키는 원래 웹페이지에 공개되는 키라 내보내도 됨. 등록한 도메인에서만 동작함)"""
     return {"kakao_js_key": KAKAO_JS_KEY, "contact": os.environ.get("SUPPORT_EMAIL", "").strip() or None}
 
+# ───────────────────────── [2026-11-22] 길 평가(피드백) 받기 ─────────────────────────
+#  웹 지도에서 "이 길 어땠나요?"에 사용자가 직접 고른 답만 받음 (회원가입·이름 없음).
+#  저장하는 것: 좋아요/별로예요, 고른 이유, 사용자가 지도에서 직접 누른 '별로였던 자리', 길 종류, 우리가 계산한 안전 점수.
+#  저장하지 않는 것: 출발지·도착지, 걸은 길 좌표(티맵에서 받은 것), 장소 검색 결과(카카오에서 받은 것), 접속 주소(IP), 기기 번호.
+#   → 카카오·티맵에서 받은 것은 저장하지 않는다는 원칙 그대로. 누른 자리는 지도 위의 점일 뿐 사용자의 위치가 아님.
+#  저장 위치: SUPABASE_URL·SUPABASE_KEY 가 있으면 그 표(route_feedback)에, 없으면 서버의 임시 파일(서버가 다시 켜지면 사라짐).
+#  지금은 모으기만 함 — 추천 점수에 반영하는 것은 평가가 충분히 쌓인 뒤에.
+#  저장소에 만들어 둘 표 (Supabase SQL 편집기에 그대로 붙여 넣기):
+#    create table route_feedback (
+#      id bigint generated always as identity primary key,
+#      created_at timestamptz not null, day date not null, rating text not null, reasons text,
+#      spot_lat double precision, spot_lng double precision, themes text, mode text, score real, lang text);
+#    alter table route_feedback enable row level security;   -- 정책을 만들지 않으면 서버용 비밀 키로만 읽고 쓸 수 있음
+import asyncio
+import json
+import time as _fb_time
+from datetime import timezone, timedelta
+FEEDBACK_REASONS = {"dark": "어두워요", "blocked": "길이 막혔어요·없어요", "steep": "가팔라요·계단이 많아요", "detour": "너무 돌아가요",
+                    "cars": "차가 많아요·인도가 없어요", "data": "가로등·정보가 실제와 달라요", "other": "그 밖에"}
+FEEDBACK_FILE = os.environ.get("FEEDBACK_FILE", "/tmp/jeju119_feedback.jsonl")
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
+FEEDBACK_TABLE = os.environ.get("FEEDBACK_TABLE", "route_feedback").strip() or "route_feedback"
+_FB_LOCK = threading.Lock()
+_FB_HITS = {}                 # 접속 주소별 최근 보낸 시각 (도배 막기용. 메모리에만 두고 저장하지 않음)
+FEEDBACK_PER_HOUR = 20
+
+
+def _fb_too_many(ip):
+    now = _fb_time.time()
+    with _FB_LOCK:
+        if len(_FB_HITS) > 5000: _FB_HITS.clear()
+        hits = [t for t in _FB_HITS.get(ip, []) if now - t < 3600]
+        if len(hits) >= FEEDBACK_PER_HOUR:
+            _FB_HITS[ip] = hits
+            return True
+        hits.append(now); _FB_HITS[ip] = hits
+        return False
+
+
+def _fb_clean(body):
+    """보낸 내용에서 정해진 항목만 골라 담음 (그 밖의 것은 버림). 잘못됐으면 (None, 까닭)"""
+    if not isinstance(body, dict): return None, "형식이 올바르지 않아요."
+    rating = str(body.get("rating") or "")
+    if rating not in ("up", "down"): return None, "좋았는지 별로였는지 골라 주세요."
+    reasons = [r for r in (body.get("reasons") or []) if isinstance(r, str) and r in FEEDBACK_REASONS] if isinstance(body.get("reasons"), list) else []
+    reasons = sorted(set(reasons)) if rating == "down" else []
+    lat = lng = None
+    spot = body.get("spot")
+    if rating == "down" and isinstance(spot, (list, tuple)) and len(spot) == 2:
+        try:
+            a, b = float(spot[0]), float(spot[1])
+            if 33.0 <= a <= 34.1 and 126.0 <= b <= 127.1: lat, lng = round(a, 5), round(b, 5)      # 제주 밖이면 버림
+        except (TypeError, ValueError):
+            pass
+    themes = re.sub(r"[^0-9A-Za-z가-힣 +·]", "", str(body.get("themes") or ""))[:60].strip() or None
+    mode = str(body.get("mode") or "")
+    mode = mode if mode in ("route", "loop", "run") else None
+    try:
+        score = float(body.get("score")); score = round(score, 1) if 0 <= score <= 100 else None
+    except (TypeError, ValueError):
+        score = None
+    lang = "zh" if str(body.get("lang") or "") == "zh" else "ko"
+    now = datetime.now(timezone.utc)
+    return {"created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "day": (now + timedelta(hours=9)).strftime("%Y-%m-%d"),
+            "rating": rating, "reasons": ",".join(reasons) or None, "spot_lat": lat, "spot_lng": lng,
+            "themes": themes, "mode": mode, "score": score, "lang": lang}, None
+
+
+def _fb_store(rec):
+    """→ "db"(계속 남음) 또는 "temp"(서버가 다시 켜지면 사라짐)"""
+    if SUPABASE_URL and SUPABASE_KEY:
+        try:
+            r = _HTTP.post(f"{SUPABASE_URL}/rest/v1/{FEEDBACK_TABLE}", json=rec, timeout=4,
+                           headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}",
+                                    "Content-Type": "application/json", "Prefer": "return=minimal"})
+            if r.status_code in (200, 201, 204): return "db"
+            print(f"⚠️ [길 평가] 저장소 응답 {r.status_code} → 임시 파일에 적어요")
+        except Exception as e:
+            print(f"⚠️ [길 평가] 저장소에 못 적어 임시 파일에 적어요 ({type(e).__name__})")
+    with _FB_LOCK:
+        with open(FEEDBACK_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    return "temp"
+
+
+@app.post("/api/feedback")
+async def post_feedback(request: Request):
+    ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "")
+    if _fb_too_many(ip):
+        return JSONResponse({"success": False, "error": "평가를 너무 많이 보냈어요. 잠시 뒤에 다시 보내 주세요."}, status_code=429)
+    try:
+        raw = await request.body()
+        if len(raw) > 2000: raise ValueError("too big")
+        body = json.loads(raw.decode("utf-8"))
+    except Exception:
+        return JSONResponse({"success": False, "error": "형식이 올바르지 않아요."}, status_code=400)
+    rec, err = _fb_clean(body)
+    if err: return JSONResponse({"success": False, "error": err}, status_code=400)
+    try:
+        where = await asyncio.to_thread(_fb_store, rec)
+    except Exception as e:
+        print(f"⚠️ [길 평가] 저장하지 못했어요 ({type(e).__name__}: {e})")
+        return JSONResponse({"success": False, "error": "지금은 평가를 저장하지 못했어요. 잠시 뒤에 다시 보내 주세요."}, status_code=503)
+    return {"success": True, "stored": where}
+
+
+@app.get("/api/feedback/reasons")
+def feedback_reasons():
+    return {"reasons": FEEDBACK_REASONS}
+
+
 @app.api_route("/api/status", methods=["GET", "HEAD"])
 def read_status():
     return {"status": "ok", "engine": "Jeju SAFE-119 Ready", "elevation": DEM is not None, "bus": bus.status().get("ready", False)}

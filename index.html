@@ -179,6 +179,18 @@
   .suggest button { background: var(--ink); color: #fff; }
   .suggest button:disabled, .ghost:disabled { opacity: .5; cursor: wait; }
   .ghost { background: var(--sea-soft); color: var(--sea-deep); }
+  /* [2026-11-22] 길 평가 */
+  #fbBlock .fb-q { margin: 12px 0 8px; font-size: 13px; color: var(--sub); font-weight: 700; }
+  #fbBlock .fb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  #fbBlock .ghost { margin-top: 0; }
+  #fbSend { border: 0; border-radius: 9px; padding: 9px 16px; font-size: 13.5px; font-weight: 700; cursor: pointer; background: var(--ink); color: #fff; margin-top: 12px; }
+  #fbSend:disabled { opacity: .5; cursor: wait; }
+  #fbSpot { font-size: 13px; color: var(--sub); }
+  #fbDone { font-size: 14px; font-weight: 700; color: var(--sea-deep); }
+  #fbNote { margin-top: 10px; }
+  body.fb-picking #map { cursor: crosshair; }
+  .fb-pin { width: 26px; height: 26px; border-radius: 50%; background: var(--stop, #C2410C); color: #fff; font-weight: 800; font-size: 14px;
+            display: flex; align-items: center; justify-content: center; border: 2.5px solid #fff; box-shadow: 0 2px 6px rgba(35,41,46,.35); }
   .source { margin-top: 8px; font-size: 12px; color: var(--faint); }
 
   /* 안전 점수 */
@@ -461,6 +473,37 @@
         <button class="ghost" id="otherLoopBtn" type="button" style="display:none" data-zh="看另一个方向的路线">다른 방향 코스 보기</button>
       </div>
 
+      <!-- [2026-11-22] 길 평가: 사용자가 직접 고른 답과 지도에서 직접 누른 자리만 보냄 (이름·출발지·도착지·걸은 길은 보내지 않음) -->
+      <div class="block" id="fbBlock">
+        <h2 data-zh="这条路怎么样？">이 길 어땠나요?</h2>
+        <div id="fbAsk">
+          <div class="chips" id="fbRate">
+            <button type="button" class="chip" data-rate="up" aria-pressed="false" data-zh="👍 不错">👍 좋았어요</button>
+            <button type="button" class="chip" data-rate="down" aria-pressed="false" data-zh="👎 不太好">👎 별로예요</button>
+          </div>
+          <div id="fbMore" style="display:none">
+            <p class="fb-q" data-zh="哪里不好？（可多选）">무엇이 별로였나요? (여러 개 골라도 돼요)</p>
+            <div class="chips" id="fbReasons">
+              <button type="button" class="chip" data-reason="dark" aria-pressed="false" data-zh="太暗">어두워요</button>
+              <button type="button" class="chip" data-reason="blocked" aria-pressed="false" data-zh="路不通·没有路">길이 막혔어요·없어요</button>
+              <button type="button" class="chip" data-reason="steep" aria-pressed="false" data-zh="太陡·台阶多">가팔라요·계단이 많아요</button>
+              <button type="button" class="chip" data-reason="detour" aria-pressed="false" data-zh="绕得太远">너무 돌아가요</button>
+              <button type="button" class="chip" data-reason="cars" aria-pressed="false" data-zh="车多·没有人行道">차가 많아요·인도가 없어요</button>
+              <button type="button" class="chip" data-reason="data" aria-pressed="false" data-zh="路灯·信息与实际不符">가로등·정보가 실제와 달라요</button>
+              <button type="button" class="chip" data-reason="other" aria-pressed="false" data-zh="其他">그 밖에</button>
+            </div>
+            <p class="fb-q" data-zh="哪个位置不好？（可不选）">어디가 별로였나요? (안 골라도 돼요)</p>
+            <div class="fb-row">
+              <button type="button" class="ghost" id="fbPick" data-zh="📍 在地图上点那个位置">📍 지도에서 그 자리 누르기</button>
+              <span id="fbSpot"></span>
+            </div>
+            <button type="button" id="fbSend" data-zh="发送">보내기</button>
+          </div>
+        </div>
+        <p id="fbDone" style="display:none"></p>
+        <p class="source" id="fbNote" data-zh="匿名保存。只保存你选的答案和你在地图上点的位置，不保存出发地、目的地和走过的路线。">이름 없이 저장돼요. 고른 답과 지도에서 직접 누른 자리만 남고, 출발지·도착지·걸은 길은 저장하지 않아요.</p>
+      </div>
+
       <div class="block" id="stopsSection" style="display:none">
         <h2 data-zh="途经地点（按经过顺序）">들를 곳 (지나가는 순서)</h2>
         <ul class="list" id="stopList"></ul>
@@ -705,7 +748,69 @@
   LAYERS.forEach(([k, , , on]) => layers[k] = new Layer(on));
   const ll = (lat, lng) => new kakao.maps.LatLng(lat, lng);
 
+  // ── [2026-11-22] 길 평가 ──
+  //  사용자가 직접 고른 답(좋았어요/별로예요, 이유)과 지도에서 직접 누른 자리, 길 종류, 안전 점수만 서버로 보냄.
+  //  출발지·도착지·걸은 길 좌표·내 위치는 보내지 않음 (카카오·티맵에서 받은 것은 저장하지 않는다는 원칙 그대로).
+  const fb = { rate: null, reasons: new Set(), spot: null, picking: false, ctx: null, mark: null };
+  function fbPickOff() { fb.picking = false; document.body.classList.remove('fb-picking'); }
+  function fbSpotText() {
+    $('fbSpot').textContent = fb.picking ? L('지도에서 별로였던 자리를 눌러 주세요', '请在地图上点不好的位置')
+      : fb.spot ? L('자리를 골랐어요 (다시 누르면 바꿀 수 있어요)', '已选好位置（再点可更改）') : '';
+    $('fbPick').textContent = fb.picking ? L('고르기 그만', '取消选择') : fb.spot ? L('📍 자리 다시 고르기', '📍 重新选择位置') : L('📍 지도에서 그 자리 누르기', '📍 在地图上点那个位置');
+  }
+  function fbSetSpot(pos) {
+    fb.spot = [pos.getLat(), pos.getLng()];
+    if (fb.mark) fb.mark.setMap(null);
+    fb.mark = htmlMarker(fb.spot[0], fb.spot[1], '<div class="fb-pin">!</div>', null, 1200);
+    fb.mark.setMap(map);
+    fbPickOff(); fbSpotText();
+  }
+  function fbReset(d) {            // 새 길이 나올 때마다 처음 상태로
+    fb.rate = null; fb.reasons.clear(); fb.spot = null; fbPickOff();
+    if (fb.mark) { fb.mark.setMap(null); fb.mark = null; }
+    fb.ctx = d ? { themes: String(d.theme_name || '').slice(0, 60), mode: d.run ? 'run' : d.mode === 'loop' ? 'loop' : 'route',
+                   score: d.safety && d.safety.score != null ? Number(d.safety.score) : null } : null;
+    document.querySelectorAll('#fbRate [data-rate], #fbReasons [data-reason]').forEach(b => { b.setAttribute('aria-pressed', 'false'); b.disabled = false; });
+    $('fbAsk').style.display = ''; $('fbMore').style.display = 'none'; $('fbDone').style.display = 'none'; $('fbNote').style.display = '';
+    $('fbSend').disabled = false; fbSpotText();
+  }
+  async function fbSend() {
+    if (!fb.rate) return;
+    const body = { rating: fb.rate, reasons: [...fb.reasons], spot: fb.rate === 'down' ? fb.spot : null, lang: ZH ? 'zh' : 'ko', ...(fb.ctx || {}) };
+    $('fbSend').disabled = true; document.querySelectorAll('#fbRate [data-rate]').forEach(b => b.disabled = true);
+    try {
+      const r = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.success) throw new Error(j.error || '');
+      fbPickOff();
+      $('fbAsk').style.display = 'none'; $('fbNote').style.display = 'none';
+      $('fbDone').textContent = fb.rate === 'up' ? L('고마워요! 좋았다고 남겼어요.', '谢谢！已记录你觉得不错。') : L('고마워요! 알려 준 내용은 길을 고치는 데 쓸게요.', '谢谢！你的反馈会用来改进路线。');
+      $('fbDone').style.display = 'block';
+    } catch (e) {
+      $('fbSend').disabled = false; document.querySelectorAll('#fbRate [data-rate]').forEach(b => b.disabled = false);
+      $('fbSpot').textContent = (ZH ? '' : (e.message ? e.message + ' ' : '')) + L('보내지 못했어요. 다시 눌러 주세요.', '发送失败，请再试一次。');
+      if (fb.rate === 'up') { fb.rate = null; document.querySelectorAll('#fbRate [data-rate]').forEach(b => b.setAttribute('aria-pressed', 'false')); }
+    }
+  }
+  document.querySelectorAll('#fbRate [data-rate]').forEach(b => b.onclick = () => {
+    fb.rate = b.dataset.rate; press('#fbRate', 'data-rate', fb.rate);
+    if (fb.rate === 'up') { $('fbMore').style.display = 'none'; fbPickOff(); fbSend(); }
+    else { $('fbMore').style.display = 'block'; fbSpotText(); }
+  });
+  document.querySelectorAll('#fbReasons [data-reason]').forEach(b => b.onclick = () => {
+    const k = b.dataset.reason; fb.reasons.has(k) ? fb.reasons.delete(k) : fb.reasons.add(k);
+    b.setAttribute('aria-pressed', String(fb.reasons.has(k)));
+  });
+  $('fbPick').onclick = () => {
+    if (!map) return;
+    fb.picking = !fb.picking; document.body.classList.toggle('fb-picking', fb.picking);
+    if (fb.picking && popup) popup.setMap(null);
+    fbSpotText();
+  };
+  $('fbSend').onclick = fbSend;
+
   function openPopup(pos, html) {
+    if (fb.picking) { fbSetSpot(pos); return null; }     // [2026-11-22] 길 평가에서 '별로였던 자리'를 고르는 중이면 안내창 대신 그 자리를 잡음
     const el = document.createElement('div');
     el.className = 'kpop';
     el.innerHTML = html + `<span class="x" role="button" aria-label="${L('닫기', '关闭')}">✕</span>`;
@@ -929,6 +1034,7 @@
     lb.querySelector('input').onchange = e => { savedLayer.on = e.target.checked; savedLayer.items.forEach(o => o.setMap(savedLayer.on ? map : null)); };
     $('layerChecks').appendChild(lb);
     kakao.maps.event.addListener(map, 'click', e => {
+      if (fb.picking) { fbSetSpot(e.latLng); return; }     // [2026-11-22] 길 평가: 별로였던 자리 고르기
       const t = Date.now(), pos = e.latLng, wasOpen = !!popup.getMap(), cardOpen = $('placeCard').classList.contains('on');
       setTimeout(() => {
         if (popupAt >= t - 5) return;                       // 같은 눌림으로 경로선·장소 안내창이 열렸으면 그대로 둠
@@ -1085,6 +1191,26 @@
     toggleTheme(b.dataset.theme);
     if (picked.includes('__custom') && b.dataset.theme === '__custom') $('customInput').focus();
   });
+  // ── [2026-11-22] 내가 고른 길 종류·산책 시간을 이 기기에 기억해 두고, 다음에 열 때 그대로 골라 둠 (서버로 보내지 않음) ──
+  //  링크로 들어온 경우(주소에 조건이 있는 경우)는 그 조건이 먼저라 건드리지 않음
+  const PREFS_KEY = 'jeju119_prefs';
+  function savePrefs() {
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify({ themes: picked, custom: picked.includes('__custom') ? $('customInput').value.trim().slice(0, 30) : '', minutes })); } catch (e) {}
+  }
+  (() => {
+    if (new URLSearchParams(location.search).get('start')) return;
+    try {
+      const v = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null');
+      if (!v || !Array.isArray(v.themes)) return;
+      const ok = new Set([...document.querySelectorAll('#themeChips [data-theme]')].map(b => b.dataset.theme));
+      const th = v.themes.filter(t => ok.has(t) && (t !== '__custom' || v.custom)).slice(0, 3);
+      if (!th.length) return;
+      if (th.includes('__custom')) $('customInput').value = String(v.custom).slice(0, 30);
+      setThemes(th);
+      if (document.querySelector(`#minuteChips [data-min="${CSS.escape(String(v.minutes))}"]`)) { minutes = String(v.minutes); press('#minuteChips', 'data-min', minutes); }
+      if (!(th.length === 1 && th[0] === '밝은 길')) $('themeHint').textContent = L('(지난번에 고른 길 종류예요)', '（这是你上次选的路线类型）');
+    } catch (e) {}
+  })();
   if (window.innerWidth >= 760) $('mapWrap').appendChild($('intro'));     // 넓은 화면: 지도 위 카드로
   $('introClose').onclick = () => {
     if (document.body.classList.contains('show-intro')) { document.body.classList.remove('show-intro'); $('helpBtn').textContent = L('처음이세요?', '使用说明'); }
@@ -1620,6 +1746,7 @@
     $('result').style.display = 'block'; $('busResult').style.display = 'none';
     if (arrTimer) { clearInterval(arrTimer); arrTimer = null; }
     const isLoop = d.mode === 'loop', q = d.query || {};
+    fbReset(d);                 // [2026-11-22] 길 평가 칸을 새 길에 맞춰 처음 상태로
 
     // 접힌 검색 요약 + 입력칸도 지금 경로에 맞춰 둠
     $('startInput').value = q.start || d.start.name;
@@ -2144,6 +2271,7 @@
       p.end = toKo($('endInput').value.trim());
       if (!p.end) { showMsg('error', L('도착지를 적거나, 위에서 "산책"을 골라 주세요.', '请输入目的地，或在上方选择“散步”。')); $('endInput').focus(); return; }
     }
+    savePrefs();
     runSearch(withStart(p), $('searchBtn'));
   });
 
