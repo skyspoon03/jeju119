@@ -2492,11 +2492,12 @@ def _fb_store(rec):
     """→ "db"(계속 남음) 또는 "temp"(서버가 다시 켜지면 사라짐)"""
     if SUPABASE_URL and SUPABASE_KEY:
         try:
-            r = _HTTP.post(f"{SUPABASE_URL}/rest/v1/{FEEDBACK_TABLE}", json=rec, timeout=4,
-                           headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}",
-                                    "Content-Type": "application/json", "Prefer": "return=minimal"})
+            # Supabase 문서: 새 방식 키(sb_secret_…)는 apikey 머리말에만 넣음. 예전 방식 키(JWT)는 Authorization 에도 넣어야 함
+            hd = {"apikey": SUPABASE_KEY, "Content-Type": "application/json", "Prefer": "return=minimal"}
+            if not SUPABASE_KEY.startswith("sb_"): hd["Authorization"] = f"Bearer {SUPABASE_KEY}"
+            r = _HTTP.post(f"{SUPABASE_URL}/rest/v1/{FEEDBACK_TABLE}", json=rec, timeout=4, headers=hd)
             if r.status_code in (200, 201, 204): return "db"
-            print(f"⚠️ [길 평가] 저장소 응답 {r.status_code} → 임시 파일에 적어요")
+            print(f"⚠️ [길 평가] 저장소 응답 {r.status_code} {str(getattr(r, 'text', ''))[:200]} → 임시 파일에 적어요")
         except Exception as e:
             print(f"⚠️ [길 평가] 저장소에 못 적어 임시 파일에 적어요 ({type(e).__name__})")
     with _FB_LOCK:
