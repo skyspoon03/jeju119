@@ -2205,7 +2205,7 @@
       const d = await res.json();
       if (!d.success) { document.body.classList.remove('has-result'); const er = d.error || (d.detail ? '입력값이 올바르지 않아요. 경로를 다시 찾아 주세요.' : '알 수 없는 오류가 났어요. 잠시 뒤 다시 시도해 주세요.');
         showMsg('error', ZH ? zhError(er) : esc(er)); return; }
-      const keep = new URLSearchParams({ mode: 'bus', start: params.start, end: params.end });
+      const keep = new URLSearchParams(Object.entries({ mode: 'bus', start: params.start, end: params.end, start_xy: params.start_xy, end_xy: params.end_xy }).filter(([, v]) => v));
       if (ZH) keep.set('lang', 'zh');
       history.replaceState(null, '', '/map?' + keep.toString());
       clearMsg();
@@ -2281,7 +2281,7 @@
     if (params.get('mode') === 'bus' && params.get('end')) {
       setMode('bus');
       $('startInput').value = params.get('start') || ''; $('endInput').value = params.get('end');
-      runBus({ start: toKo(params.get('start') || ''), end: toKo(params.get('end')) }, $('searchBtn'));
+      runBus({ start: toKo(params.get('start') || ''), end: toKo(params.get('end')), start_xy: params.get('start_xy'), end_xy: params.get('end_xy') }, $('searchBtn'));   // [2026-11-23] 좌표가 딸린 링크(하루 동선 페이지에서 옴)는 좌표 그대로
     } else if (params.get('start') && HERE_WORDS.includes(params.get('start').trim()) && !params.get('start_xy')) {
       // [2026-11-05] 채팅에서 받은 '내 위치에서 시작' 링크: 열면 휴대폰 위치로 바로 길을 찾음
       const p = Object.fromEntries(params.entries());

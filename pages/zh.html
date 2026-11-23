@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>安心济州 · 今天去哪儿</title>
+<meta name="description" content="输入住宿地点，为您安排附近的景点、美食和咖啡店，并告诉您步行、公交和出租车的大概费用。">
+<!-- [2026-11-23] 중국어권 관광객용 '하루 동선' 페이지. 기존 지도(/map)와 따로 둔 새 페이지이고, 계산은 /api/trip 이 함 -->
+<style>
+  :root {
+    --ink: #23292E; --sub: #5B646B; --faint: #8A9399; --line: #E3E6E4; --bg: #F6F7F5; --paper: #FFFFFF;
+    --sea: #0E6E7E; --sea-deep: #0A5562; --sea-soft: #E3F1F2;
+    --lamp: #EE7A1A; --lamp-soft: #FBE3C9; --night: #2B3440; --store: #2E8B57; --warn: #B4541A;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Pretendard', -apple-system, sans-serif; color: var(--ink);
+         background: var(--bg); -webkit-font-smoothing: antialiased; line-height: 1.55; }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--sea); outline-offset: 2px; }
+  .num { font-variant-numeric: tabular-nums; }
+  .ko { font-family: 'Pretendard', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 0 16px 48px; }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 16px 0 14px; }
+  header b { font-size: 18px; font-weight: 800; letter-spacing: .2px; }
+  header span { display: block; font-size: 12.5px; color: var(--sub); }
+  header a { margin-left: auto; flex: none; font-size: 13px; color: var(--sea-deep); text-decoration: none; border: 1px solid var(--line);
+             background: var(--paper); border-radius: 999px; padding: 6px 12px; }
+
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .field + .field { margin-top: 16px; }
+  .field > label, .field > .lab { display: block; font-size: 13px; font-weight: 700; color: var(--sub); margin-bottom: 8px; }
+  .row { display: flex; gap: 8px; }
+  input[type=text] { flex: 1; min-width: 0; height: 46px; border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; background: var(--paper); font-size: 16px; }
+  input[type=text]:focus { border-color: var(--sea); outline: none; box-shadow: 0 0 0 3px var(--sea-soft); }
+  .ghost { flex: none; height: 46px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); font-size: 14px; cursor: pointer; white-space: nowrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); font-size: 14.5px; cursor: pointer; }
+  .chip[aria-pressed=true] { background: var(--sea); border-color: var(--sea); color: #fff; font-weight: 700; }
+  .chips.small .chip { min-height: 34px; font-size: 13.5px; padding: 0 12px; color: var(--sub); }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .seg .chip { border-radius: 10px; min-height: 52px; line-height: 1.25; }
+  .seg .chip small { display: block; font-size: 12px; font-weight: 400; opacity: .85; }
+  .check { display: flex; align-items: center; gap: 10px; font-size: 14.5px; cursor: pointer; min-height: 40px; }
+  .check input { width: 20px; height: 20px; accent-color: var(--sea); }
+  .go { width: 100%; height: 52px; margin-top: 18px; border: 0; border-radius: 12px; background: var(--sea); color: #fff; font-size: 16.5px; font-weight: 800; cursor: pointer; }
+  .go:disabled { opacity: .6; cursor: default; }
+  .hint { font-size: 12.5px; color: var(--faint); margin-top: 8px; }
+
+  #msg { margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-size: 14.5px; display: none; }
+  #msg.loading { display: block; background: var(--sea-soft); color: var(--sea-deep); }
+  #msg.error { display: block; background: #FCEBE4; color: var(--warn); }
+
+  #result { display: none; margin-top: 18px; }
+  .sum { font-size: 15px; }
+  .sum b { font-size: 17px; }
+  .note { margin-top: 8px; font-size: 13.5px; color: var(--sub); }
+  .note.night { color: #fff; background: var(--night); border-radius: 10px; padding: 9px 12px; }
+  #kmap { height: 260px; border-radius: 14px; border: 1px solid var(--line); margin-top: 14px; overflow: hidden; background: #E9EDEB; display: none; }
+  .pin { width: 26px; height: 26px; border-radius: 50%; background: var(--sea); color: #fff; font-size: 13px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .pin.home { background: var(--lamp); }
+
+  ol.tl { list-style: none; margin-top: 16px; }
+  .stop { display: grid; grid-template-columns: 34px 1fr; gap: 10px; }
+  .stop .n { width: 34px; height: 34px; border-radius: 50%; background: var(--sea); color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+  .stop.home .n { background: var(--lamp); font-size: 16px; }
+  .stop .body { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 13px 14px; min-width: 0; }
+  .stop.home .body { background: transparent; border: 0; padding: 5px 0; }
+  .stop h3 { font-size: 17px; font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; }
+  .stop .kname { font-size: 13px; color: var(--sub); margin-top: 1px; overflow-wrap: anywhere; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--bg); color: var(--sub); border: 1px solid var(--line); }
+  .tag.ad { background: var(--lamp-soft); border-color: transparent; color: #8A4307; font-weight: 700; }
+  .tag.quiet { background: #E4F3EA; border-color: transparent; color: #1E6B41; }
+  .tag.busy { background: #FCEBE4; border-color: transparent; color: var(--warn); }
+  .stop p { font-size: 14px; color: var(--ink); margin-top: 8px; overflow-wrap: anywhere; }
+  .stop p.sub { color: var(--sub); font-size: 13px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .acts a, .acts button { font-size: 13.5px; min-height: 36px; padding: 0 12px; display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--sea-deep); text-decoration: none; cursor: pointer; }
+  .leg { margin: 0 0 0 16px; padding: 10px 0 10px 27px; border-left: 2px dashed var(--line); font-size: 14px; }
+  .leg.walk { border-left-style: solid; border-left-color: var(--sea); }
+  .leg .line { display: flex; gap: 8px; align-items: baseline; }
+  .leg .line + .line { margin-top: 5px; }
+  .leg .ic { flex: none; width: 22px; text-align: center; }
+  .leg b { font-weight: 700; }
+  .leg small { color: var(--sub); font-size: 12.5px; display: block; }
+  .leg a { color: var(--sea-deep); font-size: 13px; }
+
+  .total { margin-top: 16px; font-size: 14px; }
+  .total b { font-size: 16px; }
+  .fb { margin-top: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14.5px; }
+  .fb button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); cursor: pointer; font-size: 14.5px; }
+  .fb button[aria-pressed=true] { background: var(--sea); color: #fff; border-color: var(--sea); }
+  .fine { margin-top: 18px; font-size: 12.5px; color: var(--faint); }
+  .fine li { margin: 3px 0 3px 16px; }
+
+  #show { position: fixed; inset: 0; background: rgba(20,24,28,.72); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
+  #show .box { background: #fff; border-radius: 16px; padding: 24px 20px 18px; width: 100%; max-width: 440px; text-align: center; }
+  #show .to { font-size: 14px; color: var(--sub); }
+  #show .big { font-size: 30px; font-weight: 800; line-height: 1.25; margin-top: 6px; overflow-wrap: anywhere; }
+  #show .addr { font-size: 18px; margin-top: 10px; overflow-wrap: anywhere; }
+  #show .pls { font-size: 20px; margin-top: 14px; font-weight: 700; }
+  #show button { margin-top: 18px; height: 44px; padding: 0 22px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); font-size: 15px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#0E6E7E"/><path d="M9 21c3-7 4-10 7-10s4 3 7 10" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="9" r="2.6" fill="#F5B544"/></svg>
+    <div><b>安心济州</b><span>今天去哪儿 · 住宿附近的一日路线</span></div>
+    <a href="/map?lang=zh">地图找路</a>
+  </header>
+
+  <form class="card" id="f" autocomplete="off">
+    <div class="field">
+      <label for="start">住宿或出发地点</label>
+      <div class="row">
+        <input type="text" id="start" placeholder="酒店名称、地址或景点（可输入韩文、英文）" enterkeyhint="go">
+        <button type="button" class="ghost" id="here">📍 我的位置</button>
+      </div>
+      <div class="chips small" id="quick" style="margin-top:8px" aria-label="常用出发地">
+        <button type="button" class="chip" data-q="济州市厅">济州市厅</button>
+        <button type="button" class="chip" data-q="东门市场">东门市场</button>
+        <button type="button" class="chip" data-q="莲洞">莲洞</button>
+        <button type="button" class="chip" data-q="老衡洞">老衡洞</button>
+        <button type="button" class="chip" data-q="济州机场">济州机场</button>
+      </div>
+    </div>
+    <div class="field">
+      <span class="lab">想做什么（可多选）</span>
+      <div class="chips" id="wants" role="group" aria-label="想做什么">
+        <button type="button" class="chip" data-w="sight" aria-pressed="true">🏞 景点</button>
+        <button type="button" class="chip" data-w="sea" aria-pressed="false">🌊 海边</button>
+        <button type="button" class="chip" data-w="food" aria-pressed="true">🍚 美食</button>
+        <button type="button" class="chip" data-w="cafe" aria-pressed="true">☕ 咖啡店</button>
+        <button type="button" class="chip" data-w="halal" aria-pressed="false">🥗 清真餐厅</button>
+      </div>
+    </div>
+    <div class="field">
+      <span class="lab">时间</span>
+      <div class="seg" id="pace" role="group" aria-label="时间">
+        <button type="button" class="chip" data-p="half" aria-pressed="true">半天<small>3 个地方</small></button>
+        <button type="button" class="chip" data-p="day" aria-pressed="false">一天<small>5 个地方</small></button>
+      </div>
+    </div>
+    <div class="field">
+      <label class="check"><input type="checkbox" id="quiet"> 尽量避开游客多的地方</label>
+    </div>
+    <button class="go" id="go" type="submit">生成路线</button>
+    <p class="hint">不需要注册。您的位置只用于这一次计算，不会保存。</p>
+  </form>
+
+  <div id="msg" role="status" aria-live="polite"></div>
+
+  <section id="result" aria-live="polite">
+    <div class="sum" id="sum"></div>
+    <div id="notes"></div>
+    <div id="kmap"></div>
+    <ol class="tl" id="tl"></ol>
+    <div class="total" id="total"></div>
+    <div class="fb" id="fb"><span>这条路线怎么样？</span>
+      <button type="button" data-r="up" aria-pressed="false">👍 不错</button>
+      <button type="button" data-r="down" aria-pressed="false">👎 不太好</button>
+      <span id="fbDone" style="color:var(--sub);font-size:13px"></span></div>
+    <ul class="fine" id="fine"></ul>
+  </section>
+</div>
+
+<div id="show" role="dialog" aria-modal="true" aria-label="给司机看">
+  <div class="box"><div class="to">请把这个画面给司机看</div>
+    <div class="big ko" id="showName"></div><div class="addr ko" id="showAddr"></div>
+    <div class="pls ko">여기로 가 주세요.</div>
+    <button type="button" id="showClose">关闭</button></div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const won = n => Number(n).toLocaleString('en-US');
+  const km = m => m >= 1000 ? (m / 1000).toFixed(1) + ' 公里' : Math.round(m / 10) * 10 + ' 米';
+  const KIND = { sight: '景点', sea: '海边', food: '美食街', cafe: '咖啡街', halal: '清真餐厅' };
+  const ERR = { no_start: '请输入住宿或出发地点，或点“我的位置”。', start_not_found: '没有找到这个地点。请换一个名称，或输入韩文名称、地址。',
+                out_of_jeju: '这个地点不在济州。请输入济州岛内的地点。', nothing_near: '附近没有找到合适的地方。请多选几项，或选择“一天”。',
+                no_want: '请至少选择一项想做的事。', error: '计算路线时出了问题，请稍后再试。' };
+  let hereXY = null, last = null;
+
+  // 고르기 단추
+  $('wants').addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    const on = b.getAttribute('aria-pressed') !== 'true';
+    b.setAttribute('aria-pressed', on);
+    // 清真餐厅과 美食는 식사 자리 하나를 두고 겹치므로 하나만
+    if (on && b.dataset.w === 'halal') $('wants').querySelector('[data-w=food]').setAttribute('aria-pressed', 'false');
+    if (on && b.dataset.w === 'food') $('wants').querySelector('[data-w=halal]').setAttribute('aria-pressed', 'false');
+  });
+  $('pace').addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    $('pace').querySelectorAll('.chip').forEach(x => x.setAttribute('aria-pressed', x === b));
+  });
+  $('quick').addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    $('start').value = b.dataset.q; hereXY = null;
+  });
+  $('start').addEventListener('input', () => { hereXY = null; });
+  $('here').addEventListener('click', () => {
+    if (!navigator.geolocation) return msg('error', '这个浏览器不能获取位置，请直接输入地点。');
+    msg('loading', '正在获取我的位置…');
+    navigator.geolocation.getCurrentPosition(p => {
+      hereXY = p.coords.latitude.toFixed(6) + ',' + p.coords.longitude.toFixed(6);
+      $('start').value = '我的位置'; msg();
+    }, () => msg('error', '无法获取位置。请允许位置权限，或直接输入地点。'), { enableHighAccuracy: true, timeout: 10000 });
+  });
+
+  function msg(kind, text) { const m = $('msg'); m.className = kind || ''; m.textContent = text || ''; }
+
+  $('f').addEventListener('submit', async e => {
+    e.preventDefault();
+    const wants = [...$('wants').querySelectorAll('[aria-pressed=true]')].map(b => b.dataset.w);
+    const start = $('start').value.trim();
+    if (!wants.length) return msg('error', ERR.no_want);
+    if (!start && !hereXY) return msg('error', ERR.no_start);
+    const q = new URLSearchParams({ start, want: wants.join(','), pace: $('pace').querySelector('[aria-pressed=true]').dataset.p, quiet: $('quiet').checked ? '1' : '0' });
+    if (hereXY) q.set('start_xy', hereXY);
+    $('go').disabled = true; $('result').style.display = 'none'; msg('loading', '正在安排路线…（大约需要几秒钟）');
+    try {
+      const d = await (await fetch('/api/trip?' + q.toString())).json();
+      if (!d.success) { msg('error', ERR[d.code] || ERR.error); return; }
+      msg(); last = d; render(d);
+    } catch (err) { msg('error', ERR.error); }
+    finally { $('go').disabled = false; }
+  });
+
+  function crowdTag(c) {
+    if (!c) return '';
+    const t = { quiet: ['quiet', '游客较少的街区'], normal: ['', '游客一般'], busy: ['busy', '游客多的街区'] }[c.level]; if (!t) return '';
+    return `<span class="tag ${t[0]}" title="游客数第 ${c.rank} 位（共 ${c.of} 个街区）">${t[1]}</span>`;
+  }
+  function stopHTML(s, i) {
+    const street = (s.kind === 'food' || s.kind === 'cafe') && !s.partner;      // 가게 한 곳이 아니라 '가게가 모인 거리'
+    const head = s.name_zh ? esc(s.name_zh) : street ? esc(KIND[s.kind]) : `<span class="ko">${esc(s.name)}</span>`;
+    let h = `<li class="stop"><div class="n num">${i + 1}</div><div class="body"><h3>${head}</h3>`;
+    if (s.name_zh || street) h += `<div class="kname ko">${esc(s.name)}</div>`;
+    h += '<div class="tags">';
+    if (s.partner) h += '<span class="tag ad">合作（广告）</span>';
+    h += `<span class="tag">${esc(s.partner ? (s.kind === 'cafe' ? '咖啡店' : '餐厅') : KIND[s.kind] || '')}</span>`;
+    if (s.menu_zh) h += '<span class="tag">有中文菜单</span>';
+    if (s.halal) h += '<span class="tag">清真</span>';
+    if (s.night_view) h += '<span class="tag">夜景</span>';
+    h += crowdTag(s.crowd) + '</div>';
+    if (s.partner && s.intro_zh) h += `<p>${esc(s.intro_zh)}</p>`;
+    if (s.partner && s.offer_zh) h += `<p>🎁 ${esc(s.offer_zh)}</p>`;
+    if ((s.kind === 'food' || s.kind === 'cafe') && !s.partner) {
+      h += `<p>200 米内聚集了 <b class="num">${esc(s.count)}</b> 家${s.kind === 'cafe' ? '咖啡店' : '餐厅'}` + (s.kinds && s.kinds.length ? `：${esc(s.kinds.join('、'))}` : '') + '</p>';
+      if (s.examples && s.examples.length) h += `<p class="sub">例如：<span class="ko">${esc(s.examples.slice(0, 3).join('、'))}</span></p>`;
+      h += '<p class="sub">不是按评分选的，而是按店铺聚集的程度选的。请到了以后自己挑一家。</p>';
+    }
+    if (s.kind === 'halal' && !s.partner) h += '<p class="sub">这是按店名搜索到的餐厅，是否有清真认证请向店家确认。</p>';
+    if (s.address) h += `<p class="sub ko">${esc(s.address)}</p>`;
+    h += `<div class="acts"><button type="button" data-show="${i}">🚕 给司机看</button>`
+       + `<a target="_blank" rel="noopener" href="https://map.kakao.com/link/map/${encodeURIComponent(s.name)},${s.lat},${s.lng}">Kakao 地图</a>`
+       + (s.phone ? `<a href="tel:${esc(s.phone)}">📞 ${esc(s.phone)}</a>` : '') + '</div></div></li>';
+    return h;
+  }
+  function legHTML(l, night) {
+    if (l.mode === 'walk') {
+      return `<li class="leg walk"><div class="line"><span class="ic">🚶</span><div><b>步行约 <span class="num">${l.min}</span> 分钟</b>（约 ${km(l.dist_m)}）`
+           + `<small><a href="${esc(l.map_url)}">${night ? '看路线（夜间优先走亮的路）' : '看步行路线'}</a></small></div></div></li>`;
+    }
+    let h = '<li class="leg">';
+    if (l.bus) {
+      const b = l.bus, fare = b.fare ? (b.fare[0] === b.fare[1] ? won(b.fare[0]) : won(b.fare[0]) + '~' + won(b.fare[1])) + ' 韩元' : '';
+      h += `<div class="line"><span class="ic">🚌</span><div><b>公交 <span class="num ko">${esc(b.no)}</span> 路</b> · 约 <span class="num">${b.min}</span> 分钟（含步行和等车）`
+         + (fare ? ` · <b class="num">${fare}</b>` : '')
+         + `<small><span class="ko">${esc(b.board)}</span>${b.board_zh ? '（' + esc(b.board_zh) + '）' : ''} 上车 → <span class="ko">${esc(b.alight)}</span>${b.alight_zh ? '（' + esc(b.alight_zh) + '）' : ''} 下车</small></div></div>`;
+    } else {
+      h += '<div class="line"><span class="ic">🚌</span><div>没有找到不用换乘的公交<small>可能需要换乘，请点下面的链接查看</small></div></div>';
+    }
+    const t = l.taxi;
+    h += `<div class="line"><span class="ic">🚕</span><div><b>出租车 大约 <span class="num">${won(t.low)}~${won(t.high)}</span> 韩元</b>`
+       + (t.min ? ` · 约 <span class="num">${t.min}</span> 分钟` : '') + `（约 ${km(l.dist_m)}）`
+       + (t.night ? '<small>已计入深夜加价 20%（23:00~04:00）</small>' : '') + '</div></div>';
+    h += `<div class="line"><span class="ic"></span><div><a href="${esc(l.map_url)}">查看公交路线和车站</a></div></div></li>`;
+    return h;
+  }
+
+  function render(d) {
+    const n = d.stops.length;
+    $('sum').innerHTML = `从 <b><span class="ko">${esc(d.start.name)}</span></b> 出发并返回 · <b class="num">${n}</b> 个地方 · 全程约 <b class="num">${km(d.total_m)}</b>`;
+    let notes = '';
+    if (d.night) notes += `<p class="note night">🌙 现在是晚上（${esc(d.time)}）。步行路段的链接会优先推荐路灯多的路。</p>`;
+    if (d.missing && d.missing.length) notes += `<p class="note">附近没有找到足够的：${esc(d.missing.map(k => KIND[k] || k).join('、'))}。</p>`;
+    if (d.quiet) notes += '<p class="note">已优先选择游客较少的街区。</p>';
+    $('notes').innerHTML = notes;
+    let h = `<li class="stop home"><div class="n">🏨</div><div class="body"><h3 class="ko">${esc(d.start.name)}</h3></div></li>`;
+    d.stops.forEach((s, i) => { h += legHTML(d.legs[i], d.night) + stopHTML(s, i); });
+    h += legHTML(d.legs[n], d.night) + `<li class="stop home"><div class="n">🏨</div><div class="body"><h3>回到出发地</h3></div></li>`;
+    $('tl').innerHTML = h;
+    const rides = d.legs.filter(l => l.mode === 'ride');
+    $('total').innerHTML = rides.length ? `如果乘车路段全部坐出租车：大约 <b class="num">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b> 韩元` : '全程都可以步行。';
+    const fb = d.fare_basis;
+    $('fine').innerHTML = [
+      `公交票价：干线·支线 1,150 韩元（刷交通卡），急行 2,000~3,000 韩元，机场大巴 600 路 4,500~5,500 韩元（${esc(fb.bus_asof)} 标准）。`,
+      `出租车费用是估算：起步价 ${won(fb.taxi_base)} 韩元（${fb.taxi_base_m / 1000} 公里），之后每 ${fb.taxi_step_m} 米 ${fb.taxi_step_won} 韩元（${esc(fb.taxi_asof)} 标准）。堵车时会更贵，请以计价器为准。`,
+      '“游客多 / 较少”来自济州旅游大数据平台的街区月均游客数（移动通信数据），不是实时人流。',
+      '“合作（广告）”是与本服务合作的店铺。合作不会影响路线的安全评分。',
+      '地点和路线是每次即时查询的，本服务不保存您的位置和查询内容。',
+    ].map(t => `<li>${t}</li>`).join('');
+    $('fb').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', 'false'); b.disabled = false; }); $('fbDone').textContent = '';
+    $('result').style.display = 'block';
+    drawMap(d);
+    $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // 给司机看: 한국어 이름·주소를 크게
+  $('tl').addEventListener('click', e => {
+    const b = e.target.closest('[data-show]'); if (!b || !last) return;
+    const s = last.stops[+b.dataset.show];
+    $('showName').textContent = s.name;
+    $('showAddr').textContent = s.address || (s.examples && s.examples[0] ? '(' + s.examples[0] + ' 근처)' : '');
+    $('show').style.display = 'flex'; $('showClose').focus();
+  });
+  $('showClose').addEventListener('click', () => { $('show').style.display = 'none'; });
+  $('show').addEventListener('click', e => { if (e.target === $('show')) $('show').style.display = 'none'; });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') $('show').style.display = 'none'; });
+
+  // 평가: 좋아요/별로예요만 보냄 (위치·동선은 보내지 않음)
+  $('fb').addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b || !last) return;
+    $('fb').querySelectorAll('button').forEach(x => { x.setAttribute('aria-pressed', x === b); x.disabled = true; });
+    try {
+      await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating: b.dataset.r, reasons: [], mode: 'trip', lang: 'zh', themes: (last.wants || []).join('+') + ' ' + last.pace }) });
+      $('fbDone').textContent = '谢谢您的评价！';
+    } catch (err) { $('fbDone').textContent = ''; }
+  });
+
+  // 지도 (카카오 지도). 못 띄우면 지도 없이 목록만 보여 줌
+  let sdk = null, map = null, drawn = [];
+  function loadSdk() {
+    if (sdk) return sdk;
+    sdk = (async () => {
+      const key = (await (await fetch('/api/config')).json()).kakao_js_key;
+      if (!key) throw new Error('no key');
+      await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&appkey=' + encodeURIComponent(key); sc.onload = ok; sc.onerror = no; document.head.appendChild(sc); });
+      await new Promise(ok => kakao.maps.load(ok));
+    })();
+    return sdk;
+  }
+  async function drawMap(d) {
+    try {
+      await loadSdk();
+      $('kmap').style.display = 'block';
+      const LL = (p) => new kakao.maps.LatLng(p.lat, p.lng);
+      if (!map) map = new kakao.maps.Map($('kmap'), { center: LL(d.start), level: 5 });
+      drawn.forEach(o => o.setMap(null)); drawn = [];
+      const pts = [d.start, ...d.stops, d.start], bounds = new kakao.maps.LatLngBounds();
+      d.legs.forEach((l, i) => {
+        const line = new kakao.maps.Polyline({ path: [LL(pts[i]), LL(pts[i + 1])], strokeWeight: 4, strokeColor: l.mode === 'walk' ? '#0E6E7E' : '#8A9399',
+                                               strokeOpacity: .9, strokeStyle: l.mode === 'walk' ? 'solid' : 'shortdash' });
+        line.setMap(map); drawn.push(line);
+      });
+      const pin = (p, label, cls) => { const el = document.createElement('div'); el.className = 'pin num ' + (cls || ''); el.textContent = label;
+        const o = new kakao.maps.CustomOverlay({ position: LL(p), content: el, yAnchor: .5, xAnchor: .5 }); o.setMap(map); drawn.push(o); bounds.extend(LL(p)); };
+      pin(d.start, '住', 'home'); d.stops.forEach((s, i) => pin(s, String(i + 1)));
+      map.relayout(); map.setBounds(bounds, 40, 40, 40, 40);
+    } catch (err) { $('kmap').style.display = 'none'; }
+  }
+
+  // 주소에 start 가 있으면 바로 계산 (숙소 QR 등에서 열 때)
+  const u = new URLSearchParams(location.search);
+  if (u.get('start')) { $('start').value = u.get('start'); if (u.get('start_xy')) hereXY = u.get('start_xy'); $('f').requestSubmit(); }
+})();
+</script>
+</body>
+</html>

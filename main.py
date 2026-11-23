@@ -2563,7 +2563,7 @@ def _fb_clean(body):
     lat = lng = None
     themes = re.sub(r"[^0-9A-Za-z가-힣 +·]", "", str(body.get("themes") or ""))[:60].strip() or None
     mode = str(body.get("mode") or "")
-    mode = mode if mode in ("route", "loop", "run") else None
+    mode = mode if mode in ("route", "loop", "run", "trip") else None      # trip = 중국어 하루 동선 페이지(/zh)
     try:
         score = float(body.get("score")); score = round(score, 1) if 0 <= score <= 100 else None
     except (TypeError, ValueError):
@@ -5302,6 +5302,14 @@ def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, r
             "shortest_elevation": ({k: v for k, v in base_slope.items() if k != "profile"} if base_slope else None),
             "query": query}
     return result
+
+# [2026-11-23] 중국어권 관광객용 '하루 동선' 페이지(/zh)와 주소(/api/trip). 따로 둔 파일(trip_zh.py)에서 붙임 — 기존 기능은 그대로
+try:
+    import trip_zh
+    trip_zh.register(app, sys.modules[__name__])
+except Exception as _e:
+    print(f"⚠️ [하루 동선] 붙이지 못했어요 (다른 기능은 그대로 동작): {type(_e).__name__}: {_e}")
+#  (아래 MCP 가 '/' 에 붙기 전에 넣어야 /zh, /api/trip 이 먼저 잡힘)
 
 # [수정 2026-10-15 #34] PlayMCP(카카오) 같은 원격 MCP용: 같은 서버의 /mcp 주소로 MCP 도구를 엶 (MCP_HTTP=1 일 때만)
 #  - 내 PC의 Claude 앱은 지금처럼 mcp_server.py 를 직접 실행(stdio)하므로 영향 없음
