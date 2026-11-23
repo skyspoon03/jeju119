@@ -870,7 +870,97 @@ def _tmap_quota_ok():
         _tmap_quota["count"] += 1
         return True
 
+# ───────── [2026-11-23] 걷는 길 예비: 카카오맵 '도보 경로 조회' (2026-07-21부터 열린 API, 심사 없이 하루 1,000건 무료) ─────────
+#  티맵이 길을 주지 못할 때(하루 한도를 다 썼거나, 응답이 없거나, 오류)만 부름. 평소 결과는 그대로 티맵 것.
+#  문서: GET https://dapi.kakao.com/v2/routing/walk  (start_x·start_y·end_x·end_y, via_x·via_y 는 쉼표로 5곳까지, route_mode)
+#        응답 status == "OK" 일 때 route.properties.totalDistance/totalTime, route.legs[].steps[].path.points = [[x, y], …]
+#  받은 길은 이 요청에서만 쓰고 저장하지 않음 (카카오 정책: 실시간 호출만 허용).
+#  무료 한도를 넘겨 돈이 나가지 않게 하루 호출 수를 우리 쪽에서도 셈 (KAKAO_WALK_DAILY_LIMIT, 기본 900. 0이면 예비를 끔)
+KAKAO_WALK_DAILY_LIMIT = int(os.environ.get("KAKAO_WALK_DAILY_LIMIT", "900"))
+_kakao_walk_quota = {"day": None, "count": 0}
+_kakao_walk_health = {"result": None, "at": 0.0}      # 마지막으로 불렀을 때 됐는지만 기억 (길 자체는 기억하지 않음). /api/status?check=walk 에서 봄
+_KAKAO_WALK_SKIP = ("도로", "경로", "대로", "통로", "진로", "가로", "세로", "바로", "위로", "아래로", "뒤로", "앞으로",
+                    "왼쪽길", "오른쪽길", "큰길", "골목길", "샛길", "갈림길", "지름길")
+_KAKAO_ROAD_RE = re.compile(r"([가-힣0-9A-Za-z]{1,14}?(?:대로|번길|안길|로|길))(?=(?:을|를|로|으로|에서|에|과|와)?(?:[\s),.·]|$))")
+
+
+def _kakao_walk_quota_ok():
+    if KAKAO_WALK_DAILY_LIMIT <= 0: return False
+    today = datetime.now().strftime("%Y-%m-%d")
+    with _tmap_quota_lock:
+        if _kakao_walk_quota["day"] != today:
+            _kakao_walk_quota.update(day=today, count=0)
+        if _kakao_walk_quota["count"] >= KAKAO_WALK_DAILY_LIMIT:
+            return False
+        _kakao_walk_quota["count"] += 1
+        return True
+
+
+def _kakao_walk_mark(result):
+    import time as _t
+    _kakao_walk_health.update(result=str(result)[:160], at=_t.time())
+
+
+def _fetch_kakao_walk(s_lat, s_lng, e_lat, e_lng, search_option=0, pass_list=""):
+    """카카오맵 도보 경로 조회. 티맵 함수와 같은 모양으로 돌려줌: (좌표줄, 거리 m, 시간 초, 도로 이름들, 단계 안내). 못 받으면 None"""
+    if not KAKAO_API_KEY or not _kakao_walk_quota_ok(): return None
+    # 티맵 옵션 → 카카오 옵션: 10(최단)·30(최단, 계단 제외)은 최단 경로, 나머지(0 추천·4 큰길 우선)는 넓은 길 우선
+    params = {"start_x": f"{float(s_lng):.6f}", "start_y": f"{float(s_lat):.6f}", "end_x": f"{float(e_lng):.6f}", "end_y": f"{float(e_lat):.6f}",
+              "route_mode": "SHORTEST" if int(search_option or 0) in (10, 30) else "BROAD_FIRST"}
+    via = [q.split(",") for q in str(pass_list or "").split("_") if q.count(",") == 1][:5]      # 티맵 형식 "경도,위도_경도,위도"
+    if via:
+        params["via_x"] = ",".join(v[0].strip() for v in via); params["via_y"] = ",".join(v[1].strip() for v in via)
+    try:
+        r = _HTTP.get("https://dapi.kakao.com/v2/routing/walk", headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params=params, timeout=4)
+        if r.status_code != 200:
+            print(f"⚠️ [걷는 길 예비] 카카오 도보 경로 응답 {r.status_code} {str(getattr(r, 'text', ''))[:120]}")
+            _kakao_walk_mark(f"HTTP {r.status_code} {str(getattr(r, 'text', ''))[:120]}")
+            return None
+        js = r.json()
+        if not isinstance(js, dict) or js.get("status") != "OK":
+            print(f"⚠️ [걷는 길 예비] 카카오 도보 경로 결과 {js.get('status') if isinstance(js, dict) else type(js).__name__}")
+            _kakao_walk_mark(js.get("status") if isinstance(js, dict) else "응답 모양이 다름")
+            return None
+        route = js.get("route") or {}
+        props = route.get("properties") or {}
+        poly, steps, names = [], [], []
+        for leg in route.get("legs") or []:
+            for st in leg.get("steps") or []:
+                sp = st.get("properties") or {}
+                pts = (st.get("path") or {}).get("points") or []
+                for q in pts:
+                    pt = [float(q[1]), float(q[0])]                      # [위도, 경도]
+                    if not poly or poly[-1] != pt: poly.append(pt)
+                g = str(sp.get("guidance") or "").strip()
+                if g and (not steps or steps[-1]["text"] != g):
+                    try: la, lo = float(sp.get("y")), float(sp.get("x"))
+                    except (TypeError, ValueError): la, lo = (float(pts[0][1]), float(pts[0][0])) if pts else (None, None)
+                    if la is not None: steps.append({"text": g, "lat": la, "lng": lo})
+                    names += [m for m in _KAKAO_ROAD_RE.findall(g) if m not in _KAKAO_WALK_SKIP and not m.endswith("으로") and len(m) >= 3]
+        if len(poly) < 2:
+            _kakao_walk_mark("OK인데 길 좌표가 없음")
+            return None
+        _kakao_walk_mark("OK")
+        return poly, int(props.get("totalDistance") or 0), int(props.get("totalTime") or 0), filter_pure_road_names(names), steps
+    except Exception as e:
+        print(f"⚠️ [걷는 길 예비] 카카오 도보 경로를 받지 못했어요 ({type(e).__name__})")
+        _kakao_walk_mark(f"오류 {type(e).__name__}")
+        return None
+
+
 def fetch_tmap_pedestrian_route_advanced(s_lat, s_lng, e_lat, e_lng, search_option=0, pass_list=""):
+    """걷는 길 한 개 받기: 티맵 먼저, 티맵이 못 주면 카카오맵 도보 경로로 한 번 더"""
+    got = _fetch_tmap_walk(s_lat, s_lng, e_lat, e_lng, search_option=search_option, pass_list=pass_list)
+    if got and got[0]: return got
+    alt = _fetch_kakao_walk(s_lat, s_lng, e_lat, e_lng, search_option=search_option, pass_list=pass_list)
+    if alt:
+        box = getattr(_req_state, "tmap_err", None)
+        if isinstance(box, dict): box["kakao_walk"] = box.get("kakao_walk", 0) + 1      # 이 요청에서 카카오 길을 썼다는 표시 (안내문에 씀)
+        return alt
+    return got
+
+
+def _fetch_tmap_walk(s_lat, s_lng, e_lat, e_lng, search_option=0, pass_list=""):
     url = "https://apis.openapi.sk.com/tmap/routes/pedestrian?version=1"
     headers = {"appKey": TMAP_API_KEY, "Content-Type": "application/x-www-form-urlencoded"}
     payload = {
@@ -2530,8 +2620,18 @@ def feedback_reasons():
 
 
 @app.api_route("/api/status", methods=["GET", "HEAD"])
-def read_status():
-    return {"status": "ok", "engine": "Jeju SAFE-119 Ready", "elevation": DEM is not None, "bus": bus.status().get("ready", False)}
+def read_status(check: str = ""):
+    out = {"status": "ok", "engine": "Jeju SAFE-119 Ready", "elevation": DEM is not None, "bus": bus.status().get("ready", False)}
+    if check == "walk":
+        # [2026-11-23] 걷는 길 예비(카카오맵 도보 경로)가 실제로 되는지 확인. 10분에 한 번만 진짜로 불러 봄 (무료 횟수를 아끼려고)
+        import time as _t
+        if _t.time() - _kakao_walk_health["at"] > 600:
+            _fetch_kakao_walk(33.499534, 126.531171, 33.497537, 126.529572)      # 제주시청 → 300m쯤 떨어진 곳
+        out["walk_backup"] = {"result": _kakao_walk_health["result"] or ("꺼짐" if KAKAO_WALK_DAILY_LIMIT <= 0 else "아직 불러 보지 않음"),
+                              "checked_sec_ago": int(_t.time() - _kakao_walk_health["at"]) if _kakao_walk_health["at"] else None,
+                              "used_today": _kakao_walk_quota["count"], "limit": KAKAO_WALK_DAILY_LIMIT,
+                              "tmap_used_today": _tmap_quota["count"], "tmap_limit": TMAP_DAILY_LIMIT}
+    return out
 
 @app.get("/api/route/{rid}")
 def get_saved_route(rid: str):
@@ -5112,6 +5212,10 @@ def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, r
     _gap = _data_gap_notice(darks, best.get("distance_m"))
     if _gap:
         notice = f"{notice} {_gap}" if notice else _gap
+    # [2026-11-23] 티맵이 길을 주지 못해 카카오맵 도보 길찾기로 계산한 경우, 그렇게 했다고 알려 줌
+    if (getattr(_req_state, "tmap_err", None) or {}).get("kakao_walk"):
+        _kw = "티맵 길찾기가 응답하지 않아 카카오맵 도보 길찾기로 계산한 길이에요."
+        notice = f"{notice} {_kw}" if notice else _kw
     s_enc, e_enc = urllib.parse.quote(s_info['name']), urllib.parse.quote(e_info['name'])
     kmap_url = f"https://map.kakao.com/link/from/{s_enc},{s_info['lat']},{s_info['lng']}/to/{e_enc},{e_info['lat']},{e_info['lng']}"
     # [수정 2026-10-15 #26] 지도 링크에는 '검색 조건'만 담고, 페이지를 열 때 다시 계산함 (서버에 검색 결과를 저장하지 않음)
