@@ -2421,9 +2421,10 @@ def read_config():
 
 # ───────────────────────── [2026-11-22] 길 평가(피드백) 받기 ─────────────────────────
 #  웹 지도에서 "이 길 어땠나요?"에 사용자가 직접 고른 답만 받음 (회원가입·이름 없음).
-#  저장하는 것: 좋아요/별로예요, 고른 이유, 사용자가 지도에서 직접 누른 '별로였던 자리', 길 종류, 우리가 계산한 안전 점수.
-#  저장하지 않는 것: 출발지·도착지, 걸은 길 좌표(티맵에서 받은 것), 장소 검색 결과(카카오에서 받은 것), 접속 주소(IP), 기기 번호.
-#   → 카카오·티맵에서 받은 것은 저장하지 않는다는 원칙 그대로. 누른 자리는 지도 위의 점일 뿐 사용자의 위치가 아님.
+#  저장하는 것: 좋아요/별로예요, 고른 이유, 길 종류, 우리가 계산한 안전 점수.
+#  저장하지 않는 것: 출발지·도착지, 걸은 길 좌표(티맵에서 받은 것), 장소 검색 결과(카카오에서 받은 것),
+#   지도에서 누른 자리의 좌표(카카오 지도에서 얻은 것 — 2026-11-23부터 받지 않음), 접속 주소(IP), 기기 번호.
+#   → 카카오·티맵에서 받은 것은 저장하지 않는다는 원칙 그대로.
 #  저장 위치: SUPABASE_URL·SUPABASE_KEY 가 있으면 그 표(route_feedback)에, 없으면 서버의 임시 파일(서버가 다시 켜지면 사라짐).
 #  지금은 모으기만 함 — 추천 점수에 반영하는 것은 평가가 충분히 쌓인 뒤에.
 #  저장소에 만들어 둘 표 (Supabase SQL 편집기에 그대로 붙여 넣기):
@@ -2466,14 +2467,10 @@ def _fb_clean(body):
     if rating not in ("up", "down"): return None, "좋았는지 별로였는지 골라 주세요."
     reasons = [r for r in (body.get("reasons") or []) if isinstance(r, str) and r in FEEDBACK_REASONS] if isinstance(body.get("reasons"), list) else []
     reasons = sorted(set(reasons)) if rating == "down" else []
+    # [2026-11-23] 지도에서 누른 자리(좌표)는 받지도 저장하지도 않음.
+    #  카카오 개발자 포럼에서 카카오 지도 담당 계정이 "사용자가 지도에서 직접 지정한 좌표의 DB 저장 및 활용은 불가"라고 답한 것을 확인함
+    #  (devtalk.kakao.com/t/topic/151842, 2026-09-27). 보내와도 버리고, 표의 spot_lat·spot_lng 칸은 항상 비워 둠.
     lat = lng = None
-    spot = body.get("spot")
-    if rating == "down" and isinstance(spot, (list, tuple)) and len(spot) == 2:
-        try:
-            a, b = float(spot[0]), float(spot[1])
-            if 33.0 <= a <= 34.1 and 126.0 <= b <= 127.1: lat, lng = round(a, 5), round(b, 5)      # 제주 밖이면 버림
-        except (TypeError, ValueError):
-            pass
     themes = re.sub(r"[^0-9A-Za-z가-힣 +·]", "", str(body.get("themes") or ""))[:60].strip() or None
     mode = str(body.get("mode") or "")
     mode = mode if mode in ("route", "loop", "run") else None

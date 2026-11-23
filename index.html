@@ -492,16 +492,17 @@
               <button type="button" class="chip" data-reason="data" aria-pressed="false" data-zh="路灯·信息与实际不符">가로등·정보가 실제와 달라요</button>
               <button type="button" class="chip" data-reason="other" aria-pressed="false" data-zh="其他">그 밖에</button>
             </div>
-            <p class="fb-q" data-zh="哪个位置不好？（可不选）">어디가 별로였나요? (안 골라도 돼요)</p>
+            <!-- [2026-11-23] '지도에서 그 자리 누르기'는 끔: 카카오 지도에서 누른 좌표는 저장하면 안 된다는 카카오 답변을 확인함. 단추는 숨기고 좌표도 보내지 않음 -->
+            <p class="fb-q" style="display:none" data-zh="哪个位置不好？（可不选）">어디가 별로였나요? (안 골라도 돼요)</p>
             <div class="fb-row">
-              <button type="button" class="ghost" id="fbPick" data-zh="📍 在地图上点那个位置">📍 지도에서 그 자리 누르기</button>
+              <button type="button" class="ghost" id="fbPick" style="display:none" data-zh="📍 在地图上点那个位置">📍 지도에서 그 자리 누르기</button>
               <span id="fbSpot"></span>
             </div>
             <button type="button" id="fbSend" data-zh="发送">보내기</button>
           </div>
         </div>
         <p id="fbDone" style="display:none"></p>
-        <p class="source" id="fbNote" data-zh="匿名保存。只保存你选的答案和你在地图上点的位置，不保存出发地、目的地和走过的路线。">이름 없이 저장돼요. 고른 답과 지도에서 직접 누른 자리만 남고, 출발지·도착지·걸은 길은 저장하지 않아요.</p>
+        <p class="source" id="fbNote" data-zh="匿名保存。只保存你选的答案，不保存出发地、目的地、走过的路线和位置。">이름 없이 저장돼요. 고른 답만 남고, 출발지·도착지·걸은 길·위치는 저장하지 않아요.</p>
       </div>
 
       <div class="block" id="stopsSection" style="display:none">
@@ -776,7 +777,7 @@
   }
   async function fbSend() {
     if (!fb.rate) return;
-    const body = { rating: fb.rate, reasons: [...fb.reasons], spot: fb.rate === 'down' ? fb.spot : null, lang: ZH ? 'zh' : 'ko', ...(fb.ctx || {}) };
+    const body = { rating: fb.rate, reasons: [...fb.reasons], lang: ZH ? 'zh' : 'ko', ...(fb.ctx || {}) };      // [2026-11-23] 지도에서 누른 자리는 보내지 않음
     $('fbSend').disabled = true; document.querySelectorAll('#fbRate [data-rate]').forEach(b => b.disabled = true);
     try {
       const r = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
