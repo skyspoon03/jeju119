@@ -3260,6 +3260,77 @@ def _far_from_line(pts, poly):
     return max(min(_pt_seg_m(p, poly[i], poly[i + 1]) for i in range(len(poly) - 1)) for p in pts)
 
 
+def _car_path_ok(pts, poly, info):
+    """받은 찻길이 버스 길로 쓸 만한지: 정류장을 곧게 이은 길이의 0.8~1.5배 안, 양 끝과 모든 정류장이 선 근처. → 안 되면 까닭, 되면 None"""
+    base, got = _poly_len(pts), _poly_len(poly)
+    if not (0.8 * base - 100 <= got <= 1.5 * base + 300): return f"길이가 안 맞음 (정류장 {int(base)}m, 찻길 {int(got)}m; {info})"
+    d0 = haversine_distance(poly[0][0], poly[0][1], pts[0][0], pts[0][1])
+    d1 = haversine_distance(poly[-1][0], poly[-1][1], pts[-1][0], pts[-1][1])
+    if d0 > 300 or d1 > 300: return f"끝점이 정류장에서 멂 ({int(d0)}m, {int(d1)}m; {info})"
+    far = _far_from_line(pts, poly)
+    if far > 250: return f"선이 정류장을 지나지 않음 (가장 먼 정류장 {int(far)}m; {info})"
+    return None
+
+
+# [2026-11-23] 버스가 가는 길은 카카오모빌리티 '다중 경유지 길찾기'를 먼저 씀 (자동차 길찾기 — 걷는 길용 API는 카카오모빌리티에 없음)
+#  · 경유지를 30곳까지 넣을 수 있어 정류장을 거의 다 지나게 그릴 수 있음 (티맵은 5곳까지라 정류장을 띄엄띄엄 골라야 했음)
+#  · 무료 한도가 하루 5,000건이고, 티맵 한도를 걷는 길 찾기에 온전히 남겨 둘 수 있음
+#  · 지금 쓰는 카카오 REST 키 그대로 씀. 안 되면(권한·한도·엉뚱한 길) 예전처럼 티맵 → 정류장을 이은 선 순서로 넘어감
+#  문서: POST https://apis-navi.kakaomobility.com/v1/waypoints/directions, 좌표는 x=경도 y=위도,
+#        응답 routes[0].sections[].roads[].vertexes = [x1, y1, x2, y2, …]
+KAKAO_NAVI_WAYPOINTS_MAX = 30
+
+
+def _kakao_car_path(pts, why=None):
+    """pts = [(위도, 경도), …] 정류장을 차례로 지나는 찻길 (카카오모빌리티 다중 경유지 길찾기). 못 받으면 None"""
+    tag = "[카카오 길찾기] "
+    def no(msg):
+        if why is not None: why.append(tag + msg)
+        return None
+    if not KAKAO_API_KEY or len(pts) < 2: return None
+    via = list(pts[1:-1])
+    if len(via) > KAKAO_NAVI_WAYPOINTS_MAX:
+        n = KAKAO_NAVI_WAYPOINTS_MAX
+        via = [via[int(round(i * (len(via) - 1) / (n - 1.0)))] for i in range(n)]
+    body = {"origin": {"x": round(pts[0][1], 6), "y": round(pts[0][0], 6)},
+            "destination": {"x": round(pts[-1][1], 6), "y": round(pts[-1][0], 6)},
+            "waypoints": [{"x": round(q[1], 6), "y": round(q[0], 6)} for q in via],
+            "priority": "RECOMMEND", "summary": False, "alternatives": False, "road_details": False}
+    try:
+        rr = _HTTP.post("https://apis-navi.kakaomobility.com/v1/waypoints/directions", json=body, timeout=3.5,
+                        headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}", "Content-Type": "application/json"})
+        if rr.status_code != 200:
+            try:
+                ej = rr.json(); em = str(ej.get("msg") or ej.get("message") or ej.get("code") or "")[:80] if isinstance(ej, dict) else ""
+            except Exception: em = ""
+            print(f"⚠️ [버스 길] 카카오 길찾기 응답 {rr.status_code} → 티맵으로 넘어가요")
+            return no(f"응답 {rr.status_code}" + (f" ({em})" if em else ""))
+        res = rr.json()
+        routes = (res.get("routes") or []) if isinstance(res, dict) else []
+        if not routes: return no("경로 없음")
+        r0 = routes[0]
+        if r0.get("result_code") not in (0, None):
+            return no(f"길찾기 결과 {r0.get('result_code')} ({str(r0.get('result_msg') or '')[:60]})")
+        poly, n_road = [], 0
+        for sec in r0.get("sections") or []:
+            for road in sec.get("roads") or []:
+                v = road.get("vertexes") or []
+                n_road += 1
+                for i in range(0, len(v) - 1, 2):
+                    pt = [round(float(v[i + 1]), 5), round(float(v[i]), 5)]      # [위도, 경도]
+                    if not poly or poly[-1] != pt: poly.append(pt)
+        if len(poly) < 2: return no("길 좌표 없음")
+        try: total = int(((r0.get("summary") or {}).get("distance")) or 0)
+        except Exception: total = 0
+        bad = _car_path_ok(pts, poly, f"도로 {n_road}개, 카카오 거리 {total}m, 경유 {len(via)}곳")
+        return no(bad) if bad else poly
+    except requests.exceptions.Timeout:
+        return no("응답 시간 초과")
+    except Exception as e:
+        print(f"⚠️ [버스 길] 카카오 길찾기를 받지 못했어요 ({type(e).__name__})")
+        return no(f"오류 {type(e).__name__}")
+
+
 def _tmap_car_once(pts, via, option, why):
     """티맵 자동차 길찾기 한 번. → 선 좌표 또는 None (까닭은 why 에 적음. 키 같은 비밀은 넣지 않음)"""
     tag = f"[옵션 {option}, 경유 {len(via)}곳] "
@@ -3312,15 +3383,9 @@ def _tmap_car_once(pts, via, option, why):
             keys = ",".join(sorted(res.keys())[:5]) if isinstance(res, dict) else type(res).__name__
             return no(f"길 좌표 없음 (받은 항목: {keys})")
         info = f"선 조각 {n_line}개(겹침 {n_dup}개 뺌), 티맵 거리 {int(total)}m"
-        # 엉뚱하게 돌아가는 길(유턴·먼 우회)이면 쓰지 않음: 정류장을 곧게 이은 길이의 0.8~1.5배 안, 양 끝과 모든 정류장이 선 근처
-        base, got = _poly_len(pts), _poly_len(poly)
-        if not (0.8 * base - 100 <= got <= 1.5 * base + 300): return no(f"길이가 안 맞음 (정류장 {int(base)}m, 찻길 {int(got)}m; {info})")
-        d0 = haversine_distance(poly[0][0], poly[0][1], pts[0][0], pts[0][1])
-        d1 = haversine_distance(poly[-1][0], poly[-1][1], pts[-1][0], pts[-1][1])
-        if d0 > 300 or d1 > 300: return no(f"끝점이 정류장에서 멂 ({int(d0)}m, {int(d1)}m; {info})")
-        far = _far_from_line(pts, poly)
-        if far > 250: return no(f"선이 정류장을 지나지 않음 (가장 먼 정류장 {int(far)}m; {info})")
-        return poly
+        # 엉뚱하게 돌아가는 길(유턴·먼 우회)이면 쓰지 않음
+        bad = _car_path_ok(pts, poly, info)
+        return no(bad) if bad else poly
     except requests.exceptions.Timeout:
         return no("티맵 응답 시간 초과")
     except Exception as e:
@@ -3347,24 +3412,35 @@ def _tmap_car_path(pts, why=None, max_tries=3):
     return None
 
 
+def _split_pts(pts, max_hops, max_chunks):
+    """정류장 줄을 max_hops 칸 이하 조각으로 고르게 나눔 (조각끼리 끝 정류장을 하나씩 겹침)"""
+    hops = len(pts) - 1
+    k = max(1, min(max_chunks, -(-hops // max_hops)))
+    cut = [round(i * hops / k) for i in range(k + 1)]
+    return [pts[cut[i]:cut[i + 1] + 1] for i in range(k)]
+
+
 def _bus_ride_path(o):
-    """→ {"coords": [[위도, 경도], …], "kind": "road"(도로 따라)/"stops"(정류장을 곧게 이음), "stops": [지나는 정류장 …]}"""
+    """→ {"coords": [[위도, 경도], …], "kind": "road"(도로 따라)/"stops"(정류장을 곧게 이음), "src": 길을 받은 곳, "stops": [지나는 정류장 …]}"""
     try:
         stops = _bus_leg_stops(o)
         pts = [(float(s["lat"]), float(s["lng"])) for s in stops]
-        # 정류장이 많으면 나눠서 받음 (한 번에 경유지 5곳까지라 촘촘할수록 실제 버스 길에 가까움. 티맵 호출은 많아도 4번)
-        hops = len(pts) - 1
-        k = max(1, min(4, -(-hops // 12)))
-        cut = [round(i * hops / k) for i in range(k + 1)]
-        chunks = [pts[cut[i]:cut[i + 1] + 1] for i in range(k)]
         why = []
-        got = _parallel([(lambda c=c: _tmap_car_path(c, why, 3 if k == 1 else 2)) for c in chunks])   # 티맵 호출을 아끼려고 긴 노선은 두 번까지만
+        # ① 카카오모빌리티: 한 번에 경유지 30곳까지 → 정류장 31칸마다 한 조각 (많아도 3번 부름)
+        chunks = _split_pts(pts, KAKAO_NAVI_WAYPOINTS_MAX + 1, 3)
+        got = _parallel([(lambda c=c: _kakao_car_path(c, why)) for c in chunks])
+        src = "kakao"
+        if not all(got):
+            # ② 티맵 자동차 길찾기: 한 번에 경유지 5곳까지라 12칸마다 한 조각 (많아도 4번, 긴 노선은 조각마다 두 번까지만 시도)
+            chunks = _split_pts(pts, 12, 4)
+            got = _parallel([(lambda c=c: _tmap_car_path(c, why, 3 if len(chunks) == 1 else 2)) for c in chunks])
+            src = "tmap" if any(got) else None
         coords = []
         for c, g in zip(chunks, got):
             for pt in (g or [[round(a, 5), round(b, 5)] for a, b in c]):
                 if not coords or coords[-1] != pt: coords.append(pt)
-        return {"coords": coords, "kind": "road" if all(got) else ("mixed" if any(got) else "stops"),
-                "why_not_road": (sorted(set(why)) or None),      # 도로를 따라 그리지 못한 까닭 (확인용, 화면에는 안 씀)
+        return {"coords": coords, "kind": "road" if all(got) else ("mixed" if any(got) else "stops"), "src": src,
+                "why_not_road": (sorted(set(why)) or None),      # 도로를 따라 그리지 못한(또는 다른 곳으로 넘어간) 까닭 (확인용, 화면에는 안 씀)
                 "stops": [{"name": s.get("name"), "lat": float(s["lat"]), "lng": float(s["lng"])} for s in stops]}
     except Exception as e:
         print(f"⚠️ [버스 길] 버스가 가는 길을 만들지 못했어요 ({type(e).__name__}: {e})")
