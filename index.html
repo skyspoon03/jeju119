@@ -14,10 +14,10 @@
   /* [수정 2026-10-15 #31] 화면 다시 꾸미기
      색: 현무암(글자) · 돌담(보조) · 바다(경로·버튼) · 감귤빛 가로등(불빛·강조) · 밤(어두운 구간) */
   :root {
-    --ink: #23292E; --sub: #5B646B; --faint: #8A9399; --line: #E3E6E4; --bg: #F6F7F5; --paper: #FFFFFF;
-    --sea: #0E6E7E; --sea-deep: #0A5562; --sea-soft: #E3F1F2;
-    --lamp: #EE7A1A; --lamp-soft: #FBE3C9; --glow: #F5B544;
-    --night: #2B3440;
+    --ink: #191F28; --sub: #4E5968; --faint: #8B95A1; --line: #E5E8EB; --bg: #F2F4F6; --paper: #FFFFFF;
+    --sea: #2272EB; --sea-deep: #1B5BC0; --sea-soft: #E8F1FE;
+    --lamp: #EE7A1A; --lamp-soft: #FBE3C9; --glow: #FFC83D;
+    --night: #333D4B; --edge: #D1D6DB; --card: 0 2px 12px rgba(25,31,40,.12); --pill: 0 1px 4px rgba(25,31,40,.16);
     --police: #2F5DA8; --store: #2E8B57; --safe: #D6457A; --theme: #EE7A1A; --stop: #F2C230; --short: #8A9399;
     --warn: #B4541A;
   }
@@ -318,7 +318,7 @@
   #mapErr { display: none; position: absolute; inset: 0; z-index: 30; background: var(--bg); padding: 48px 40px; font-size: 14px; line-height: 1.8; overflow: auto; }
   #mapErr code { background: var(--paper); padding: 1px 5px; border-radius: 4px; }
 
-  @media (max-width: 760px) {
+  @media (max-width: 759px) {
     body { flex-direction: column; }
     #mapWrap { order: -1; height: 42vh; flex: none; }
     #panel { width: 100%; flex: 1; min-height: 0; border-right: 0; border-top: 1px solid var(--line); }
@@ -335,6 +335,168 @@
   #langBtn, #helpBtn, #startHere, #introHideDay, #introClose2 { min-height: 36px; }
   .pageLinks a { display: inline-block; padding: 10px 4px; }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   [2026-11-27] 새 화면
+   · 검색할 때: 지도 위에 뜬 둥근 패널 (A·B 알약 입력칸, 검정 버튼)
+   · 결과: 문장 제목 + 줄 목록 (아이콘 · 제목 · 설명)
+   · 색: 글자·버튼은 검정(--ink), 지도 위 길 선은 파랑(--sea), 가로등은 노랑(--glow)
+   위쪽의 예전 규칙을 지우지 않고, 여기서 덮어씀 (문제가 생기면 이 묶음만 빼면 예전 화면으로 돌아감)
+   ═══════════════════════════════════════════════════════════════════════════ */
+.brand { gap: 4px; }
+.brand svg, .brand > div span { display: none; }
+.brand b { font-size: 17px; font-weight: 700; letter-spacing: -.02em; }
+#helpBtn, #langBtn { border: 0; background: none; border-radius: 10px; padding: 0 10px; min-height: 44px; font-size: 14px; color: #6B7684; margin: 0; }
+#helpBtn:hover, #langBtn:hover { color: var(--ink); background: var(--bg); }
+#summary, body.has-result #summary { display: none; }
+
+/* 묶음(카드) */
+.block { border: 0; border-radius: 16px; padding: 18px 20px; background: var(--paper); }
+.block h2 { font-size: 15px; font-weight: 700; color: var(--ink); margin-bottom: 10px; }
+#result > .block + .block, #busResult > .block + .block { margin-top: 8px; }
+#msg { margin: 0; border-radius: 16px; padding: 14px 16px; font-size: 14px; }
+.pageLinks { padding: 4px 20px 12px; gap: 16px; }
+
+/* 검색 */
+.seg { grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 3px; border-radius: 12px; margin-bottom: 14px; }
+.seg button { min-height: 40px; padding: 0; border-radius: 9px; font-weight: 500; color: var(--sub); }
+.seg button[aria-pressed="true"] { font-weight: 700; box-shadow: 0 1px 2px rgba(25,31,40,.10); }
+.places { border: 0; border-radius: 0; overflow: visible; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.places label, .places label:last-child { border: 1px solid var(--edge); border-radius: 24px; min-height: 48px; padding: 0 6px 0 14px; }
+.places label:focus-within { background: none; border-color: var(--ink); }
+.places .tag { background: var(--ink); color: #fff; font-weight: 700; }
+.places .tag.plus { background: none; color: var(--sub); font-size: 20px; font-weight: 400; }
+.places #stopsRow { border-style: dashed; border-color: #B0B8C1; }
+.places input { padding: 0; height: 46px; }
+#startHere { border: 0; background: var(--bg); color: var(--sub); font-weight: 500; font-size: 13px; padding: 0 12px; min-height: 36px; }
+#startHere.on { background: var(--ink); color: #fff; }
+.chip { border-color: var(--edge); padding: 0 14px; min-height: 40px; font-size: 14px; }
+.chip:hover { border-color: var(--ink); }
+.theme-wrap { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.theme-wrap > p { font-size: 13px; color: #6B7684; margin-bottom: 10px; }
+.theme-wrap > p b { font-size: 15px; color: var(--ink); margin-right: 4px; }
+#themeHint { display: block; color: var(--warn); }
+#themeHint:empty { display: none; }
+#themeChips:not(.open) .chip.extra:not([aria-pressed="true"]) { display: none; }
+#themeMore { border: 0; background: none; color: var(--sub); font-size: 14px; min-height: 40px; padding: 0 8px; cursor: pointer; }
+#themeMore:hover { color: var(--ink); }
+#minuteChips, #runChips { margin-top: 12px; }
+#searchBtn { margin-top: 16px; min-height: 52px; padding: 0 16px; border-radius: 26px; background: var(--ink); font-size: 16px; }
+#searchBtn:hover { background: #000; }
+#searchBtn:disabled { background: var(--faint); }
+#psInput { border-color: var(--edge); border-radius: 22px; padding: 0 16px; height: 44px; }
+#psBtn { border-radius: 22px; }
+
+/* 결과: 문장 제목 */
+.back { display: inline-flex; align-items: center; gap: 2px; border: 0; background: none; color: var(--sub); font-size: 14px;
+        min-height: 44px; margin: -12px 0 2px -8px; padding: 0 8px 0 4px; cursor: pointer; border-radius: 10px; }
+.back::before { content: ''; width: 18px; height: 18px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234E5968' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15 6-6 6 6 6'/%3E%3C/svg%3E") center / contain no-repeat; }
+.back:hover { color: var(--ink); background: var(--bg); }
+.route-title { font-size: 22px; font-weight: 700; line-height: 1.4; letter-spacing: -.02em; }
+.route-theme { display: block; margin-top: 6px; font-size: 15px; font-weight: 400; color: var(--sub); }
+#result .facts { display: none; }
+.strip { margin-top: 16px; }
+.follow-btn { margin: 16px 0 0; min-height: 52px; padding: 0 16px; border-radius: 26px; background: var(--ink); font-size: 16px; }
+.follow-btn:hover { background: #000; }
+.follow-btn.on, .follow-btn.on:hover { background: var(--paper); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.reason { margin-top: 14px; font-size: 14px; color: var(--sub); }
+.reason:empty, .notice:empty, .source:empty { display: none; }
+
+/* 결과: 줄 목록 (아이콘 · 제목 · 설명) */
+#scoreBlock { padding-bottom: 8px; }
+.sc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 4px; }
+#scoreBlock .sc-head h2 { font-size: 17px; margin: 0; }
+.sc-head small { font-size: 13px; color: #6B7684; }
+.row, .rowd > summary { display: flex; align-items: center; gap: 14px; padding: 11px 0; }
+.rowd > summary { list-style: none; cursor: pointer; font-size: inherit; font-weight: inherit; color: inherit; margin: 0; }
+.rowd[open] > summary { margin-bottom: 0; }
+.rowd > summary::-webkit-details-marker { display: none; }
+.ric { flex: none; width: 40px; height: 40px; border-radius: 12px; background: #EEF0F3; display: grid; place-items: center; }
+.ric.lampic { background: #FFF4D6; }
+.rtx { flex: 1; min-width: 0; }
+.rtx b { display: block; font-size: 15px; font-weight: 500; }
+.rtx small { display: block; font-size: 13px; color: #6B7684; }
+.rtx small:empty { display: none; }
+.rval { font-size: 15px; font-weight: 700; white-space: nowrap; }
+.chev { flex: none; width: 18px; height: 18px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238B95A1' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat; transition: transform .15s; }
+.rowd[open] > summary .chev { transform: rotate(90deg); }
+.rowd > :not(summary) { margin-left: 54px; }
+.rowd > .rule { margin-top: 4px; }
+.rowd[open] { padding-bottom: 10px; }
+.rowd.none > summary { cursor: default; pointer-events: none; }
+.rowd.none .chev { display: none; }
+@media (prefers-reduced-motion: reduce) { .chev { transition: none; } }
+
+/* 지도 위: '지도에 보일 것' 단추 */
+#layerBox { top: 16px; right: 16px; border-radius: 22px; box-shadow: var(--pill); min-width: 0; font-size: 14px; }
+#layerBox[open] { border-radius: 16px; min-width: 200px; box-shadow: var(--card); }
+#layerBox summary { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; font-weight: 500; }
+#layerBox summary::before { content: ''; width: 16px; height: 16px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23191F28' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 4 9 5-9 5-9-5z'/%3E%3Cpath d='m3 14 9 5 9-5'/%3E%3C/svg%3E") center / contain no-repeat; }
+#layerBox summary::after, #layerBox[open] summary::after { content: none; }
+#layerBox[open] summary { margin-bottom: 0; }
+#saveFab { box-shadow: var(--pill); font-weight: 500; }
+#placeCard, #followBar { border-radius: 16px; box-shadow: var(--card); }
+
+/* 버스 안내·장소 찾기 결과·가게 카드의 버튼도 같은 모양으로 */
+.bus-steps .ic { color: var(--ink); }
+.bus-steps .ic.bus { color: #fff; }
+#psList .acts button, #psList .acts a.go, #placeCard .pc-acts button, #placeCard .pc-acts a { width: auto; margin-top: 0; min-height: 36px; padding: 0 14px;
+    border-color: var(--edge); color: var(--ink); font-weight: 500; display: inline-flex; align-items: center; }
+#psList .acts button.go, #placeCard .pc-acts .go { background: var(--ink); border-color: var(--ink); color: #fff; }
+#layerBox { z-index: 14; }
+
+/* ── 넓은 화면: 지도가 화면 전체, 패널은 왼쪽 위에 뜸 ── */
+@media (min-width: 760px) {
+  body { display: block; position: relative; }
+  #mapWrap { position: absolute; inset: 0; height: auto; }
+  #panel { position: absolute; left: 16px; top: 16px; width: 372px; height: auto; max-height: calc(100% - 32px);
+           background: transparent; border: 0; z-index: 40; gap: 8px; pointer-events: none; }
+  #panel > * { pointer-events: auto; }
+  .brand { background: var(--paper); border: 0; border-radius: 16px; box-shadow: var(--card); padding: 4px 8px 4px 18px; flex: none; }
+  #panelScroll { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px;
+                 margin: -4px -12px -12px; padding: 4px 12px 12px; scrollbar-width: thin; }
+  #panelScroll > * { flex: none; }
+  .block, #msg.error, #msg.loading, #msg.ok { box-shadow: var(--card); }
+  .pageLinks { background: var(--paper); border-radius: 16px; box-shadow: var(--card); padding: 12px 20px; }
+  .pageLinks a { color: #6B7684; }
+
+  /* 장소 찾기: 지도 위쪽 한 줄 */
+  #mapWrap > #placeSearch { position: absolute; left: 404px; top: 16px; right: 196px; z-index: 12; background: none; box-shadow: none; padding: 0;
+                            border-radius: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; pointer-events: none; }
+  #mapWrap > #placeSearch > * { pointer-events: auto; }
+  #mapWrap #psForm { flex: 0 1 310px; min-width: 0; align-items: center; gap: 0; height: 44px; padding: 0 4px 0 14px; background: var(--paper);
+                     border-radius: 22px; box-shadow: var(--pill); }
+  #mapWrap #psForm::before { content: ''; flex: none; width: 16px; height: 16px; margin-right: 8px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B7684' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m16 16 4 4'/%3E%3C/svg%3E") center / contain no-repeat; }
+  #mapWrap #psInput { border: 0; border-radius: 0; padding: 0; height: 42px; background: none; font-size: 14px; }
+  #mapWrap #psInput:focus { outline: none; }
+  #mapWrap #psForm:focus-within { box-shadow: var(--pill), 0 0 0 2px var(--ink); }
+  #mapWrap #psBtn { background: none; color: var(--sub); font-size: 13px; font-weight: 500; padding: 0 12px; height: 36px; }
+  #mapWrap #psBtn:hover { color: var(--ink); background: var(--bg); }
+  #mapWrap #psChips { margin: 0; }
+  #mapWrap #psChips .chip { border: 0; min-height: 44px; box-shadow: var(--pill); }
+  #mapWrap #psChips .chip:hover { background: var(--bg); }
+  #mapWrap #psResult { flex: 0 0 100%; max-width: 380px; max-height: min(60vh, 520px); overflow-y: auto; background: var(--paper);
+                       border-radius: 16px; box-shadow: var(--card); padding: 14px 16px; }
+  #mapWrap #intro { left: 404px; top: 72px; max-height: calc(100% - 88px); width: min(460px, calc(100% - 420px)); box-shadow: var(--card); }
+  #placeCard { left: 404px; bottom: 16px; width: min(380px, calc(100% - 420px)); }
+  #followBar { left: 404px; right: 16px; bottom: 16px; }
+  #mapErr { padding-left: 430px; }
+}
+
+/* ── 좁은 화면(휴대폰): 지도 아래 회색 바탕에 흰 묶음 ── */
+@media (max-width: 759px) {
+  #panel { background: var(--bg); border-top: 0; }
+  .brand { background: var(--paper); border-bottom: 0; padding: 2px 6px 2px 16px; }
+  body.has-result .brand { padding-top: 2px; padding-bottom: 2px; }
+  #panelScroll { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+  #panelScroll > * { flex: none; }
+  .block { padding: 18px; }
+  #msg { margin: 0; }
+  #layerBox { top: 8px; right: 8px; }
+  #psChips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: -18px; padding-right: 18px; }
+  #psChips .chip { flex: none; }
+  body.has-result #panelScroll > #placeSearch { display: none; }   /* 휴대폰: 결과가 나오면 결과 문장이 바로 보이게 */
+}
 </style>
 </head>
 <body>
@@ -342,10 +504,10 @@
 <aside id="panel">
   <div class="brand">
     <svg width="26" height="30" viewBox="0 0 26 30" aria-hidden="true">
-      <path d="M8 29V9a5 5 0 0 1 5-5h5" fill="none" stroke="#23292E" stroke-width="2.2" stroke-linecap="round"/>
-      <path d="M15 4h8l-1.5 4h-5z" fill="#23292E"/>
+      <path d="M8 29V9a5 5 0 0 1 5-5h5" fill="none" stroke="#191F28" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M15 4h8l-1.5 4h-5z" fill="#191F28"/>
       <path d="M16.2 9.5 13 18h12l-3.2-8.5z" fill="#EE7A1A" opacity=".28"/>
-      <path d="M4 29h8" stroke="#23292E" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M4 29h8" stroke="#191F28" stroke-width="2.2" stroke-linecap="round"/>
     </svg>
     <div><b data-zh="安心济州">안심제주</b><span data-zh="用路灯和安全设施挑选的济州步行路线">가로등과 안전시설로 고른 제주 걷기 길</span></div>
     <button type="button" id="langBtn" lang="zh-CN" title="中文 / 한국어">中文</button>
@@ -360,15 +522,15 @@
   <div id="panelScroll">
     <div class="block" id="placeSearch">
       <form id="psForm" autocomplete="off" role="search">
-        <input id="psInput" type="search" enterkeyhint="search" placeholder="🔍 카페, 화장실… (내 위치 주변) 또는 '시청 주변 카페'" data-zh-placeholder="🔍 咖啡店、厕所…（我的位置附近）" aria-label="장소 찾기" data-zh-aria-label="找地点">
+        <input id="psInput" type="search" enterkeyhint="search" placeholder="장소 찾기 (예: 시청 주변 카페)" data-zh-placeholder="查找附近地点（咖啡店、厕所…）" aria-label="장소 찾기" data-zh-aria-label="找地点">
         <button type="submit" id="psBtn" data-zh="查找">찾기</button>
       </form>
       <div class="chips" id="psChips">
-        <button type="button" class="chip" data-ps="카페" data-zh="☕ 咖啡店">☕ 카페</button>
-        <button type="button" class="chip" data-ps="음식점" data-zh="🍚 餐厅">🍚 음식점</button>
-        <button type="button" class="chip" data-ps="편의점" data-zh="🏪 便利店">🏪 편의점</button>
-        <button type="button" class="chip" data-ps="화장실" data-zh="🚻 厕所">🚻 화장실</button>
-        <button type="button" class="chip" data-ps="약국" data-zh="💊 药店">💊 약국</button>
+        <button type="button" class="chip" data-ps="카페" data-zh="咖啡店">카페</button>
+        <button type="button" class="chip" data-ps="음식점" data-zh="餐厅">음식점</button>
+        <button type="button" class="chip" data-ps="편의점" data-zh="便利店">편의점</button>
+        <button type="button" class="chip" data-ps="화장실" data-zh="厕所">화장실</button>
+        <button type="button" class="chip" data-ps="약국" data-zh="药店">약국</button>
       </div>
       <div id="psResult" style="display:none">
         <p class="hours" id="psHead"></p>
@@ -379,15 +541,15 @@
     <div class="block" id="searchBlock">
       <form id="searchForm" autocomplete="off">
         <div class="seg" role="group" aria-label="안내 방식" data-zh-aria-label="导航方式">
-          <button type="button" data-mode="route" aria-pressed="true" data-zh="路线导航">길안내</button>
-          <button type="button" data-mode="loop" aria-pressed="false" data-zh="散步（回到起点）">산책 (돌아오기)</button>
-          <button type="button" data-mode="bus" aria-pressed="false" data-zh="公交 + 步行">버스 + 걷기</button>
-          <button type="button" data-mode="run" aria-pressed="false" data-zh="跑步路线">러닝 코스</button>
+          <button type="button" data-mode="route" aria-pressed="true" data-zh="导航" data-zh-title="路线导航">길안내</button>
+          <button type="button" data-mode="loop" aria-pressed="false" title="출발한 곳으로 돌아오는 산책" data-zh="散步" data-zh-title="散步（回到起点）">산책</button>
+          <button type="button" data-mode="bus" aria-pressed="false" title="버스 + 걷기" data-zh="公交" data-zh-title="公交 + 步行">버스</button>
+          <button type="button" data-mode="run" aria-pressed="false" title="러닝 코스" data-zh="跑步" data-zh-title="跑步路线">러닝</button>
         </div>
         <div class="places">
-          <label><span class="tag" style="background:var(--sea)" data-zh="起">출</span><input id="startInput" placeholder="출발지 — 장소 이름이나 도로명 주소" data-zh-placeholder="出发地（常见景点可输入中文）" required><button type="button" id="startHere" title="지금 내 위치에서 출발" data-zh-title="从我现在的位置出发" data-zh="📍 我的位置">📍 내 위치</button></label>
-          <label id="endRow"><span class="tag" style="background:var(--lamp)" data-zh="终">도</span><input id="endInput" placeholder="도착지" data-zh-placeholder="目的地"></label>
-          <label id="stopsRow"><span class="tag" style="background:var(--stop);color:var(--ink)">★</span><input id="stopsInput" placeholder="꼭 들를 곳 (선택, 여러 곳은 쉼표로)" data-zh-placeholder="途经地点（可选，多个用逗号隔开）"></label>
+          <label><span class="tag" aria-hidden="true">A</span><input id="startInput" placeholder="출발지 (장소 이름이나 주소)" data-zh-placeholder="出发地（常见景点可输入中文）" required><button type="button" id="startHere" title="지금 내 위치에서 출발" data-zh-title="从我现在的位置出发" data-zh="我的位置">내 위치</button></label>
+          <label id="endRow"><span class="tag" aria-hidden="true">B</span><input id="endInput" placeholder="도착지" data-zh-placeholder="目的地"></label>
+          <label id="stopsRow"><span class="tag plus" aria-hidden="true">+</span><input id="stopsInput" placeholder="들를 곳 추가 (여러 곳은 쉼표로)" data-zh-placeholder="途经地点（可选，多个用逗号隔开）"></label>
         </div>
         <div class="minutes chips" id="minuteChips" role="group" aria-label="산책 시간" data-zh-aria-label="散步时间">
           <button type="button" class="chip" data-min="15" data-zh="15分钟">15분</button>
@@ -406,19 +568,20 @@
           <p class="hours" style="width:100%;margin:4px 0 0" data-zh="不填目的地：沿海岸跑到一半折返，原路回到起点（选“单程”则一直往前）。填写目的地：跑到目的地。">도착지를 비우면 해안을 따라 가다가 반환점에서 돌아 같은 길로 돌아와요 ('편도'를 고르면 한 방향). 도착지를 적으면 거기까지 가요.</p>
         </div>
         <div class="theme-wrap" id="themeWrap">
-          <p><span data-zh="想走什么样的路？可以多选">어떤 길로 갈까요? 여러 개 함께 고를 수 있어요</span> <span id="themeHint" style="color:var(--faint)"></span></p>
+          <p><b data-zh="想走什么样的路？">어떤 길로 갈까요?</b> <span data-zh="可以多选">여러 개 골라도 돼요</span> <span id="themeHint"></span></p>
           <div class="chips" id="themeChips" role="group" aria-label="경로 종류" data-zh-aria-label="路线类型">
             <button type="button" class="chip" data-theme="빠른 길" data-zh="最快的路">빠른 길</button>
             <button type="button" class="chip" data-theme="밝은 길" aria-pressed="true" data-zh="明亮的路">밝은 길</button>
             <button type="button" class="chip" data-theme="평지 길" data-zh="平坦的路">평지 길</button>
-            <button type="button" class="chip" data-theme="언덕 길" title="오르막이 많은 길 (운동할 때)" data-zh-title="上坡多的路（适合运动）" data-zh="坡路（运动）">언덕 길</button>
-            <button type="button" class="chip" data-theme="새로운 길" data-zh="新路线">새로운 길</button>
+            <button type="button" class="chip extra" data-theme="언덕 길" title="오르막이 많은 길 (운동할 때)" data-zh-title="上坡多的路（适合运动）" data-zh="坡路（运动）">언덕 길</button>
+            <button type="button" class="chip extra" data-theme="새로운 길" data-zh="新路线">새로운 길</button>
             <button type="button" class="chip" data-theme="바닷가 길" data-zh="海边的路">바닷가 길</button>
             <button type="button" class="chip" data-theme="카페가 많은 길" data-zh="咖啡店多的路">카페 많은 길</button>
-            <button type="button" class="chip" data-theme="음식점이 많은 길" data-zh="餐厅多的路">음식점 많은 길</button>
-            <button type="button" class="chip" data-theme="관광지가 많은 길" data-zh="景点多的路">관광지 많은 길</button>
-            <button type="button" class="chip" data-theme="옷가게가 많은 길" data-zh="服装店多的路">옷가게 많은 길</button>
-            <button type="button" class="chip" data-theme="__custom" data-zh="自己输入">직접 입력</button>
+            <button type="button" class="chip extra" data-theme="음식점이 많은 길" data-zh="餐厅多的路">음식점 많은 길</button>
+            <button type="button" class="chip extra" data-theme="관광지가 많은 길" data-zh="景点多的路">관광지 많은 길</button>
+            <button type="button" class="chip extra" data-theme="옷가게가 많은 길" data-zh="服装店多的路">옷가게 많은 길</button>
+            <button type="button" class="chip extra" data-theme="__custom" data-zh="自己输入">직접 입력</button>
+            <button type="button" id="themeMore" aria-expanded="false" data-zh="更多">더 보기</button>
           </div>
           <div id="customWrap"><input id="customInput" placeholder="많았으면 하는 장소 (예: 약국, 꽃집, 공원)" data-zh-placeholder="希望沿途多的地点（例如：药店、花店、公园）"></div>
         </div>
@@ -429,19 +592,19 @@
     <div id="msg" role="status"></div>
 
     <section id="intro" aria-label="서비스 소개" data-zh-aria-label="服务介绍">
-      <button type="button" id="introClose" aria-label="소개 닫기" data-zh-aria-label="关闭介绍">✕</button>
+      <button type="button" id="introClose" aria-label="소개 닫기" data-zh-aria-label="关闭介绍">×</button>
       <h2 data-zh="济州的夜路，带你走更亮、更舒适的路">제주 밤길, 더 밝고 편한 길로 안내해요</h2>
       <p data-zh="一般的地图应用只告诉你最快的路。安心济州用济州的公共数据逐段分析道路，按照你想要的条件挑选路线。">일반 지도 앱은 빠른 길만 알려줘요. 안심제주는 제주의 공공데이터로 길을 하나하나 따져 보고, 내가 원하는 조건에 맞는 길을 골라 줘요.</p>
       <ul class="feat">
-        <li><span class="ic" style="background:var(--lamp-soft)"><svg width="18" height="20" viewBox="0 0 26 30" aria-hidden="true"><path d="M8 29V9a5 5 0 0 1 5-5h5" fill="none" stroke="#23292E" stroke-width="2.6" stroke-linecap="round"/><path d="M15 4h8l-1.5 4h-5z" fill="#EE7A1A"/></svg></span>
+        <li><span class="ic" style="background:var(--lamp-soft)"><svg width="18" height="20" viewBox="0 0 26 30" aria-hidden="true"><path d="M8 29V9a5 5 0 0 1 5-5h5" fill="none" stroke="#191F28" stroke-width="2.6" stroke-linecap="round"/><path d="M15 4h8l-1.5 4h-5z" fill="#EE7A1A"/></svg></span>
           <div><b data-zh="路灯多的明亮道路">가로등이 많은 밝은 길</b><span data-zh="根据济州市、西归浦市路灯和安防灯的位置，计算道路亮度和昏暗路段，再加上派出所、便利店、女性安心回家路，给出满分100分的安全分数。">제주시·서귀포시 가로등·보안등 위치로 길의 밝기와 어두운 구간을 계산하고, 파출소·편의점·여성안심귀갓길까지 더해 100점 만점 안전 점수를 매겨요.</span></div></li>
-        <li><span class="ic" style="background:var(--sea-soft)"><svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true"><path d="M1 13 7 5l4 4 3-3 5 7z" fill="#0E6E7E"/></svg></span>
+        <li><span class="ic" style="background:var(--sea-soft)"><svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true"><path d="M1 13 7 5l4 4 3-3 5 7z" fill="#2272EB"/></svg></span>
           <div><b data-zh="避开上坡的平坦道路">오르막을 피하는 평지 길</b><span data-zh="用公开的高程数据（数字高程模型）计算上下坡。推婴儿车或陪老人散步时，可以选更省力的路。">공개 높이 자료(수치표고모델)로 오르막·내리막을 계산해요. 유모차나 어르신과 걸을 때 덜 힘든 길을 고를 수 있어요.</span></div></li>
-        <li><span class="ic" style="background:#FEF7DC"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 1v16M1 9h16" stroke="#23292E" stroke-width="2.4" stroke-linecap="round"/></svg></span>
+        <li><span class="ic" style="background:#FEF7DC"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 1v16M1 9h16" stroke="#191F28" stroke-width="2.4" stroke-linecap="round"/></svg></span>
           <div><b data-zh="组合多个条件">조건을 섞어서 고르기</b><span data-zh="同时选择“明亮的路 + 平坦的路”等多个条件，会找出最能同时满足的路线。也可以加上咖啡店、餐厅、海边多的路，或自己输入的地点。">"밝은 길 + 평지 길"처럼 여러 개를 함께 고르면, 둘 다 가장 잘 맞추는 길을 찾아요. 카페·음식점·바닷가가 많은 길이나 직접 적은 장소도 섞을 수 있어요.</span></div></li>
-        <li><span class="ic" style="background:var(--bg)"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" fill="none" stroke="#23292E" stroke-width="2.2"/><circle cx="9" cy="2.5" r="2.3" fill="#0E6E7E"/></svg></span>
+        <li><span class="ic" style="background:var(--bg)"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" fill="none" stroke="#191F28" stroke-width="2.2"/><circle cx="9" cy="2.5" r="2.3" fill="#2272EB"/></svg></span>
           <div><b data-zh="散步路线和途经地点">산책 코스와 꼭 들를 곳</b><span data-zh="生成回到出发地的30分钟散步路线，也能找出顺路经过指定店铺的路线。">출발지로 돌아오는 30분 산책 코스를 만들고, "우진해장국 들렀다 가기"처럼 들를 가게를 넣은 길도 찾아요.</span></div></li>
-        <li><span class="ic" style="background:var(--bg)"><svg width="22" height="12" viewBox="0 0 22 12" aria-hidden="true"><rect x="1" y="4" width="20" height="5" rx="2.5" fill="#F5B544"/><rect x="5" y="4" width="5" height="5" fill="#2B3440"/></svg></span>
+        <li><span class="ic" style="background:var(--bg)"><svg width="22" height="12" viewBox="0 0 22 12" aria-hidden="true"><rect x="1" y="4" width="20" height="5" rx="2.5" fill="#FFC83D"/><rect x="5" y="4" width="5" height="5" fill="#333D4B"/></svg></span>
           <div><b data-zh="一眼看清整条路">걷는 길 한눈에 보기</b><span data-zh="结果上方的色带一次显示昏暗路段和上坡。在色带上移动，地图上会标出对应的位置。">결과 위의 띠에서 어두운 구간과 오르막을 한 번에 봐요. 띠 위를 움직이면 지도에 그 지점이 표시돼요.</span></div></li>
       </ul>
       <div class="demo">
@@ -460,7 +623,8 @@
     </section>
 
     <div id="result">
-      <div class="block">
+      <div class="block" id="headBlock">
+        <button type="button" class="back" data-zh="修改条件">조건 바꾸기</button>
         <h1 class="route-title" id="rTitle"></h1>
         <span class="route-theme" id="rTheme"></span>
         <div class="facts">
@@ -469,50 +633,18 @@
           <div class="score"><b class="num" id="sScore">-</b><small data-zh="安全分数">안전 점수</small></div>
         </div>
 
-        <button type="button" class="follow-btn" id="followBtn" data-zh="📍 用我的位置跟着走">📍 내 위치로 따라 걷기</button>
         <div class="strip" id="strip">
           <svg id="stripSvg" viewBox="0 0 360 120" role="img" aria-label="출발부터 도착까지 높낮이와 밝기" data-zh-aria-label="从出发到到达的高低起伏和亮度"></svg>
           <div class="strip-read" id="stripRead">띠 위에 올려 보면 지도에 그 지점이 표시돼요</div>
-          <div class="strip-key"><span data-zh='<i style="background:var(--glow)"></i>有路灯的路段'><i style="background:var(--glow)"></i>가로등 있는 구간</span><span data-zh='<i style="background:var(--night)"></i>昏暗路段'><i style="background:var(--night)"></i>어두운 구간</span><span id="keyElev" data-zh='<i style="background:var(--sea)"></i>高低起伏'><i style="background:var(--sea)"></i>높낮이</span></div>
+          <div class="strip-key"><span data-zh='<i style="background:var(--glow)"></i>有路灯的路段'><i style="background:var(--glow)"></i>가로등 있는 구간</span><span data-zh='<i style="background:var(--night)"></i>昏暗路段'><i style="background:var(--night)"></i>어두운 구간</span><span id="keyElev" data-zh='<i style="background:var(--faint)"></i>高低起伏'><i style="background:var(--faint)"></i>높낮이</span></div>
         </div>
+        <button type="button" class="follow-btn" id="followBtn" data-zh="用我的位置跟着走">내 위치로 따라 걷기</button>
 
         <p class="reason" id="rReason"></p>
         <p class="notice" id="rNotice"></p>
         <div class="suggest" id="rSuggest"></div>
         <p class="source" id="rSource"></p>
         <button class="ghost" id="otherLoopBtn" type="button" style="display:none" data-zh="看另一个方向的路线">다른 방향 코스 보기</button>
-      </div>
-
-      <!-- [2026-11-22] 길 평가: 사용자가 직접 고른 답과 지도에서 직접 누른 자리만 보냄 (이름·출발지·도착지·걸은 길은 보내지 않음) -->
-      <div class="block" id="fbBlock">
-        <h2 data-zh="这条路怎么样？">이 길 어땠나요?</h2>
-        <div id="fbAsk">
-          <div class="chips" id="fbRate">
-            <button type="button" class="chip" data-rate="up" aria-pressed="false" data-zh="👍 不错">👍 좋았어요</button>
-            <button type="button" class="chip" data-rate="down" aria-pressed="false" data-zh="👎 不太好">👎 별로예요</button>
-          </div>
-          <div id="fbMore" style="display:none">
-            <p class="fb-q" data-zh="哪里不好？（可多选）">무엇이 별로였나요? (여러 개 골라도 돼요)</p>
-            <div class="chips" id="fbReasons">
-              <button type="button" class="chip" data-reason="dark" aria-pressed="false" data-zh="太暗">어두워요</button>
-              <button type="button" class="chip" data-reason="blocked" aria-pressed="false" data-zh="路不通·没有路">길이 막혔어요·없어요</button>
-              <button type="button" class="chip" data-reason="steep" aria-pressed="false" data-zh="太陡·台阶多">가팔라요·계단이 많아요</button>
-              <button type="button" class="chip" data-reason="detour" aria-pressed="false" data-zh="绕得太远">너무 돌아가요</button>
-              <button type="button" class="chip" data-reason="cars" aria-pressed="false" data-zh="车多·没有人行道">차가 많아요·인도가 없어요</button>
-              <button type="button" class="chip" data-reason="data" aria-pressed="false" data-zh="路灯·信息与实际不符">가로등·정보가 실제와 달라요</button>
-              <button type="button" class="chip" data-reason="other" aria-pressed="false" data-zh="其他">그 밖에</button>
-            </div>
-            <!-- [2026-11-23] '지도에서 그 자리 누르기'는 끔: 카카오 지도에서 누른 좌표는 저장하면 안 된다는 카카오 답변을 확인함. 단추는 숨기고 좌표도 보내지 않음 -->
-            <p class="fb-q" style="display:none" data-zh="哪个位置不好？（可不选）">어디가 별로였나요? (안 골라도 돼요)</p>
-            <div class="fb-row">
-              <button type="button" class="ghost" id="fbPick" style="display:none" data-zh="📍 在地图上点那个位置">📍 지도에서 그 자리 누르기</button>
-              <span id="fbSpot"></span>
-            </div>
-            <button type="button" id="fbSend" data-zh="发送">보내기</button>
-          </div>
-        </div>
-        <p id="fbDone" style="display:none"></p>
-        <p class="source" id="fbNote" data-zh="匿名保存。只保存你选的答案，不保存出发地、目的地、走过的路线和位置。">이름 없이 저장돼요. 고른 답만 남고, 출발지·도착지·걸은 길·위치는 저장하지 않아요.</p>
       </div>
 
       <div class="block" id="stopsSection" style="display:none">
@@ -533,43 +665,59 @@
         <p class="hours" style="margin-top:6px" data-zh="沿路每一段选出离道路最近的地点。不考虑口味和评分。">길 따라 구간마다 길에서 가장 가까운 곳을 골랐어요. 맛·평점은 반영하지 않아요.</p>
       </div>
 
-      <div class="block" id="elevSection" style="display:none">
-        <h2 data-zh="高低起伏">높낮이</h2>
-        <p id="elevText" style="font-size:14px;line-height:1.6"></p>
-        <p class="rule" id="elevRule"></p>
-      </div>
-
-      <div class="block">
-        <h2><span data-zh="安全分数">안전 점수</span> <span class="num" id="scTotal" style="color:var(--ink)"></span></h2>
-        <div class="bars">
-          <div>
-            <div class="bar-top"><span data-zh="路灯">가로등</span><small class="num" id="scLampTxt"></small></div>
-            <div class="bar"><i id="scLampBar" style="background:var(--glow);width:0"></i></div>
-          </div>
-          <div>
-            <div class="bar-top"><span data-zh="安全设施">안전시설</span><small class="num" id="scFacTxt"></small></div>
-            <div class="bar"><i id="scFacBar" style="background:var(--store);width:0"></i></div>
-          </div>
-        </div>
-        <div class="counts">
-          <span style="--c:var(--police)" id="cPolice"></span>
-          <span style="--c:var(--store)" id="cStore"></span>
-          <span style="--c:var(--safe)" id="cSafe"></span>
-          <span style="--c:var(--glow)" id="cLamp"></span>
-        </div>
-        <p class="rule" id="scRule"></p>
-      </div>
-
-      <div class="block">
-        <h2 data-zh="昏暗路段">어두운 구간</h2>
-        <ul class="list" id="darkList"></ul>
-      </div>
-
-      <div class="block">
-        <details>
-          <summary data-zh="分步导航">단계별 길안내 (필요할 때만)</summary>
+      <div class="block" id="scoreBlock">
+        <div class="sc-head"><h2><span data-zh="安全分数">안전 점수</span> <span class="num" id="scTotal"></span></h2><small data-zh="满分100分">100점 만점</small></div>
+        <div class="row"><span class="ric lampic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A5D00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.4.3.6.8.6 1.2h6c0-.4.2-.9.6-1.2A6 6 0 0 0 12 3z"/></svg></span><span class="rtx"><b data-zh="路灯">가로등</b><small id="cLamp"></small></span><b class="rval num" id="scLampTxt"></b></div>
+        <div class="row"><span class="ric"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#333D4B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5c0 4.6 2.9 8.3 7 10 4.1-1.7 7-5.4 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg></span><span class="rtx"><b data-zh="安全设施">안전시설</b><small id="cFac"></small></span><b class="rval num" id="scFacTxt"></b></div>
+        <details class="rowd" id="darkBlock">
+          <summary><span class="ric"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#333D4B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></span><span class="rtx"><b data-zh="昏暗路段">어두운 구간</b><small id="darkSum"></small></span><i class="chev"></i></summary>
+          <ul class="list" id="darkList"></ul>
+        </details>
+        <details class="rowd" id="elevSection" style="display:none">
+          <summary><span class="ric"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#333D4B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7c5 0 7 3 10 6s5 4 8 4"/><path d="M3 20h18"/></svg></span><span class="rtx"><b data-zh="高低起伏">높낮이</b><small id="elevSum"></small></span><i class="chev"></i></summary>
+          <p id="elevText" style="font-size:14px;line-height:1.6"></p>
+          <p class="rule" id="elevRule"></p>
+        </details>
+        <details class="rowd" id="stepsBlock">
+          <summary><span class="ric"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#333D4B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg></span><span class="rtx"><b data-zh="分步导航">단계별 길안내</b><small id="stepSum"></small></span><i class="chev"></i></summary>
           <ul class="list" id="stepList"></ul>
         </details>
+        <details class="rowd" id="ruleBlock">
+          <summary><span class="ric"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#333D4B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></span><span class="rtx"><b data-zh="分数怎么算">점수 계산 방법</b></span><i class="chev"></i></summary>
+          <p class="rule" id="scRule"></p>
+        </details>
+      </div>
+
+      <!-- [2026-11-22] 길 평가: 사용자가 직접 고른 답과 지도에서 직접 누른 자리만 보냄 (이름·출발지·도착지·걸은 길은 보내지 않음) -->
+      <div class="block" id="fbBlock">
+        <h2 data-zh="这条路怎么样？">이 길 어땠나요?</h2>
+        <div id="fbAsk">
+          <div class="chips" id="fbRate">
+            <button type="button" class="chip" data-rate="up" aria-pressed="false" data-zh="不错">좋았어요</button>
+            <button type="button" class="chip" data-rate="down" aria-pressed="false" data-zh="不太好">별로예요</button>
+          </div>
+          <div id="fbMore" style="display:none">
+            <p class="fb-q" data-zh="哪里不好？（可多选）">무엇이 별로였나요? (여러 개 골라도 돼요)</p>
+            <div class="chips" id="fbReasons">
+              <button type="button" class="chip" data-reason="dark" aria-pressed="false" data-zh="太暗">어두워요</button>
+              <button type="button" class="chip" data-reason="blocked" aria-pressed="false" data-zh="路不通·没有路">길이 막혔어요·없어요</button>
+              <button type="button" class="chip" data-reason="steep" aria-pressed="false" data-zh="太陡·台阶多">가팔라요·계단이 많아요</button>
+              <button type="button" class="chip" data-reason="detour" aria-pressed="false" data-zh="绕得太远">너무 돌아가요</button>
+              <button type="button" class="chip" data-reason="cars" aria-pressed="false" data-zh="车多·没有人行道">차가 많아요·인도가 없어요</button>
+              <button type="button" class="chip" data-reason="data" aria-pressed="false" data-zh="路灯·信息与实际不符">가로등·정보가 실제와 달라요</button>
+              <button type="button" class="chip" data-reason="other" aria-pressed="false" data-zh="其他">그 밖에</button>
+            </div>
+            <!-- [2026-11-23] '지도에서 그 자리 누르기'는 끔: 카카오 지도에서 누른 좌표는 저장하면 안 된다는 카카오 답변을 확인함. 단추는 숨기고 좌표도 보내지 않음 -->
+            <p class="fb-q" style="display:none" data-zh="哪个位置不好？（可不选）">어디가 별로였나요? (안 골라도 돼요)</p>
+            <div class="fb-row">
+              <button type="button" class="ghost" id="fbPick" style="display:none" data-zh="在地图上点那个位置">지도에서 그 자리 누르기</button>
+              <span id="fbSpot"></span>
+            </div>
+            <button type="button" id="fbSend" data-zh="发送">보내기</button>
+          </div>
+        </div>
+        <p id="fbDone" style="display:none"></p>
+        <p class="source" id="fbNote" data-zh="匿名保存。只保存你选的答案，不保存出发地、目的地、走过的路线和位置。">이름 없이 저장돼요. 고른 답만 남고, 출발지·도착지·걸은 길·위치는 저장하지 않아요.</p>
       </div>
 
       <div class="block links" id="extraLinks"></div>
@@ -577,6 +725,7 @@
 
     <div id="busResult">
       <div class="block">
+        <button type="button" class="back" data-zh="修改条件">조건 바꾸기</button>
         <h1 class="route-title" id="bTitle"></h1>
         <div class="facts">
           <div><b class="num" id="bTotal">-</b><small data-zh="全程大约">전체 약</small></div>
@@ -598,12 +747,12 @@
 
 <div id="mapWrap">
   <div id="map"></div>
-  <details id="layerBox" open><summary data-zh="地图显示内容">지도에 보일 것</summary><div id="layerChecks"></div>
+  <details id="layerBox"><summary data-zh="地图显示内容">지도에 보일 것</summary><div id="layerChecks"></div>
     <div id="savedBox">
-      <div class="sv-head"><span data-zh="⭐ 我保存的地点">⭐ 내가 저장한 곳</span><span id="savedCount"></span></div>
-      <button type="button" id="saveHere" data-zh="📍 保存我现在的位置">📍 지금 내 위치 저장</button>
+      <div class="sv-head"><span data-zh="我保存的地点">내가 저장한 곳</span><span id="savedCount"></span></div>
+      <button type="button" id="saveHere" data-zh="保存我现在的位置">지금 내 위치 저장</button>
       <ul id="savedList"></ul>
-      <div class="sv-head" id="trackHead" data-zh="🚶 走过的路">🚶 걸은 길</div>
+      <div class="sv-head" id="trackHead" data-zh="走过的路">걸은 길</div>
       <ul id="trackList"></ul>
       <p class="sv-help" data-zh="点地图上的店铺会显示店铺信息，点空白处可以保存位置（只保存在这台设备里）。">지도에서 가게를 누르면 가게 정보가, 빈 곳을 누르면 위치 저장이 떠요. 저장은 이 기기 안에만 돼요.</p>
       <button type="button" id="savedClear" data-zh="全部删除">모두 지우기</button>
@@ -614,11 +763,11 @@
       <button type="button" id="fCenter" title="내 위치로" data-zh-title="回到我的位置">◎</button><button type="button" id="fStop" data-zh="结束">끝내기</button></div>
     <div class="sub" id="fSub"></div>
     <div class="alert" id="fAlert"></div>
-    <div class="row2"><button type="button" id="fRec"></button><button type="button" id="fSave" data-zh="📍 保存这里">📍 여기 저장</button><button type="button" id="fVoice"></button></div>
+    <div class="row2"><button type="button" id="fRec"></button><button type="button" id="fSave" data-zh="保存这里">여기 저장</button><button type="button" id="fVoice"></button></div>
     <div class="sub" id="fHint" style="display:none;margin-top:6px"></div>
   </div>
   <div id="placeCard" role="dialog" aria-live="polite"></div>
-  <button type="button" id="saveFab" data-zh="📍 保存我的位置">📍 내 위치 저장</button>
+  <button type="button" id="saveFab" data-zh="保存我的位置">내 위치 저장</button>
 </div>
 
 <script>
@@ -732,6 +881,7 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const fmtM = m => m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m) + 'm';
   const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const WIDE = () => window.innerWidth >= 760;
   applyLang();
   $('langBtn').onclick = () => {
     const next = ZH ? 'ko' : 'zh';
@@ -746,14 +896,14 @@
   // 서버실행.bat 의 KAKAO_JS_KEY(JavaScript 키)를 /api/config 로 받아서 띄움
   let map = null, popup = null, hereMark = null;
   const LAYERS = [   // [이름, 지도 표시 모양, 기본으로 켤지]
-    ['route', L('추천 경로', '推荐路线'), '<svg width="18" height="8"><rect y="1" width="18" height="6" rx="3" fill="#0E6E7E"/></svg>', true, true],
+    ['route', L('추천 경로', '推荐路线'), '<svg width="18" height="8"><rect y="1" width="18" height="6" rx="3" fill="#2272EB"/></svg>', true, true],
     ['shortest', L('최단 경로 (비교용)', '最短路线（对比用）'), '<svg width="18" height="8"><line x1="1" y1="4" x2="17" y2="4" stroke="#8A9399" stroke-width="3" stroke-dasharray="4 3"/></svg>', true],
-    ['dark', L('어두운 구간', '昏暗路段'), '<svg width="18" height="8"><rect y="0" width="18" height="8" rx="3" fill="#2B3440"/></svg>', true],
+    ['dark', L('어두운 구간', '昏暗路段'), '<svg width="18" height="8"><rect y="0" width="18" height="8" rx="3" fill="#333D4B"/></svg>', true],
     ['police', L('지구대·파출소', '派出所'), '<svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#2F5DA8"/></svg>', true],
     ['store', L('편의점', '便利店'), '<svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="#2E8B57"/></svg>', true],
     ['safe', L('여성안심귀갓길', '女性安心回家路'), '<svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="#D6457A" fill-opacity=".25" stroke="#D6457A"/></svg>', true],
     ['theme', L('테마 장소', '主题地点'), '<svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="#EE7A1A"/></svg>', true],
-    ['steps', L('길안내 지점', '导航节点'), '<svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="#fff" stroke="#0E6E7E" stroke-width="2"/></svg>', false],
+    ['steps', L('길안내 지점', '导航节点'), '<svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="#fff" stroke="#2272EB" stroke-width="2"/></svg>', false],
   ];
   class Layer {      // 지도에 올린 것들을 한 묶음으로 켜고 끄기
     constructor(on) { this.items = []; this.on = on; }
@@ -773,7 +923,7 @@
   function fbSpotText() {
     $('fbSpot').textContent = fb.picking ? L('지도에서 별로였던 자리를 눌러 주세요', '请在地图上点不好的位置')
       : fb.spot ? L('자리를 골랐어요 (다시 누르면 바꿀 수 있어요)', '已选好位置（再点可更改）') : '';
-    $('fbPick').textContent = fb.picking ? L('고르기 그만', '取消选择') : fb.spot ? L('📍 자리 다시 고르기', '📍 重新选择位置') : L('📍 지도에서 그 자리 누르기', '📍 在地图上点那个位置');
+    $('fbPick').textContent = fb.picking ? L('고르기 그만', '取消选择') : fb.spot ? L('자리 다시 고르기', '重新选择位置') : L('지도에서 그 자리 누르기', '在地图上点那个位置');
   }
   function fbSetSpot(pos) {
     fb.spot = [pos.getLat(), pos.getLng()];
@@ -1149,7 +1299,11 @@
     });
     if (why !== 'ok') { mapError(why); return false; }
     map = new kakao.maps.Map($('map'), { center: ll(33.4996, 126.5312), level: 6 });
-    map.addControl(new kakao.maps.ZoomControl(), kakao.maps.ControlPosition.LEFT);
+    map.addControl(new kakao.maps.ZoomControl(), kakao.maps.ControlPosition.RIGHT);
+    // [2026-11-27] 새 화면: 넓은 화면에서는 패널이 지도 왼쪽 위에 떠 있어서, 길·장소를 화면에 맞출 때 그만큼 비켜서 맞춤
+    const _setBounds = map.setBounds.bind(map);
+    map.setBounds = (b, t = 32, r = 32, bt = 32, l = 32) => WIDE() ? _setBounds(b, t + 56, r, bt, l + 388) : _setBounds(b, t, r, bt, l);
+    try { if (WIDE()) map.setCopyrightPosition(kakao.maps.CopyrightPosition.BOTTOMRIGHT, true); } catch (e) {}
     popup = new kakao.maps.CustomOverlay({ yAnchor: 1, zIndex: 3000, clickable: true });
     const box = $('layerChecks');
     LAYERS.forEach(([k, name, sw, on, fixed]) => {
@@ -1236,6 +1390,12 @@
     } catch (e) {}
   })();
   if (window.innerWidth >= 760) $('mapWrap').appendChild($('intro'));     // 넓은 화면: 지도 위 카드로
+  if (window.innerWidth >= 760) $('mapWrap').appendChild($('placeSearch'));   // [2026-11-27] 넓은 화면: 장소 찾기 칸도 지도 위쪽 한 줄로
+  $('themeMore').onclick = () => {        // 길 종류는 자주 쓰는 5개만 먼저 보이고, 나머지는 '더 보기' (고른 것은 늘 보임)
+    const open = $('themeChips').classList.toggle('open');
+    $('themeMore').textContent = open ? L('접기', '收起') : L('더 보기', '更多');
+    $('themeMore').setAttribute('aria-expanded', String(open));
+  };
   $('introClose').onclick = () => {
     if (document.body.classList.contains('show-intro')) { document.body.classList.remove('show-intro'); $('helpBtn').textContent = L('처음이세요?', '使用说明'); }
     else $('intro').style.display = 'none';
@@ -1260,6 +1420,7 @@
     runSearch(JSON.parse(b.dataset.demo), b);
   });
   $('editBtn').onclick = () => { document.body.classList.remove('has-result'); $('panelScroll').scrollTop = 0; $('startInput').focus(); };
+  document.querySelectorAll('.back').forEach(b => b.onclick = () => $('editBtn').onclick());
 
   // ── 걷는 길 한 줄 (높낮이 + 밝기) ─────────────────────────────
   // 가로 = 출발 후 거리. 위 = 높낮이, 아래 띠 = 가로등 있는 곳(불빛)과 어두운 구간(밤)
@@ -1297,8 +1458,8 @@
       if (hi - lo < 12) { const m = (hi + lo) / 2; lo = m - 6; hi = m + 6; }   // 거의 평평하면 과장되지 않게
       const top = 16, bot = bandY - 8, y = z => top + (bot - top) * (1 - (z - lo) / (hi - lo));
       const pts = prof.map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(' ');
-      s += `<polygon points="${x(0)},${bot} ${pts} ${x(prof[prof.length - 1][0])},${bot}" fill="${css('--sea')}" fill-opacity=".1"/>` +
-           `<polyline points="${pts}" fill="none" stroke="${css('--sea')}" stroke-width="2" stroke-linejoin="round"/>` +
+      s += `<polygon points="${x(0)},${bot} ${pts} ${x(prof[prof.length - 1][0])},${bot}" fill="${css('--faint')}" fill-opacity=".12"/>` +
+           `<polyline points="${pts}" fill="none" stroke="${css('--faint')}" stroke-width="1.5" stroke-linejoin="round"/>` +
            `<text x="${L}" y="10" font-size="10.5" fill="${css('--sub')}">${Math.round(prof[0][1])}m</text>` +
            `<text x="${R}" y="10" font-size="10.5" text-anchor="end" fill="${css('--sub')}">${Math.round(prof[prof.length - 1][1])}m</text>`;
     }
@@ -1477,7 +1638,7 @@
     const c = $('stripCursor');
     if (c) { const vx = st.x(fw.along); c.setAttribute('x1', vx); c.setAttribute('x2', vx); c.setAttribute('visibility', 'visible'); }
     // 알림 고르기: 경로 이탈 > 지금 어두운 구간 > 곧 어두운 구간 > 곧 오르막
-    if (sure && pr.off > 50) return fwSay('off', L(`⚠️ 경로에서 ${fmtM(pr.off)} 벗어났어요. 지도의 청록색 경로 쪽으로 돌아가 주세요`, `⚠️ 已偏离路线 ${fmtM(pr.off)}，请回到地图上的青绿色路线`), 'warn');
+    if (sure && pr.off > 50) return fwSay('off', L(`⚠️ 경로에서 ${fmtM(pr.off)} 벗어났어요. 지도의 파란색 경로 쪽으로 돌아가 주세요`, `⚠️ 已偏离路线 ${fmtM(pr.off)}，请回到地图上的蓝色路线`), 'warn');
     if (R && curRun.turn) {                 // 반환점: 가까워지면 미리, 지나면 '돌아가세요'
       const dt = curRun.turn.at_m - fw.along;
       if (dt <= 150 && dt > 25) return fwSay('turnSoon', L(`↩️ ${fmtM(dt)} 뒤 반환점이에요`, `↩️ 前方 ${fmtM(dt)} 是折返点`), 'info');
@@ -1516,7 +1677,7 @@
                                '请保持屏幕亮着跑步。屏幕关闭或切换到其他应用时无法获取位置（浏览器限制）。');
     endTrack(); updRec(); $('saveFab').style.display = 'none';
     $('followBar').classList.add('show'); $('fMain').textContent = L('내 위치를 찾는 중이에요…', '正在查找我的位置…'); $('fSub').textContent = '';
-    $('followBtn').classList.add('on'); $('followBtn').textContent = L('📍 따라 걷는 중 (끝내기)', '📍 正在跟着走（点击结束）');
+    $('followBtn').classList.add('on'); $('followBtn').textContent = L('따라 걷는 중 (끝내기)', '正在跟着走（点击结束）');
     fw.watch = navigator.geolocation.watchPosition(fwOnPos, fwOnErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
     const me = fw;
     let wl = null;
@@ -1542,7 +1703,7 @@
     try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
     fw = null;
     $('followBar').classList.remove('show'); $('fAlert').className = 'alert';
-    $('followBtn').classList.remove('on'); $('followBtn').textContent = L('📍 내 위치로 따라 걷기', '📍 用我的位置跟着走');
+    $('followBtn').classList.remove('on'); $('followBtn').textContent = L('내 위치로 따라 걷기', '用我的位置跟着走');
     stripLeave();
   }
   $('followBtn').onclick = () => fw ? stopFollow() : startFollow();
@@ -1588,7 +1749,7 @@
     const b = $('startHere'); b.disabled = true; b.textContent = L('찾는 중…', '定位中…');
     try { await setStartHere(await getHere()); }
     catch (e) { showMsg('error', esc(e.message)); }
-    finally { b.disabled = false; b.textContent = L('📍 내 위치', '📍 我的位置'); }
+    finally { b.disabled = false; b.textContent = L('내 위치', '我的位置'); }
   };
   $('startInput').addEventListener('input', () => { if (hereStart && $('startInput').value !== hereStart.name) { hereStart = null; startXY = null; $('startHere').classList.remove('on'); } });
   function withStart(p) {        // '내 위치'로 고른 정류장이면 그 정류장 좌표를 붙여 보냄 (GPS 좌표가 아님)
@@ -1744,7 +1905,7 @@
       catch (e) {
         psTo = { name: p.name, xy: params.end_xy }; $('endInput').value = p.name; setMode('route');
         document.body.classList.remove('has-result'); $('searchBlock').scrollIntoView({ behavior: 'smooth' }); $('startInput').focus();
-        showMsg('error', L('출발지를 적거나 📍 내 위치를 눌러 주세요. 도착지는 넣어 뒀어요.', '请输入出发地或点 📍 我的位置。目的地已填好。'));
+        showMsg('error', L("출발지를 적거나 '내 위치'를 눌러 주세요. 도착지는 넣어 뒀어요.", '请输入出发地或点“我的位置”。目的地已填好。'));
         return;
       }
     }
@@ -1805,12 +1966,19 @@
           `从 <b>${esc(sN)}</b> 出发${d.loop ? '散步 ' + d.loop.minutes + ' 分钟' : '散步'}<br>${esc(tz(d.theme_name))}`)
       : `<b>${esc(sN)}</b> → <b>${esc(eN)}</b><br>${esc(tz(d.theme_name))}`;
 
-    $('rTitle').textContent = isLoop ? L(`${sN}에서 한 바퀴`, `从${sN}出发绕一圈`) : `${sN} → ${eN}`;
+    // [2026-11-27] 새 화면: 결과를 문장으로 ("제주시청에서 탑동광장까지 / 걸어서 38분 걸려요")
+    let where = isLoop ? L(`${sN}에서 한 바퀴`, `从${sN}出发绕一圈`) : L(`${sN}에서 ${eN}까지`, `从${sN}到${eN}`);
     if (d.run && d.run.kind === 'out_back') {      // 왕복 러닝: '출발 → 출발' 대신
       $('sumText').innerHTML = L(`<b>${esc(sN)}</b> 출발·도착 왕복<br>러닝 코스`, `<b>${esc(sN)}</b> 往返<br>跑步路线`);
-      $('rTitle').textContent = L(`${sN} 왕복 러닝`, `${sN} 往返跑`);
+      where = L(`${sN} 왕복 러닝`, `${sN} 往返跑`);
     }
-    $('rTheme').textContent = tz(d.theme_name);
+    const mins = Math.round(d.run ? d.run.run_time_min : d.route.time_min) || 0;
+    const tKo = mins >= 60 ? `${Math.floor(mins / 60)}시간${mins % 60 ? ' ' + (mins % 60) + '분' : ''}` : `${mins}분`;
+    const tZh = mins >= 60 ? `${Math.floor(mins / 60)} 小时${mins % 60 ? ' ' + (mins % 60) + ' 分钟' : ''}` : `${mins} 分钟`;
+    const how = d.run ? L(`천천히 달리면 ${tKo} 걸려요`, `慢跑约 ${tZh}`) : L(`걸어서 ${tKo} 걸려요`, `步行约 ${tZh}`);
+    $('rTitle').innerHTML = esc(where) + '<br>' + esc(how);
+    const thKo = String(d.theme_name || '');
+    $('rTheme').textContent = L(`${fmtM(d.route.distance_m)}, ${/(길|코스)$/.test(thKo) ? thKo + '로 찾았어요' : thKo}`, `${fmtM(d.route.distance_m)} · ${tz(d.theme_name)}`);
     $('sDist').textContent = fmtM(d.route.distance_m);
     $('sTime').textContent = d.route.time_min + L('분', '分钟');
     $('sTimeLbl').textContent = d.run ? L('천천히 달리면', '慢跑约') : L('걷는 시간', '步行时间');
@@ -1876,21 +2044,21 @@
         layers.ends.add(pin(m.lat, m.lng, m.label === '하프' ? 'H' : String(Math.round(m.at_m / 1000)), css('--sea'), `<b>${esc(m.label)}</b>`, 940, 'stop'));
       });
       (run.water || []).forEach(w => {
-        layers.ends.add(pin(w.lat, w.lng, '💧', css('--stop'), `<b>${L('물 보충', '补水')}</b><br>${esc(w.name)} · ${L('출발 후', '出发后')} ${km(w.at_m)}`, 930, 'stop'));
-        items.push(`<li><span class="n" style="background:var(--stop)">💧</span><span><span class="km">${km(w.at_m)}</span>${esc(w.name)}</span></li>`);
+        layers.ends.add(pin(w.lat, w.lng, L('물', '水'), css('--stop'), `<b>${L('물 보충', '补水')}</b><br>${esc(w.name)} · ${L('출발 후', '出发后')} ${km(w.at_m)}`, 930, 'stop'));
+        items.push(`<li><span class="n" style="background:var(--stop)">${L('물', '水')}</span><span><span class="km">${km(w.at_m)}</span>${esc(w.name)}</span></li>`);
       });
       if (run.turn) {
         layers.ends.add(pin(run.turn.lat, run.turn.lng, '↩', css('--lamp'), `<b>${L('반환점', '折返点')}</b><br>${L('출발 후', '出发后')} ${km(run.turn.at_m)}`, 960, 'stop'));
         items.unshift(`<li><span class="n" style="background:var(--lamp);color:#fff">↩</span><span><span class="km">${km(run.turn.at_m)}</span>${L('반환점 — 여기서 돌아서 왔던 길로', '折返点 — 从这里原路返回')}</span></li>`);
       }
       (run.toilets || []).forEach(t => {
-        layers.ends.add(pin(t.lat, t.lng, '🚻', css('--sea'), `<b>${L('공중화장실', '公共厕所')}</b><br>${esc(t.name)} · ${L('출발 후', '出发后')} ${km(t.at_m)}`, 920, 'stop'));
-        items.push(`<li><span class="n" style="background:var(--sea);color:#fff">🚻</span><span><span class="km">${km(t.at_m)}</span>${esc(t.name)}</span></li>`);
+        layers.ends.add(pin(t.lat, t.lng, 'WC', css('--sea'), `<b>${L('공중화장실', '公共厕所')}</b><br>${esc(t.name)} · ${L('출발 후', '出发后')} ${km(t.at_m)}`, 920, 'stop'));
+        items.push(`<li><span class="n" style="background:var(--sea);color:#fff;font-size:9px">WC</span><span><span class="km">${km(t.at_m)}</span>${esc(t.name)}</span></li>`);
       });
       if (!(run.water || []).length) items.push(`<li class="empty">${L('길 가까이 편의점을 찾지 못했어요. 물을 꼭 챙기세요', '路边没有找到便利店，请自带饮用水')}</li>`);
       (run.store_gaps || []).forEach(g => items.push(`<li><span class="n" style="background:var(--warn);color:#fff">!</span><span>${km(g.start_m)} ~ ${km(g.end_m)}: ${L('편의점이 없는 긴 구간', '很长一段没有便利店')}</span></li>`));
-      (run.long_dark || []).slice(0, 4).forEach(g => items.push(`<li><span class="n" style="background:var(--night);color:#fff">🌙</span><span>${km(g.start_m)} ~ ${km(g.end_m)}: ${L('가로등이 거의 없어요 (낮에 달리기)', '几乎没有路灯（建议白天跑）')}</span></li>`));
-      (run.steep || []).forEach(g => items.push(`<li><span class="n" style="background:var(--lamp);color:#fff">⛰</span><span>${km(g.at_m)}: ${L(`짧은 오르막 약 ${Math.round(g.rise_m)}m (경사 ${g.pct}%)`, `短上坡约 ${Math.round(g.rise_m)}m（坡度 ${g.pct}%）`)}</span></li>`));
+      (run.long_dark || []).slice(0, 4).forEach(g => items.push(`<li><span class="n" style="background:var(--night);color:#fff">!</span><span>${km(g.start_m)} ~ ${km(g.end_m)}: ${L('가로등이 거의 없어요 (낮에 달리기)', '几乎没有路灯（建议白天跑）')}</span></li>`));
+      (run.steep || []).forEach(g => items.push(`<li><span class="n" style="background:var(--lamp);color:#fff">▲</span><span>${km(g.at_m)}: ${L(`짧은 오르막 약 ${Math.round(g.rise_m)}m (경사 ${g.pct}%)`, `短上坡约 ${Math.round(g.rise_m)}m（坡度 ${g.pct}%）`)}</span></li>`));
       $('runList').innerHTML = items.join('');
       $('runRule').textContent = L(`${(run.legs || []).length ? '지나는 곳: ' + run.legs.map(l => `${l.name}(${km(l.at_m)})`).join(' → ') + '. ' : ''}${run.coast_pct != null && run.kind !== 'inland' ? `길의 ${run.coast_pct}%가 바다 바로 옆. ` : ''}${run.anchor_rule}.${run.toilet_source ? ' 화장실: ' + run.toilet_source + '.' : ''}`,
                                    `途经：${(run.legs || []).map(l => `${l.name}(${km(l.at_m)})`).join(' → ')}`);
@@ -1911,6 +2079,7 @@
       if (more.length) t += '<br>' + more.join(' ');
       if (d.shortest_elevation) t += `<br><span style="color:var(--sub)">${L('최단 경로는 오르막 총', '最短路线上坡共')} ${Math.round(d.shortest_elevation.ascent_m)}m</span>`;
       $('elevText').innerHTML = t;
+      $('elevSum').textContent = L(`${e.level}, 오르막 ${Math.round(e.ascent_m)}m, 내리막 ${Math.round(e.descent_m)}m`, `${LEVEL_ZH[e.level] || e.level}，上坡 ${Math.round(e.ascent_m)}m，下坡 ${Math.round(e.descent_m)}m`);
       $('elevRule').textContent = L(`높이 자료: ${e.dem_source || '국토지리정보원 수치표고모델'}${e.dem_res_m ? ` (${Math.round(e.dem_res_m)}m 간격)` : ''}. 경사는 30m 구간 기준이고, 8% 이상이면 가파른 구간으로 봐요.` +
         (e.dem_res_m > 35 ? ' 짧은 언덕이나 골목 경사는 덜 잡힐 수 있어요.' : ''),
         `高程数据：${e.dem_source || '国土地理信息院 数字高程模型'}${e.dem_res_m ? `（间隔 ${Math.round(e.dem_res_m)}m）` : ''}。坡度按每30m计算，8%以上视为陡坡。` +
@@ -1918,19 +2087,20 @@
     }
 
     // 안전 점수
-    $('scTotal').textContent = `${s.score ?? 0} / 100`;
-    $('scLampTxt').textContent = L(`${s.lamp_score} / ${s.lamp_max}점 (밝기 ${s.lamp_density_score} + 끊김 없음 ${s.lamp_continuity_score})`,
-                                   `${s.lamp_score} / ${s.lamp_max} 分（亮度 ${s.lamp_density_score} + 连续性 ${s.lamp_continuity_score}）`);
-    $('scFacTxt').textContent = `${s.facility_score} / ${s.facility_max}${L('점', ' 分')}`;
-    requestAnimationFrame(() => {
-      $('scLampBar').style.width = (100 * s.lamp_score / s.lamp_max) + '%';
-      $('scFacBar').style.width = (100 * s.facility_score / s.facility_max) + '%';
-    });
-    $('cPolice').textContent = L(`지구대·파출소 ${s.police}곳`, `派出所 ${s.police} 处`);
-    $('cStore').textContent = L(`편의점 ${s.stores}곳`, `便利店 ${s.stores} 家`);
-    $('cSafe').textContent = L(`안심귀갓길 ${s.safe_paths}곳`, `安心回家路 ${s.safe_paths} 处`);
-    $('cLamp').textContent = L(`가로등 ${s.lamp_count}개 (1km에 ${s.lamps_per_km}개)`, `路灯 ${s.lamp_count} 盏（每公里 ${s.lamps_per_km} 盏）`);
-    $('scRule').textContent = s.rule ? L('계산 방법: ' + s.rule, '计算方法：路灯50分（亮度30 + 连续性20）+ 安全设施50分（派出所、便利店、女性安心回家路）。') : '';
+    $('scTotal').textContent = L(`${Math.round(s.score ?? 0)}점`, `${Math.round(s.score ?? 0)} 分`);
+    $('scLampTxt').textContent = L(`${s.lamp_score}점`, `${s.lamp_score} 分`);
+    $('scFacTxt').textContent = L(`${s.facility_score}점`, `${s.facility_score} 分`);
+    $('cLamp').textContent = L(`1km에 ${Math.round(s.lamps_per_km)}개, 모두 ${s.lamp_count}개`, `每公里 ${Math.round(s.lamps_per_km)} 盏，共 ${s.lamp_count} 盏`);
+    const facs = [[s.stores, L('편의점', '便利店'), L('곳', ' 家')], [s.police, L('파출소', '派出所'), L('곳', ' 处')], [s.safe_paths, L('안심귀갓길', '安心回家路'), L('곳', ' 处')]].filter(f => f[0] > 0);
+    $('cFac').textContent = facs.length ? facs.map(f => `${f[1]} ${f[0]}${f[2]}`).join(L(', ', '，')) : L('길 가까이에는 없어요', '路边没有');
+    $('scRule').textContent = L(`가로등 ${s.lamp_score}점(${s.lamp_max}점 만점) = 밝기 ${s.lamp_density_score} + 끊김 없음 ${s.lamp_continuity_score}. 안전시설 ${s.facility_score}점(${s.facility_max}점 만점).` + (s.rule ? ' 계산 방법: ' + s.rule : ''),
+                                `路灯 ${s.lamp_score} 分（满分 ${s.lamp_max}）= 亮度 ${s.lamp_density_score} + 连续性 ${s.lamp_continuity_score}。安全设施 ${s.facility_score} 分（满分 ${s.facility_max}）。计算方法：路灯50分（亮度30 + 连续性20）+ 安全设施50分（派出所、便利店、女性安心回家路）。`);
+    const dks = d.dark_sections || [], dkM = dks.reduce((a, x) => a + Math.max(0, x.end_m - x.start_m), 0);
+    $('darkSum').textContent = !dks.length ? L('가로등이 특히 적은 구간이 없어요', '没有路灯特别少的路段')
+      : (dks.length === 1 && !isLoop && Math.abs(dks[0].end_m - d.route.distance_m) < 40) ? L(`도착 전 마지막 ${fmtM(dkM)}`, `到达前最后 ${fmtM(dkM)}`)
+      : L(`${dks.length}곳, 모두 ${fmtM(dkM)}`, `${dks.length} 处，共 ${fmtM(dkM)}`);
+    $('darkBlock').classList.toggle('none', !dks.length); if (!dks.length) $('darkBlock').open = false;
+    $('stepSum').textContent = L(`${(d.steps || []).length}단계`, `共 ${(d.steps || []).length} 步`);
 
     // 지도: 최단 경로(점선) → 추천 경로(바다색, 흰 테두리) → 어두운 구간(밤색)
     if (d.shortest) layers.shortest.add(line(d.shortest.coords, { color: css('--short'), weight: 5, opacity: .9, dash: true, z: 1 },
@@ -1994,11 +2164,11 @@
       recList.appendChild(li);
     });
 
-    const P_S = L('출', '起'), P_E = L('도', '终');
-    if (isLoop) layers.ends.add(pin(d.start.lat, d.start.lng, P_S, css('--sea'), L('출발·도착: ', '出发·到达：') + esc(sN), 1000));
+    const P_S = 'A', P_E = 'B';      // [2026-11-27] 입력칸의 A·B 와 같은 표시
+    if (isLoop) layers.ends.add(pin(d.start.lat, d.start.lng, P_S, css('--ink'), L('출발·도착: ', '出发·到达：') + esc(sN), 1000));
     else {
-      layers.ends.add(pin(d.start.lat, d.start.lng, P_S, css('--sea'), L('출발: ', '出发：') + esc(sN), 1000));
-      layers.ends.add(pin(d.end.lat, d.end.lng, P_E, css('--lamp'), L('도착: ', '到达：') + esc(eN), 1000));
+      layers.ends.add(pin(d.start.lat, d.start.lng, P_S, css('--ink'), L('출발: ', '出发：') + esc(sN), 1000));
+      layers.ends.add(pin(d.end.lat, d.end.lng, P_E, css('--ink'), L('도착: ', '到达：') + esc(eN), 1000));
     }
 
     $('extraLinks').innerHTML = d.kakao_map_url
@@ -2087,6 +2257,13 @@
   }
   // 중국어 화면: 정류장 표지판과 맞춰 보게 한국어 이름을 크게, 그 아래 중국어 이름 (제주도 정류장 번역 자료)
   const zhStop = st => ZH && st.names && st.names.zh ? `<span style="display:block;font-size:14px;font-weight:600;color:var(--ink)">${esc(st.names.zh)}</span>` : '';
+  // [2026-11-27] 새 화면: 이모지 대신 같은 굵기의 선 그림
+  const bi = p => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+  const BI = { walk: bi('<circle cx="12.5" cy="4.5" r="1.6"/><path d="m9 21 2-6-2-2 1-5 3 3h3M8 10l2-2M13 15l2 6"/>'),
+               stop: bi('<rect x="7" y="3" width="10" height="8" rx="2"/><path d="M12 11v10M9 21h6"/>'),
+               clock: bi('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+               xfer: bi('<path d="M4 8h13l-3-3M20 16H7l3 3"/>'),
+               off: bi('<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>') };
   const stopLi = (icon, head, st) => `<li><span class="ic">${icon}</span><span>${head}<br><span class="stopname">${esc(stopBase(st.name))}</span>${zhStop(st)}
          <small>${[stopSide(st.name), st.landmark && L(`표시: ${esc(landmark(st.landmark))}`, `标志：${esc(landmark(st.landmark))}`)].filter(Boolean).join(' · ')}</small></span></li>`;
   // [2026-11-19] 타고 가는 동안 지나는 정류장 이름 (많으면 앞 4곳 … 뒤 3곳)
@@ -2113,7 +2290,7 @@
     const first = legs[0], last = legs[legs.length - 1], bd = first.board_stop, al = last.alight_stop;
     const sN = nm(d.start), eN = nm(d.end);
     $('sumText').innerHTML = `<b>${esc(sN)}</b> → <b>${esc(eN)}</b><br>${xfer ? L('버스 갈아타기 + 걷기', '公交换乘 + 步行') : L('버스 + 걷기', '公交 + 步行')}`;
-    $('bTitle').textContent = `${sN} → ${eN}`;
+    $('bTitle').innerHTML = esc(L(`${sN}에서 ${eN}까지`, `从${sN}到${eN}`)) + '<br>' + esc(L(`버스로 약 ${d.best.total_min_est}분 걸려요`, `乘公交约 ${d.best.total_min_est} 分钟`));
     $('bTotal').textContent = d.best.total_min_est + L('분', '分钟');
     $('bStops').textContent = legs.reduce((a, l) => a + l.n_stops, 0) + L('정거장', '站') + (xfer ? L(' · 환승 1번', ' · 换乘1次') : '');
     $('bWalk').textContent = fmtM(((d.walk_to_stop || {}).distance_m ?? first.walk_to_stop_m ?? 0) + (xfer ? d.best.xfer_walk_m || 0 : 0) +
@@ -2121,15 +2298,15 @@
     const sameStop = xfer ? [] : (d.other_options || []).filter(x => stopBase(x.board_stop.name) === stopBase(bd.name));
     const want = [first.route_no, ...sameStop.map(x => x.route_no)];
     want.ids = [first.route_id, ...sameStop.map(x => x.route_id)].filter(Boolean);
-    const items = [`<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_to_stop, L(stopBase(bd.name) + ' 정류장', '「' + ((bd.names || {}).zh || stopBase(bd.name)) + '」站'), 'to')}</b></span></li>`];
+    const items = [`<li><span class="ic">${BI.walk}</span><span><b>${walkLine(d.walk_to_stop, L(stopBase(bd.name) + ' 정류장', '「' + ((bd.names || {}).zh || stopBase(bd.name)) + '」站'), 'to')}</b></span></li>`];
     legs.forEach((o, i) => {
       if (i === 0) {
-        items.push(stopLi('🚏', L('여기서 타요', '在这里上车'), o.board_stop));
-        items.push(`<li><span class="ic">🕒</span><span>${L('지금 이 정류장에 오는 버스', '实时到站')} <small style="display:inline">(<span id="bArrTime">${new Date().toTimeString().slice(0, 5)}</span> ${L('기준', '更新')} · <a href="#" id="bArrRefresh">${L('새로고침', '刷新')}</a>)</small>
+        items.push(stopLi(BI.stop, L('여기서 타요', '在这里上车'), o.board_stop));
+        items.push(`<li><span class="ic">${BI.clock}</span><span>${L('지금 이 정류장에 오는 버스', '实时到站')} <small style="display:inline">(<span id="bArrTime">${new Date().toTimeString().slice(0, 5)}</span> ${L('기준', '更新')} · <a href="#" id="bArrRefresh">${L('새로고침', '刷新')}</a>)</small>
          <div id="bArr">${arrivalsHtml(d.arrivals, want)}</div></span></li>`);
       } else {
         const xw = d.best.xfer_walk_m || 0, prev = legs[i - 1].alight_stop;
-        items.push(`<li><span class="ic">🔁</span><span><b>${xw < 30
+        items.push(`<li><span class="ic">${BI.xfer}</span><span><b>${xw < 30
           ? L(`같은 정류장에서 ${esc(o.route_no)}번으로 갈아타요`, `在同一站换乘 ${esc(o.route_no)} 路`)
           : L(`${fmtM(xw)} 걸어서 갈아타는 정류장으로`, `步行 ${fmtM(xw)} 到换乘站`)}</b>
           ${xw >= 30 ? `<br><span class="stopname">${esc(stopBase(o.board_stop.name))}</span>${zhStop(o.board_stop)}<small>${[stopSide(o.board_stop.name),
@@ -2137,9 +2314,9 @@
             stopBase(prev.name) === stopBase(o.board_stop.name) ? L('길 건너편 같은 이름 정류장', '马路对面同名车站') : ''].filter(Boolean).join(' · ')}</small>` : ''}</span></li>`);
       }
       items.push(busLi(o, lives[i]));
-      items.push(stopLi('🔔', i === legs.length - 1 ? L('여기서 내려요', '在这里下车') : L('여기서 내려서 갈아타요', '在这里下车换乘'), o.alight_stop));
+      items.push(stopLi(BI.off, i === legs.length - 1 ? L('여기서 내려요', '在这里下车') : L('여기서 내려서 갈아타요', '在这里下车换乘'), o.alight_stop));
     });
-    items.push(`<li><span class="ic">🚶</span><span><b>${walkLine(d.walk_from_stop, eN, 'from')}</b></span></li>`);
+    items.push(`<li><span class="ic">${BI.walk}</span><span><b>${walkLine(d.walk_from_stop, eN, 'from')}</b></span></li>`);
     $('bSteps').innerHTML = items.join('');
     // 기사님·주변 사람에게 보여 줄 카드 (항상 한국어)
     const ko = legs.map((o, i) => `${esc(stopBase(o.board_stop.name))} 정류장에서 ${esc(o.route_no)}번 버스를 타고, ${esc(stopBase(o.alight_stop.name))} 정류장에서 ` +
@@ -2186,8 +2363,8 @@
     };
     walkDraw('to', d.walk_to_stop, sxy, [bd.lat, bd.lng], L('정류장까지 걷는 길', '步行到车站'));
     walkDraw('from', d.walk_from_stop, [al.lat, al.lng], exy, L('내려서 걷는 길', '下车后步行'));
-    if (sxy) layers.ends.add(pin(sxy[0], sxy[1], L('출', '起'), css('--ink'), L('출발: ', '出发：') + esc(sN), 980));
-    if (exy) layers.ends.add(pin(exy[0], exy[1], L('도', '终'), css('--ink'), L('도착: ', '到达：') + esc(eN), 980));
+    if (sxy) layers.ends.add(pin(sxy[0], sxy[1], 'A', css('--ink'), L('출발: ', '出发：') + esc(sN), 980));
+    if (exy) layers.ends.add(pin(exy[0], exy[1], 'B', css('--ink'), L('도착: ', '到达：') + esc(eN), 980));
     legs.forEach((o, i) => {
       const b = o.board_stop, a = o.alight_stop, ride = o.ride || {};
       const rc = Array.isArray(ride.coords) && ride.coords.length > 1 ? ride.coords : null;
@@ -2236,7 +2413,7 @@
         showMsg('error', ZH ? zhError(er) : esc(er));
         if (d.walk_better && d.direct_m >= 30) {     // [2026-11-26] 가까워서 걷는 게 빠르면 바로 걷는 길로 넘어갈 수 있게
           const wb = document.createElement('button'); wb.type = 'button'; wb.className = 'ghost'; wb.style.marginTop = '8px';
-          wb.textContent = L('🚶 걷는 길 보기', '🚶 查看步行路线');
+          wb.textContent = L('걷는 길 보기', '查看步行路线');
           wb.onclick = () => { setMode('route'); runSearch({ start: params.start, end: params.end, start_xy: (d.start_xy || []).join(','), end_xy: (d.end_xy || []).join(','), purpose: '밝은 길' }, $('searchBtn')); };
           $('msg').appendChild(document.createElement('br')); $('msg').appendChild(wb);
         }
@@ -2264,7 +2441,7 @@
         showMsg('error', ZH ? zhError(er) : esc(er));
         if (d.too_far && d.bus_ready) {     // [2026-11-05] 걷기엔 멀면 바로 버스 안내로 넘어갈 수 있게
           const bb = document.createElement('button'); bb.type = 'button'; bb.className = 'ghost'; bb.style.marginTop = '8px';
-          bb.textContent = L('🚌 버스로 가는 법 보기', '🚌 查看公交路线');
+          bb.textContent = L('버스로 가는 법 보기', '查看公交路线');
           bb.onclick = () => { setMode('bus'); $('startInput').value = params.start || ''; $('endInput').value = params.end || '';
             runBus({ start: params.start, end: params.end, start_xy: d.start_xy, end_xy: d.end_xy }, $('searchBtn')); };
           $('msg').appendChild(document.createElement('br')); $('msg').appendChild(bb);
