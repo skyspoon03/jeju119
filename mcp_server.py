@@ -117,6 +117,11 @@ def find_places(start: Annotated[str, Field(description="Start place the user sa
     else: parts.append("도착지: 없음 → 출발지로 돌아오는 산책 코스로 안내하면 됩니다.")
     for i, st in enumerate(res.get("stops", []) or [], 1):
         parts.append(block(f"들를 곳 {i}", st))
+    # [2026-11-26] 출발지를 못 찾았으면 '1번 후보로 진행' 안내를 붙이지 않음 (후보가 없는데 고르라고 나왔음)
+    _s, _e = res.get("start", {}) or {}, res.get("end")
+    if (not _s.get("candidates") and not _s.get("need_gps")) or (_e and not _e.get("candidates") and not _e.get("need_gps")):
+        return ("\n\n".join(parts) + "\n\n→ 찾지 못한 곳이 있어요. 경로 종류를 묻기 전에, 그 장소의 다른 이름(한글 이름)이나 근처 건물·주소를 먼저 물어보세요. "
+                "오타일 수 있으면 사용자에게 맞는 이름을 확인하세요.")
     return ("\n\n".join(parts) + "\n\n→ 1번 후보로 진행할지와 함께, 경로 종류를 아래 목록 그대로 보여 주고 고르게 하세요 (산책이면 시간도):\n"
             "   " + THEME_LIST + "\n   (여러 개 함께 골라도 돼요. 예: 밝은 길 + 카페가 많은 길)\n"
             "⚠️ 사용자가 고르기 전에는 calculate_context_route 를 부르지 마세요. 밤이라서 밝은 길, 가까워서 빠른 길처럼 "

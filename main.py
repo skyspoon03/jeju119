@@ -800,7 +800,12 @@ async def lifespan(app: FastAPI):
     load_dem()
     bus.load(background=True)        # 버스 노선은 뒤에서 받음 (서버는 바로 켜짐)
     # [2026-11-26] 자체 길찾기 엔진의 도로망을 뒤에서 읽음 (없거나 실패해도 서버는 그대로 켜짐)
-    threading.Thread(target=lambda: road_engine.ENGINE.load(light_tree, to_meters, LAT_TO_M, LON_TO_M), daemon=True).start()
+    def _engine_boot():
+        road_engine.ENGINE.load(light_tree, to_meters, LAT_TO_M, LON_TO_M)
+        # [2026-11-26] 미리 한 번 계산해 둠 (서버를 켠 뒤 첫 '밝은 길' 요청만 4초 넘게 걸렸음 — 계산 도구를 처음 불러오는 시간)
+        try: road_engine.ENGINE.route(33.499621, 126.531188, 33.5040, 126.5290, beta=1.0)
+        except Exception as _ex: print(f"⚠️ [자체 길찾기] 미리 계산 실패: {_ex}")
+    threading.Thread(target=_engine_boot, daemon=True).start()
     if _MCP_APP is not None:          # PlayMCP용 /mcp 를 같이 열었으면 MCP 세션 관리자도 함께 켬
         async with _MCP_SERVER.session_manager.run():
             print(f"📌 [MCP] {PUBLIC_BASE_URL or ''}/mcp 주소로 MCP(Streamable HTTP)를 열었어요")
@@ -1030,7 +1035,8 @@ def get_unique_lamps_count(dense_nodes):
 DARK_WINDOW_M = 200.0
 DARK_MIN_LAMPS = 5          # 200m 안에 가로등이 5개 미만이면 어두운 구간 (= km당 25개 미만)
 
-def find_dark_sections(polyline):
+def find_dark_sections(polyline, dist_m=None):
+    """dist_m = 이 길의 전체 길이(티맵·엔진이 알려 준 값). 주면 어두운 구간의 위치·길이를 그 길이에 맞춤"""
     if not light_tree or not polyline or len(polyline) < 2: return []
     nodes = resample_polyline_at_intervals(polyline, interval_m=20.0)
     per_window = int(DARK_WINDOW_M // 20)
@@ -1038,15 +1044,24 @@ def find_dark_sections(polyline):
     cum = [0.0]
     for a, b in zip(nodes, nodes[1:]):
         cum.append(cum[-1] + haversine_distance(a[0], a[1], b[0], b[1]))
+    # [2026-11-26] 길 전체 길이는 티맵이 준 숫자, 어두운 구간은 선을 따라 직접 잰 숫자라 서로 조금 달랐음
+    #  (중문: 길 1,704m 인데 어두운 구간 1,715m). 같은 자로 맞추고, 길 전체 길이를 넘지 않게 함
+    scale = (float(dist_m) / cum[-1]) if (dist_m and cum[-1] > 0) else 1.0
+    total = int(dist_m) if dist_m else int(cum[-1])
     sections = []
     for i in range(0, len(nodes), per_window):
         chunk = nodes[i:i + per_window + 1]
         if len(chunk) < 3: continue
+        j = min(i + per_window, len(nodes) - 1)
         idx = set()
         for lat, lng in chunk:
             idx.update(light_tree.query_ball_point(to_meters(lat, lng), r=30))
-        if len(idx) < DARK_MIN_LAMPS:
-            start_m, end_m = int(cum[i]), int(cum[min(i + per_window, len(nodes) - 1)])
+        # [2026-11-26] 200m 가 안 되는 조각(길의 끝부분, 아주 짧은 길)은 기준 가로등 수도 길이만큼 줄임
+        #  (예전엔 40m 조각에도 '가로등 5개 미만이면 어둡다'를 그대로 써서, 42m 길이 '39m 어두움'으로 나왔음)
+        chunk_m = cum[j] - cum[i]
+        need = DARK_MIN_LAMPS if chunk_m >= DARK_WINDOW_M * 0.9 else max(1, int(math.ceil(DARK_MIN_LAMPS * chunk_m / DARK_WINDOW_M)))
+        if len(idx) < need:
+            start_m, end_m = min(total, int(cum[i] * scale)), min(total, int(cum[j] * scale))
             if sections and sections[-1]["end_m"] >= start_m:      # 붙어 있는 구간은 하나로 합침
                 sections[-1]["end_m"] = end_m
                 sections[-1]["lamps"] += len(idx)
@@ -1420,6 +1435,9 @@ def place_search(request: Request, q: str = Query(""), near: str = Query(None), 
         out = [{"name": c["name"], "category": c.get("category") or None, "kind": c.get("kind"), "url": c.get("url"),
                 "address": c.get("address") or None, "lat": c["lat"], "lng": c["lng"],
                 "dist_m": (int(haversine_distance(cxy[0], cxy[1], c["lat"], c["lng"])) if cxy else None)} for c in cands]
+        if not out:      # [2026-11-26] 0곳인데 '이름으로 찾은 장소예요'라고 나왔음
+            return {"success": False, "not_found": True,
+                    "error": f"'{what}'을(를) 제주에서 찾지 못했어요. 이름을 다시 확인하거나, '시청 주변 카페'처럼 '어디 주변 무엇'으로 적어 주세요."}
         return {"success": True, "kind": "name", "query": {"q": q, "near": near, "what": what, "radius_m": None},
                 "center": ({"name": near or "내 위치 근처", "lat": cxy[0], "lng": cxy[1]} if cxy else None),
                 "count": len(out), "items": out, "source": "kakao",
@@ -1523,6 +1541,27 @@ ZH_PLACE_ALIAS = {
 }
 
 
+# [2026-11-26] 영어로 적은 대표 장소 이름 → 한국어 (카카오 검색은 'Jeju City Hall'을 못 찾음). 띄어쓰기·기호·대소문자는 무시
+EN_PLACE_ALIAS = {
+    'jejucityhall': '제주시청', 'seogwipocityhall': '서귀포시청', 'jejuinternationalairport': '제주국제공항', 'jejuairport': '제주국제공항',
+    'jejubusterminal': '제주시외버스터미널', 'jejuintercitybusterminal': '제주시외버스터미널',
+    'dongmunmarket': '제주동문시장', 'dongmuntraditionalmarket': '제주동문시장', 'jejudongmunmarket': '제주동문시장',
+    'tapdong': '탑동광장', 'tapdongplaza': '탑동광장', 'yongduam': '용두암', 'yongduamrock': '용두암', 'dragonheadrock': '용두암',
+    'samseonghyeol': '삼성혈', 'jejumokgwana': '제주목관아', 'chilseongro': '칠성로',
+    'hamdeokbeach': '함덕해수욕장', 'hyeopjaebeach': '협재해수욕장', 'woljeongribeach': '월정리해수욕장', 'ihotewoobeach': '이호테우해수욕장',
+    'aewol': '애월', 'seongsanilchulbong': '성산일출봉', 'seongsansunrisepeak': '성산일출봉', 'sunrisepeak': '성산일출봉',
+    'seopjikoji': '섭지코지', 'manjanggul': '만장굴', 'manjanggulcave': '만장굴', 'hallaarboretum': '한라수목원', 'hallimpark': '한림공원',
+    'seogwipoollemarket': '서귀포매일올레시장', 'seogwipomaeilollemarket': '서귀포매일올레시장',
+    'cheonjiyeonfalls': '천지연폭포', 'cheonjiyeonwaterfall': '천지연폭포', 'jeongbangfalls': '정방폭포', 'jeongbangwaterfall': '정방폭포',
+    'jungmun': '중문관광단지', 'jungmuntouristcomplex': '중문관광단지', 'jungmunresort': '중문관광단지',
+    'jejunationaluniversity': '제주대학교', 'udo': '우도', 'udoisland': '우도', 'seongpanak': '성판악',
+}
+
+def en_place_alias(q):
+    k = re.sub(r"[^a-z0-9]", "", str(q or "").lower())
+    return EN_PLACE_ALIAS.get(k) or EN_PLACE_ALIAS.get(re.sub(r"^the", "", k))
+
+
 # [2026-11-05] 사전에 없는 중국어 장소 이름: 한자를 한국어 소리로 읽어 봄 (西門公設市場 → 서문공설시장, 龍頭巖 → 용두암)
 #  - 제주 지명·시장·해변 이름은 대부분 한자어라 잘 맞음. 번체(대만·홍콩)·간체 모두 받음
 #  - 중국어로 뜻이 다른 낱말(机场=공항, 旅游区=관광단지 …)은 먼저 한국어 말로 바꿈
@@ -1570,7 +1609,7 @@ def _ko_place_query(query):
     q = str(query or "").strip()
     if not q or re.search(r"[가-힣]", q): return q
     s_ = zh_simplified(q)
-    return (ZH_PLACE_ALIAS.get(q) or ZH_PLACE_ALIAS.get(s_) or bus.ko_from_foreign(q) or bus.ko_from_foreign(s_)
+    return (ZH_PLACE_ALIAS.get(q) or ZH_PLACE_ALIAS.get(s_) or en_place_alias(q) or bus.ko_from_foreign(q) or bus.ko_from_foreign(s_)
             or zh_hanja_reading(q) or q)
 
 
@@ -1583,6 +1622,8 @@ def search_kakao_place(query: str):
         qs = zh_simplified(str(query).strip())
         if str(query).strip() in ZH_PLACE_ALIAS or qs in ZH_PLACE_ALIAS:
             query = ZH_PLACE_ALIAS.get(str(query).strip()) or ZH_PLACE_ALIAS[qs]
+        elif en_place_alias(query):
+            query = en_place_alias(query)
         else:
             hit = bus.stop_from_foreign(query) or bus.stop_from_foreign(qs)
             if hit: return hit
@@ -1729,6 +1770,9 @@ UNSUPPORTED_CONDITIONS = {
     "오르막": "높낮이(경사) 데이터가 없어", "언덕": "높낮이(경사) 데이터가 없어", "경사": "높낮이(경사) 데이터가 없어",
     "평지": "높낮이(경사) 데이터가 없어", "계단": "계단 데이터가 없어", "휠체어": "보행 약자용 도로 데이터가 없어",
     "유모차": "보행 약자용 도로 데이터가 없어", "그늘": "그늘 데이터가 없어", "시원": "그늘 데이터가 없어",
+    # [2026-11-26] '가장 예쁜 길'을 '가장 예쁜'이라는 장소가 많은 길로 알아듣던 것 고침
+    "예쁜": "'예쁜 정도'를 잴 수 있는 자료가 없어", "이쁜": "'예쁜 정도'를 잴 수 있는 자료가 없어", "아름다": "'아름다운 정도'를 잴 수 있는 자료가 없어",
+    "멋진": "'멋진 정도'를 잴 수 있는 자료가 없어",
 }
 
 SLOPE_WORDS = ("오르막", "언덕", "경사", "평지", "평탄", "완만", "비탈", "내리막")
@@ -2640,13 +2684,14 @@ def lab_route(start_xy: str = Query(...), end_xy: str = Query(...), beta: float 
     r = eng.route(s[0], s[1], e[0], e[1], beta=beta)
     if not r:
         return {"success": False, "code": "no_route"}
-    darks = find_dark_sections(r["coords"])            # 기존 서비스와 같은 '어두운 구간' 판정 (200m 안 가로등 5개 미만)
+    darks = find_dark_sections(r["coords"], r.get("distance_m"))            # 기존 서비스와 같은 '어두운 구간' 판정 (200m 안 가로등 5개 미만)
     lamps = get_unique_lamps_count(resample_polyline_at_intervals(r["coords"], 20.0))
     return {"success": True, "beta": beta, "distance_m": r["distance_m"], "time_min": int(math.ceil(r["time_sec"] / 60.0)),
             "dark_m": int(sum(d["end_m"] - d["start_m"] for d in darks)), "unlit_m": r["dark_m"], "steps_m": r["steps_m"],
             "lamps_per_km": round(lamps / max(r["distance_m"] / 1000.0, 0.05), 1),
             "dark_sections": [{"start_m": d["start_m"], "end_m": d["end_m"], "coords": [[round(c[0], 6), round(c[1], 6)] for c in d["coords"]]} for d in darks],
             "coords": [[round(c[0], 6), round(c[1], 6)] for c in r["coords"]], "engine_ms": r["ms"], "snap_m": r["snap_m"],
+            "roads": filter_pure_road_names(r.get("roads") or []), "steps": [st["text"] for st in tidy_steps(r.get("steps") or [])],
             "source": "도로망 © OpenStreetMap contributors (ODbL) · 가로등: 제주시·서귀포시 공공데이터"}
 
 
@@ -2654,7 +2699,9 @@ def lab_route(start_xy: str = Query(...), end_xy: str = Query(...), beta: float 
 def read_status(check: str = ""):
     out = {"status": "ok", "engine": "Jeju SAFE-119 Ready", "elevation": DEM is not None, "bus": bus.status().get("ready", False)}
     if check == "engine":
-        out["engine"] = road_engine.ENGINE.status()       # [2026-11-26] 자체 길찾기 엔진(실험용)이 준비됐는지
+        # [2026-11-26] 자체 길찾기 엔진이 준비됐는지. ('engine' 은 원래 서버 상태 글자라 덮어쓰지 않고 따로 둠. 예전 이름도 당분간 같이 줌)
+        out["road_engine"] = road_engine.ENGINE.status()
+        out["engine"] = out["road_engine"]
     if check == "walk":
         # [2026-11-23] 걷는 길 예비(카카오맵 도보 경로)가 실제로 되는지 확인. 10분에 한 번만 진짜로 불러 봄 (무료 횟수를 아끼려고)
         import time as _t
@@ -2677,6 +2724,8 @@ def get_saved_route(rid: str):
 # [수정 2026-10-14 #4] 걷기 거리 기준 (교수님과 정한 뒤 숫자만 바꾸면 됨)
 WALK_WARN_M = 3000.0   # 이보다 길면 "걷기엔 먼 편" 안내를 붙임
 WALK_MAX_M = 5000.0    # 이보다 길면 도보 경로 대신 대중교통 안내
+SHORT_ROUTE_M = 150.0       # [2026-11-26] 이보다 짧은 길은 '점수는 참고만' 안내를 붙임
+STOP_ROUTE_MAX_M = 7500.0   # [2026-11-26] 들를 곳을 넣은 길은 조금 더 길어도 되지만 이보다 길면 안내하지 않음
 
 def _route(s_info, e_info, search_option=0, pass_list=""):
     return fetch_tmap_pedestrian_route_advanced(s_info['lat'], s_info['lng'], e_info['lat'], e_info['lng'], search_option=search_option, pass_list=pass_list)
@@ -3231,6 +3280,9 @@ def slope_text(s):
         t += f" ※ {s['dem_res_m']:.0f}m 간격 높이 자료라 짧은 언덕은 덜 잡힐 수 있어요"
     return t
 
+FLAT_MIN_GAIN_M = 5.0        # [2026-11-26] 평지 길: 오르막이 이만큼(m)도 안 줄면 돌아가지 않음
+FLAT_MIN_STEEP_M = 20.0      #   (가파른 구간이 이만큼(m) 줄면 오르막 합이 비슷해도 돌아갈 만함)
+
 def flat_effort(c, d_ref):
     """평지 길 점수용 '힘든 정도' = 걷는 거리 + 오르막·가파른 구간을 거리로 바꾼 값 (작을수록 편한 길)"""
     s = c.get("slope") or {}
@@ -3258,6 +3310,23 @@ def contour_bearing(lat, lng, radius_m):
     return (uphill + 90) % 360
 
 
+def _bright_gain_text(best, base):
+    """[2026-11-26] 밝은 길이 최단 경로보다 무엇이 나아졌는지. 안전 점수는 가로등 수 + 어두운 구간 + 안전시설을 합친 것인데,
+    예전 문구는 가로등 수만 보여 줘서 '점수는 높은데 가로등은 -5.1개'처럼 앞뒤가 안 맞게 보였음"""
+    bs, ss = best.get("sub_scores") or {}, base.get("sub_scores") or {}
+    good, bad = [], []
+    b_dark, s_dark = int(bs.get("dark_m") or 0), int(ss.get("dark_m") or 0)
+    if s_dark - b_dark >= 20: good.append(f"어두운 구간 {s_dark:,}m → {b_dark:,}m")
+    dl = (best.get("lamps_per_km") or 0) - (base.get("lamps_per_km") or 0)
+    if dl >= 1: good.append(f"가로등 km당 {dl:.1f}개 더")
+    elif dl <= -1: bad.append(f"가로등 수는 km당 {-dl:.1f}개 적어요")
+    n_fac = lambda x: int((x.get("police") or 0) + (x.get("stores") or 0) + (x.get("safe_paths") or 0))
+    df = n_fac(bs) - n_fac(ss)
+    if df >= 1: good.append(f"편의점·파출소·안심귀갓길 {df}곳 더")
+    elif df <= -1: bad.append(f"편의점·파출소는 {-df}곳 적어요")
+    txt = ", ".join(good) if good else "가로등·어두운 구간·안전시설을 합친 점수 기준"
+    return txt + (f". 대신 {', '.join(bad)}" if (good and bad) else "")
+
 def _diff_text(diff):
     """최단 경로와의 거리 차이를 말로 (티맵 '최단'은 큰길 위주라 다른 후보가 더 짧을 때가 있음)"""
     return f"최단 경로보다 {diff:,}m 더 걸어요" if diff >= 0 else f"티맵 최단 경로보다 오히려 {-diff:,}m 짧아요"
@@ -3277,7 +3346,7 @@ def _evaluate(cands, theme):
         poly, dist = c["poly"], c["dist"]
         dense = resample_polyline_at_intervals(poly, 20.0)
         l_cnt = get_unique_lamps_count(dense)
-        darks = find_dark_sections(poly)
+        darks = find_dark_sections(poly, dist)
         sp = pois_near_route(poly, safety_pool, max_m=SAFETY_SCORE["facility_near_m"])
         sps = safe_paths_near_route(dense)
         score, sub = calculate_safety_score(dist, l_cnt, sp, sps, sum(d["end_m"] - d["start_m"] for d in darks))
@@ -3736,6 +3805,23 @@ def _bus_transfer_result(request, s_info, e_info, xfers, purpose, t0):
             "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
 
 
+BUS_TOO_CLOSE_M = 300.0        # [2026-11-26] 출발지와 목적지가 이보다 가까우면 버스 안내 대신 '걸어가세요'
+BUS_XFER_CHECK_MIN = 35.0      # 바로 가는 버스가 이 시간(분)보다 오래 걸릴 때만 '갈아타는 방법'도 계산 (갈아타기는 20분 넘게 빠를 때만 보여 주므로)
+BUS_ALT_PLACE_M = 8000.0       # 찾은 장소 근처에 정류장이 없을 때, 같은 이름의 다른 후보를 이 거리 안에서 다시 찾아봄
+# 배를 타야 가는 섬 (버스만으로는 못 감): 이름, (남, 북, 서, 동), 배 타는 곳
+FERRY_ISLANDS = [
+    ("우도", (33.490, 33.530, 126.935, 126.975), "성산포항 종합여객터미널(성산항) 또는 종달항"),
+    ("가파도", (33.158, 33.180, 126.260, 126.287), "모슬포 운진항"),
+    ("마라도", (33.110, 33.130, 126.260, 126.277), "모슬포 운진항"),
+    ("추자도", (33.900, 34.000, 126.200, 126.450), "제주항 연안여객터미널"),
+]
+
+def _island_of(lat, lng):
+    for nm, (s_, n_, w_, e_), port in FERRY_ISLANDS:
+        if s_ <= lat <= n_ and w_ <= lng <= e_: return nm, port
+    return None, None
+
+
 @app.get("/api/bus")
 def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), route_no: str = Query(None),
              purpose: str = Query(None), start_xy: str = Query(None), end_xy: str = Query(None)):
@@ -3768,6 +3854,24 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
         if route_no and route_no.replace("번", "").strip() not in {n.replace("번", "") for n in bus.route_numbers()}:
             return {"success": False, "error": f"제주 버스 노선에서 '{route_no}'번을 찾지 못했어요. 번호를 다시 확인해 주세요."}
 
+        # [2026-11-26] 섬(우도·가파도·마라도·추자도)은 배를 타야 함 → 버스를 못 찾았다고만 하지 않고 배 타는 곳을 알려 줌
+        if s_info:
+            (isl_s, _), (isl_e, port_e) = _island_of(s_info["lat"], s_info["lng"]), _island_of(e_info["lat"], e_info["lng"])
+            if isl_s != isl_e:
+                isl, port = (isl_e, port_e) if isl_e else (isl_s, _island_of(s_info["lat"], s_info["lng"])[1])
+                return {"success": False, "need_ferry": True, "island": isl, "port": port,
+                        "error": (f"{isl}는 섬이라 버스만으로는 갈 수 없어요. {port}에서 배를 타야 해요. "
+                                  f"{'먼저 배 타는 곳까지 버스 안내를 받아 보세요' if isl_e else '배에서 내린 항구부터 버스 안내를 받아 보세요'} "
+                                  "(배 시간과 운항 여부는 날씨에 따라 바뀌니 선사에 확인해 주세요).")}
+            # [2026-11-26] 출발지와 목적지가 거의 같은 곳이면 버스를 찾지 않음
+            #  (예전엔 같은 곳을 넣어도 '1분 탑승' 버스를 추천했고, 갈아타는 방법까지 계산하느라 24초가 걸렸음)
+            direct0 = haversine_distance(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"])
+            if direct0 < BUS_TOO_CLOSE_M:
+                return {"success": False, "walk_better": True, "direct_m": int(direct0), "start_xy": _xy(s_info), "end_xy": _xy(e_info),
+                        "error": ("출발지와 목적지가 같은 곳이에요. 목적지를 다시 알려 주세요." if direct0 < 30 else
+                                  f"출발지와 목적지가 직선으로 {int(direct0)}m밖에 안 떨어져 있어요. 걸어서 약 {max(1, int(round(direct0 * 1.3 / 67.0)))}분이면 가니까 "
+                                  "버스보다 걷는 게 빨라요. 걷는 길 안내를 받아 보세요.")}
+
         # ① 출발지 없이 '○○번 타고 가요' → 내릴 정류장만
         if not s_info:
             near = bus.stops_of_route_near(route_no, e_info["lat"], e_info["lng"]) if route_no else []
@@ -3785,12 +3889,40 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
                     "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
 
         # ② 출발지 → 버스 → 목적지
-        opts = bus.plan(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"], route_no=route_no)
-        # [2026-10-30] 한 번에 가는 버스가 없으면 한 번 갈아타는 길 (번호를 정해 준 경우는 그 버스만)
-        xfers = [] if route_no else bus.plan_transfer(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"])
+        def _plan(si, ei):
+            o = bus.plan(si["lat"], si["lng"], ei["lat"], ei["lng"], route_no=route_no)
+            # [2026-10-30] 한 번에 가는 버스가 없으면 한 번 갈아타는 길 (번호를 정해 준 경우는 그 버스만)
+            # [2026-11-26] 바로 가는 버스가 금방 가면 갈아타는 방법은 계산하지 않음 (어차피 20분 넘게 빠를 때만 보여 주는데, 이 계산이 가장 오래 걸렸음)
+            need = (not route_no) and (not o or o[0].get("off_hours") or o[0]["cost"] >= BUS_XFER_CHECK_MIN)
+            return o, (bus.plan_transfer(si["lat"], si["lng"], ei["lat"], ei["lng"]) if need else [])
+        opts, xfers = _plan(s_info, e_info)
+        place_note = None
+        if not opts and not xfers:
+            # [2026-11-26] 찾은 장소 근처에 정류장이 없으면, 같은 이름으로 찾은 다른 후보로 다시 찾아봄
+            #  (예: '성판악'의 첫 검색 결과가 산속 등산로 한가운데라 버스를 못 찾았음 → 정류장 옆 '성판악 주차장'으로)
+            for which, typed, fixed in (("end", end, exy), ("start", start, sxy)):
+                if fixed or not typed or is_here_word(typed): continue
+                cur = e_info if which == "end" else s_info
+                alts = [bus.stop_by_name(typed)] + list(search_place_candidates(typed, limit=5) or [])
+                for c in alts:
+                    if not c or not is_in_jeju(c["lat"], c["lng"]): continue
+                    d_alt = haversine_distance(cur["lat"], cur["lng"], c["lat"], c["lng"])
+                    if d_alt < 150 or d_alt > BUS_ALT_PLACE_M: continue
+                    cand = {"name": c["name"], "lat": c["lat"], "lng": c["lng"]}
+                    o2, x2 = _plan(s_info if which == "end" else cand, cand if which == "end" else e_info)
+                    if o2 or x2:
+                        place_note = (f"'{typed}'(으)로 처음 찾은 곳({cur['name']}) 근처에는 버스 정류장이 없어서, "
+                                      f"같은 이름으로 찾은 '{c['name']}' 기준으로 안내했어요.")
+                        opts, xfers = o2, x2
+                        if which == "end": e_info = cand
+                        else: s_info = cand
+                        break
+                if place_note: break
         # [2026-11-02] 바로 가는 버스가 지금 운행 시간이 아니고(안내책자 첫차·막차 기준) 갈아타는 길은 다니면 그쪽을 먼저
         if xfers and (not opts or (opts[0].get("off_hours") and xfers[0]["rank"] < opts[0]["rank"])):
-            return _bus_transfer_result(request, s_info, e_info, xfers, purpose, t0)
+            _xr = _bus_transfer_result(request, s_info, e_info, xfers, purpose, t0)
+            if place_note: _xr["place_note"] = place_note; _xr["note"] = f"{place_note} {_xr.get('note') or ''}".strip()
+            return _xr
         faster_xfer = [x for x in xfers if opts and x["rank"] + 20 < opts[0]["rank"]][:2]   # 갈아타면 20분 넘게 빠를 때만 같이 알려 줌
         if not opts:
             msg = (f"{route_no}번 버스로 갈아타지 않고 가는 방법을 찾지 못했어요." if route_no else
@@ -3808,19 +3940,28 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
             lambda: _bus_ride_path(best)])
         best_brief = _bus_option_brief(best)
         best_brief["ride"] = legs[5]           # [2026-11-19] 버스가 가는 길(지도에 그릴 선)과 지나는 정류장
+        # [2026-11-26] 걸어가는 것과 비교: 걷는 게 더 빠르거나 비슷하면 그렇다고 알려 줌 (예전엔 걸어서 7분 거리에도 '1분 탑승' 버스만 안내)
+        _direct = haversine_distance(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"])
+        _walk_min = max(1, int(round(_direct * 1.3 / 67.0)))
+        _walk_faster = _direct <= WALK_MAX_M and _walk_min <= int(round(best["cost"]))
+        _note = "버스 타는 시간은 버스 종류별 평균 속도로 어림한 값이고, 기다리는 시간은 배차 간격의 절반으로 잡았어요 (실제 도착 시간은 정류장 안내판이나 버스 정보 앱으로 확인)."
+        if _walk_faster:
+            _note = (f"걸어가면 약 {_walk_min}분(어림)이라, 기다리는 시간까지 약 {int(round(best['cost']))}분 걸리는 버스보다 걷는 게 빠를 수 있어요. " + _note)
+        if place_note: _note = f"{place_note} {_note}"
         return {"success": True, "mode": "bus", "start": s_info["name"], "end": e_info["name"],
+                "walk_est_min": _walk_min, "walk_faster": _walk_faster, "place_note": place_note,
                 "start_xy": _xy(s_info), "end_xy": _xy(e_info),
                 # 버스 번호를 정해 준 경우는 웹 지도가 다른 버스를 고를 수 있어 전체 지도 링크를 주지 않음
                 "map_url": (None if route_no else _bus_map_url(request, s_info["name"], e_info["name"])),
                 # [2026-10-30] 출발지~목적지 직선거리: 가까우면 화면에서 '걸어가는 게 빠를 수 있어요' 안내
-                "direct_m": int(haversine_distance(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"])),
+                "direct_m": int(_direct),
                 "places_near_end": legs[3],
                 "purpose": purpose or "빠른 길", "purpose_chosen": bool(purpose), "best": best_brief, "live": legs[2],
                 "walk_to_stop": legs[0], "walk_from_stop": legs[1],
                 "arrivals": legs[4],       # [2026-10-30] 탈 정류장에 지금 오는 버스 (TAGO 실시간)
                 "transfer_options": [_bus_transfer_brief(x) for x in faster_xfer],
                 "other_options": [_bus_option_brief(o) for o in opts[1:]],
-                "note": "버스 타는 시간은 버스 종류별 평균 속도로 어림한 값이고, 기다리는 시간은 배차 간격의 절반으로 잡았어요 (실제 도착 시간은 정류장 안내판이나 버스 정보 앱으로 확인).",
+                "note": _note,
                 "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
     finally:
         _new_kcache()
@@ -3972,13 +4113,17 @@ def _dong_center(query):
         except Exception:
             hit = None
         return hit if (hit and is_in_jeju(hit["lat"], hit["lng"])) else None
-    if q not in DONG_STEMS:
+    # [2026-11-26] '노형동'처럼 '동'을 붙여 적어도 같은 동네로 (예전엔 '노형'만 됐고 '노형동'은 가게 검색으로 넘어가 '신비의도로'가 잡혔음).
+    #  '연동'은 이름 자체가 '동'으로 끝나서 '연동동'이라고 나오던 것도 고침
+    stem = q if q in DONG_STEMS else (q[:-1] if q.endswith("동") and q[:-1] in DONG_STEMS else None)
+    if not stem:
         return None
-    for t in (q + "동", q + "1동", q + "2동"):
+    label = stem if stem.endswith("동") else stem + "동"
+    for t in ((label,) if stem.endswith("동") else (label, stem + "1동", stem + "2동")):
         hit = _kakao_address_lookup(t)
         if hit and is_in_jeju(hit["lat"], hit["lng"]):
             hit = dict(hit)
-            hit["name"] = f"{q}동"
+            hit["name"] = label
             return hit
     return None
 
@@ -4409,6 +4554,10 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     avoid = [a.strip() for a in str(avoid_roads or "").replace("|", ",").split(",") if a.strip()]
 
     sxy, exy = (_parse_xy(start_xy) if start_xy else None), (_parse_xy(end_xy) if end_xy else None)
+    start, end = str(start or "").strip(), (str(end).strip() if end is not None else None)
+    if not start and not sxy:       # [2026-11-26] 출발지를 빈칸으로 보내면 엉뚱한 정류장이 출발지로 잡혔음
+        return {"success": False, "error": "출발지를 적어 주세요. 장소 이름이나 도로명 주소를 알려 주세요."}
+    if not start: start = "출발지"
     if is_here_word(start) and not sxy:
         link = here_link(request, end=end, purpose=purpose)
         return {"success": False, "need_gps": True, "gps_link": link,
@@ -4445,6 +4594,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     if not s_info:
         return {"success": False, "error": f"출발지 '{start}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
     is_loop = loop_minutes is not None or not end or (end.strip() == start.strip() and not exy)
+    same_place = bool(end) and loop_minutes is None and not stroll_word and is_loop      # 도착지를 적었는데 출발지와 같은 곳
     if is_loop:
         e_info = dict(s_info)
     else:
@@ -4458,6 +4608,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         return {"success": False, "error": f"{', '.join(outside)}이(가) 제주 밖에 있습니다. 안심제주는 제주 지역 안의 보행 경로만 지원합니다."}
     if not is_loop and haversine_distance(s_info['lat'], s_info['lng'], e_info['lat'], e_info['lng']) < 30.0:
         is_loop = True        # 출발지와 도착지가 같으면 산책(한 바퀴)으로 안내
+        same_place = True
 
     S, E = (s_info['lat'], s_info['lng']), (e_info['lat'], e_info['lng'])
     _mark("장소 찾기")
@@ -4466,7 +4617,18 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     missing_stops = [p["name"] for p in stop_list if p.get("missing")]
     if missing_stops:
         return {"success": False, "error": f"들를 곳 {', '.join(missing_stops)}을(를) 찾지 못했습니다. 가게 이름을 더 정확히 말하거나 주소로 알려 주세요."}
+    # [2026-11-26] 출발지·도착지와 같은 자리(30m 안)인 들를 곳은 뺌 ('济州市厅'에서 '제주시청'으로 산책 → 0m·0분짜리 코스가 나왔음)
+    stop_list = [p for p in stop_list if haversine_distance(S[0], S[1], p["lat"], p["lng"]) >= 30
+                 and (is_loop or haversine_distance(E[0], E[1], p["lat"], p["lng"]) >= 30)]
     stop_list = _order_stops(S, stop_list, E)
+    # [2026-11-26] 들를 곳이 너무 멀면 걷는 길을 만들지 않음 (예전엔 '5km 넘으면 걷기 안내 안 함'을 출발→도착 길에만 검사해서,
+    #  제주시청→탑동에 성산일출봉을 들르면 90km·1,172분짜리 걷는 길이 그대로 나왔음)
+    far_stops = [p["name"] for p in stop_list
+                 if min(haversine_distance(S[0], S[1], p["lat"], p["lng"]), haversine_distance(E[0], E[1], p["lat"], p["lng"])) > WALK_MAX_M]
+    if far_stops and not run_req:
+        return {"success": False, "stop_too_far": True,
+                "error": (f"들를 곳 {', '.join(far_stops)}이(가) 출발지·도착지에서 직선으로 {WALK_MAX_M/1000:.0f}km 넘게 떨어져 있어요. "
+                          "걸어서 들르기엔 너무 멀어요. 가까운 곳으로 바꾸거나, 그곳까지는 버스 안내를 따로 받아 주세요.")}
 
     query = {"start": start, "end": ("" if is_loop else end), "purpose": purpose or "",
              "start_xy": f"{S[0]:.6f},{S[1]:.6f}", "end_xy": ("" if is_loop else f"{E[0]:.6f},{E[1]:.6f}"),
@@ -4475,13 +4637,18 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
              "loop_minutes": (str(int(loop_minutes or LOOP_DEFAULT_MIN)) if is_loop else ""),
              "variant": (str(int(variant or 0)) if is_loop else ""), "avoid_roads": ",".join(avoid)}
 
+    if not is_loop and _island_of(S[0], S[1])[0] != _island_of(E[0], E[1])[0]:
+        # [2026-11-26] 본섬과 우도·가파도·마라도·추자도 사이는 걸어서(달려서) 갈 수 없음
+        _isl = _island_of(E[0], E[1])[0] or _island_of(S[0], S[1])[0]
+        return {"success": False, "need_ferry": True,
+                "error": f"{_isl}는 배를 타야 하는 섬이라, 본섬과 이어지는 걷는 길은 안내할 수 없어요. 섬 안에서의 길이나, 배 타는 곳까지의 길을 따로 물어봐 주세요."}
     if run_req:
         has_end = bool((end or "").strip() or exy) and haversine_distance(S[0], S[1], E[0], E[1]) >= 300
         return _plan_run(request, t0, {k: query[k] for k in ("start", "end", "purpose", "start_xy", "end_xy")},
                          s_info, (e_info if has_end else None), run_req, include_map)
     if is_loop:
         return _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_minutes, variant, avoid, include_map,
-                          themes=themes)
+                          themes=themes, same_place=same_place and not stop_list)
 
     # ── 일반 길안내 (출발 → 도착) ──
     pre_runs = {}
@@ -4497,14 +4664,14 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     p_short, d_short, t_short_sec, r_short, steps_short = short
     if not p_short:
         why = _last_tmap_error() or "알 수 없는 원인"
-        return {"success": False, "error": f"Tmap 보행자 경로를 받지 못했습니다 (원인: {why})"}
+        return {"success": False, "no_route": True, "detail": f"Tmap 보행자 경로를 받지 못했습니다 (원인: {why})",
+                "error": _no_route_text(s_info, e_info, why)}
     if d_short > WALK_MAX_M:
         return {"success": False, "too_far": True, "bus_ready": bool(bus.BUS.get("ready")),
                 "start_xy": f"{S[0]:.6f},{S[1]:.6f}", "end_xy": f"{E[0]:.6f},{E[1]:.6f}",
                 "error": (f"{s_info['name']}에서 {e_info['name']}까지는 걸어서 {d_short/1000:.1f}km, 약 {int(math.ceil(t_short_sec/60))}분 걸립니다. "
                           f"걷기엔 너무 멀어서({WALK_MAX_M/1000:.0f}km 초과) 도보 경로를 추천하지 않습니다. 버스 등 대중교통 이용을 권합니다.")}
-    notice = (f"걷기엔 먼 편입니다 ({d_short/1000:.1f}km, 약 {int(math.ceil(t_short_sec/60))}분). 버스 이용도 고려해 보세요."
-              if d_short > WALK_WARN_M else None)
+    notice = None      # [2026-11-26] '걷기엔 먼 편' 안내는 길을 고른 뒤에 만듦 (예전엔 최단 길 3.6km 로 안내하고 실제 고른 길은 4.0km 였음)
 
     _mark("기본 경로")
     mid = p_short[len(p_short) // 2]
@@ -4525,6 +4692,11 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                 raw.append(_cand(nm, r, forced=True)); base_runs[opt] = r
         if len(raw) == 1:
             return {"success": False, "error": "들를 곳을 지나가는 보행 경로를 찾지 못했습니다."}
+        _d_via = min(r[1] for r in base_runs.values())
+        if _d_via > STOP_ROUTE_MAX_M:      # [2026-11-26] 들를 곳을 다 돌면 너무 긴 길
+            return {"success": False, "stop_too_far": True,
+                    "error": (f"들를 곳을 모두 들르면 걸어서 {_d_via/1000:.1f}km, 약 {int(math.ceil(_d_via / WALK_SPEED_M_PER_MIN))}분 걸려요. "
+                              f"걷기엔 너무 멀어서({STOP_ROUTE_MAX_M/1000:.1f}km 초과) 안내하지 않아요. 들를 곳을 줄이거나 가까운 곳으로 바꿔 주세요.")}
         # [수정 2026-10-15 #36] 들를 곳이 있어도 경로 종류마다 다른 길이 나오도록,
         #  '들를 곳 사이 구간'마다 테마에 맞는 경유지를 하나 더 넣은 후보를 만듦
         #  (예전엔 티맵 기본 3가지만 비교해서 밝은 길·새로운 길·카페 길이 모두 같게 나왔음)
@@ -4650,6 +4822,13 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     elif theme == "평지":
         with_slope = [c for c in allowed if c.get("slope")]
         best = min(with_slope, key=lambda c: flat_effort(c, d_short)) if with_slope else ref
+        # [2026-11-26] 오르막이 눈에 띄게 줄지 않으면 돌아가지 않음 (예전엔 오르막 2m 줄이려고 72m 돌아가는 길을 골랐음)
+        if not stop_list and best is not ref and ref.get("slope") and best["distance_m"] > ref["distance_m"]:
+            _bs, _rs = best["slope"], ref["slope"]
+            _less_up = _rs["ascent_m"] - _bs["ascent_m"]
+            _less_steep = (_rs.get("steep_up_m", 0) + _rs.get("steep_down_m", 0)) - (_bs.get("steep_up_m", 0) + _bs.get("steep_down_m", 0))
+            if _less_up < FLAT_MIN_GAIN_M and _less_steep < FLAT_MIN_STEEP_M:
+                best = ref
     elif theme == "언덕":
         with_slope = [c for c in allowed if c.get("slope")]
         best = max(with_slope, key=lambda c: hill_gain(c, d_short)) if with_slope else ref
@@ -4720,8 +4899,8 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     elif theme == "빠른길":
         reason = "가장 빠른 길을 선택했습니다." if not has_alt else f"피하고 싶은 도로를 빼고 가장 빠른 길입니다 ({_diff_text(diff)})."
     elif theme == "안심":
-        reason = (f"최단 경로보다 안전 점수가 {best['score'] - base['score']:+.1f}점 높은 길입니다 "
-                  f"(가로등 km당 {best['lamps_per_km'] - base['lamps_per_km']:+.1f}개)." if has_alt else
+        reason = (f"최단 경로보다 안전 점수가 {best['score'] - base['score']:.1f}점 높은 길입니다 "
+                  f"({_bright_gain_text(best, base)})." if has_alt else
                   f"다른 길 {len(evals) - 1}개와 비교했지만, 지금 길의 안전 점수가 가장 높습니다 ({base['score']}점)." if len(evals) > 1 else
                   "다른 길을 찾지 못해 최단 경로를 안내합니다.")
     elif theme == "바닷가" and best.get("coast_pct") is not None:
@@ -4772,6 +4951,11 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                          "score": c["score"], "overlap": c.get("overlap"), "avoided": c["avoided_hit"],
                          "ascent": (c.get("slope") or {}).get("ascent_m"), "multi": c.get("multi_score"),
                          "status": "채택" if c is best else "후보"})
+    if best["distance_m"] > WALK_WARN_M:
+        notice = f"걷기엔 먼 편입니다 ({best['distance_m']/1000:.1f}km, 약 {best['time_min']}분). 버스 이용도 고려해 보세요."
+    elif best["distance_m"] < SHORT_ROUTE_M:
+        # [2026-11-26] 아주 짧은 길은 가로등 한두 개로 점수가 크게 달라져서, 점수를 그대로 믿지 않도록 알림
+        notice = f"{best['distance_m']}m밖에 안 되는 아주 짧은 길이라, 안전 점수는 참고만 해 주세요 (가로등 한두 개 차이로 점수가 크게 바뀌어요)."
     if best.get("engine"):
         notice = f"{notice} {ENGINE_NOTE}" if notice else ENGINE_NOTE
     _res = _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, reason, notice, "route",
@@ -4787,6 +4971,28 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     return _res
 
 
+def _no_road_near(info):
+    """자체 도로망에서 이 지점 300m 안에 걷는 길이 하나도 없으면 True (도로망을 못 읽었으면 None)"""
+    try:
+        eng = road_engine.ENGINE
+        if not eng.ready: return None
+        return eng._snap(info["lat"], info["lng"])[0] is None
+    except Exception:
+        return None
+
+
+def _no_route_text(s_info, e_info, why=""):
+    """[2026-11-26] 길을 못 받았을 때 보여 줄 말. 예전엔 'Tmap ... (JSONDecodeError)' 같은 개발자용 글자가 그대로 나갔음.
+    바다 위·산속처럼 근처에 걷는 길이 없는 곳이면 그 점을 짚어 줌"""
+    if "횟수를 모두" in str(why):
+        return "오늘은 길찾기 요청이 많아서 더 계산하지 못했어요. 내일 다시 해 주세요."
+    off = [lab for lab, info in (("출발지", s_info), ("도착지", e_info)) if _no_road_near(info)]
+    if off:
+        return (f"{'와 '.join(off)} 근처(300m 안)에 걸을 수 있는 길이 없어요. 바다 위나 산속을 찍은 것 같아요. "
+                "길가의 건물이나 가게, 정류장으로 다시 골라 주세요.")
+    return "두 곳 사이에 걸어갈 수 있는 길을 찾지 못했어요. 출발지나 도착지를 길가의 건물·가게·정류장으로 바꿔서 다시 해 주세요."
+
+
 def _stops_with_hours(stop_list):
     out, keys_log = [], []
     got = _parallel([(lambda q=p: tmap_poi_hours(q["name"], q["lat"], q["lng"])) for p in stop_list])
@@ -4798,7 +5004,8 @@ def _stops_with_hours(stop_list):
     return out
 
 
-def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_minutes, variant, avoid, include_map, themes=None):
+def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_minutes, variant, avoid, include_map, themes=None,
+               same_place=False):
     """[수정 2026-10-15 #28] 산책 모드: 출발지에서 출발해 출발지로 돌아오는 한 바퀴 코스"""
     themes = themes or [theme]
     multi = len(themes) > 1
@@ -4868,7 +5075,10 @@ def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_mi
     raw = [_cand(nm, r, bearing=b) for (nm, pts, b), r in zip(jobs, got) if r[0]]
     if not raw:
         why = _last_tmap_error() or "알 수 없는 원인"
-        return {"success": False, "error": f"산책 코스를 만들지 못했습니다 (원인: {why}). 출발지를 큰길 근처로 바꿔 보세요."}
+        if _no_road_near(s_info):
+            return {"success": False, "no_route": True, "detail": why,
+                    "error": "출발지 근처(300m 안)에 걸을 수 있는 길이 없어요. 바다 위나 산속을 찍은 것 같아요. 길가의 건물이나 가게, 정류장으로 다시 골라 주세요."}
+        return {"success": False, "no_route": True, "detail": why, "error": "산책 코스를 만들지 못했어요. 출발지를 큰길 근처로 바꿔서 다시 해 주세요."}
 
     kept = []
     for c in sorted(raw, key=lambda c: c["name"]):
@@ -4891,14 +5101,17 @@ def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_mi
         return c["pois_per_km"] / max_pk * 100
     for c in allowed:
         c["retrace"] = round(_retrace_ratio(c["polyline"]), 3)
-        fit = 1.0 - min(1.0, abs(c["distance_m"] - target) / target)
+        # [2026-11-26] 시간 맞춤은 거리 대신 '걷는 시간'으로 (60분을 부탁했는데 신호 대기 등으로 68분짜리가 '딱 맞는 코스'로 나왔음)
+        fit = 1.0 - min(1.0, abs(c["time_min"] - minutes) / float(minutes))
         base_s = sum(_theme_s(c, t, fit) for t in themes) / len(themes)     # 여러 개 골랐으면 평균
         # 산책은 '같은 길로 되돌아오지 않는 것'이 중요해서 되돌아오는 비율도 크게 반영 (테마 50% · 시간 맞춤 25% · 한 바퀴 모양 25%)
         c["loop_score"] = round(base_s * 0.5 + fit * 100 * 0.25 + (1 - c["retrace"]) * 100 * 0.25, 1)
     best = max(allowed, key=lambda c: c["loop_score"])
 
     tw = _theme_word(theme)
-    head = (f"{minutes}분 산책 코스예요. " +
+    _off_min = abs(best["time_min"] - minutes)
+    head = ((f"{minutes}분 산책 코스예요. " if _off_min < 5 else
+             f"원하신 {minutes}분과 조금 다른 약 {best['time_min']}분 코스예요 (주변 길 모양에 맞춰 만들어서 딱 맞추기 어려워요). ") +
             (f"들를 곳({', '.join(p['name'] for p in stop_list)})을 지나 " if stop_list else
              f"출발지에서 {_dir_name(best['bearing'])} 방향으로 " if best.get("bearing") is not None else "") +
             f"한 바퀴 돌아오는 {best['distance_m']:,}m(약 {best['time_min']}분) 코스입니다.")
@@ -4933,8 +5146,11 @@ def _plan_loop(request, t0, query, s_info, theme, theme_name, stop_list, loop_mi
         tail += " 일부 구간은 갔던 길로 되돌아와요."
     tail += " 다른 방향 코스를 원하면 '다른 코스'라고 말해 주세요."
     notice = None
-    if abs(best["distance_m"] - target) / target > 0.3:
-        notice = f"원하신 {minutes}분(약 {int(target):,}m)과 차이가 있는 코스예요. 주변 길 모양 때문에 딱 맞는 코스를 만들기 어려웠어요."
+    if _off_min / float(minutes) > 0.3:
+        notice = f"원하신 {minutes}분과 차이가 큰 코스예요 (약 {best['time_min']}분). 주변 길 모양 때문에 딱 맞는 코스를 만들기 어려웠어요."
+    if same_place:      # [2026-11-26] 예전엔 아무 말 없이 산책 코스로 바뀌었음
+        _sp = f"출발지와 도착지가 같은 곳이라, {minutes}분 동안 한 바퀴 도는 산책 코스로 안내했어요."
+        notice = f"{_sp} {notice}" if notice else _sp
 
     stops_info = _stops_with_hours(stop_list)
     cand_log = [{"name": c["name"], "dist": c["distance_m"], "score": c["score"], "pois": len(c["pois"]),
@@ -5149,10 +5365,12 @@ def _plan_run(request, t0, query, s_info, e_info, run, include_map):
         ok = [r for r in got if r[0]]
         if not ok:
             why = _last_tmap_error() or "알 수 없는 원인"
-            return {"success": False, "error": f"두 곳을 잇는 길을 받지 못했습니다 (원인: {why})"}
+            return {"success": False, "no_route": True, "detail": why, "error": _no_route_text(s_info, e_info, why)}
         def _ascent(r):
             sl = route_slope(r[0]); return (sl or {}).get("ascent_m", 0.0) + r[1] * 0.002
         poly, dist, tsec, roads, steps = min(ok, key=_ascent)
+        if dist > RUN_MAX_M * 1.1:      # [2026-11-26] 해안 코스에만 있던 길이 한도를 이쪽에도 (시험에서 50km 넘는 '러닝 코스'가 나왔음)
+            return {"success": False, "error": f"두 곳을 이으면 약 {dist / 1000:.0f}km라 너무 길어요 ({RUN_MAX_M / 1000:.0f}km까지). 도착지를 더 가깝게 정해 주세요."}
         poly = list(poly); dist = float(dist); roads = list(roads); steps = list(steps)
         direction_txt = "두 곳을 잇는 길"
     else:
@@ -5194,7 +5412,9 @@ def _plan_run(request, t0, query, s_info, e_info, run, include_map):
             if not lp:
                 if dist == 0 or E is not None:
                     why = _last_tmap_error() or "알 수 없는 원인"
-                    return {"success": False, "error": f"러닝 코스의 {i + 1}번째 조각 길을 받지 못했습니다 (원인: {why})"}
+                    return {"success": False, "no_route": True, "detail": why,
+                            "error": ("오늘은 길찾기 요청이 많아서 더 계산하지 못했어요. 내일 다시 해 주세요." if "횟수를 모두" in str(why) else
+                                      f"러닝 코스의 {i + 1}번째 구간에서 이어지는 길을 찾지 못했어요. 출발지나 도착지를 조금 바꿔서 다시 해 주세요.")}
                 break      # 목표 거리만 맞추면 되는 경우: 받은 데까지만 씀
             poly += (lp if not poly else lp[1:])
             dist += ld; tsec += lt
@@ -5238,7 +5458,7 @@ def _plan_run(request, t0, query, s_info, e_info, run, include_map):
     _mark("러닝-편의점·안전시설")
     dense = resample_polyline_at_intervals(poly, 20.0)
     l_cnt = get_unique_lamps_count(dense)
-    darks = find_dark_sections(poly)
+    darks = find_dark_sections(poly, dist)
     near_all = pois_near_route(poly, safety_pool, max_m=150)
     sp = [p for p in near_all if p.get("_dist", 999) <= SAFETY_SCORE["facility_near_m"]]
     sps = safe_paths_near_route(dense)
@@ -5347,6 +5567,9 @@ def _data_gap_notice(darks, distance_m):
             if any(haversine_distance(la, ln, p[0], p[1]) <= r for d in darks for p in d.get("coords", [])):
                 return (f"{nm} 근처는 실제보다 어둡게 계산됐을 수 있어요. 공공 가로등·보안등 자료만 쓰는데, "
                         "광장 안 조명은 그 자료에 들어 있지 않아요.")
+        # [2026-11-26] 읍면·해안·섬처럼 공공 가로등 자료에 등이 적은 곳: 점수가 0점에 가깝게 나오는데 이유를 알려 주지 않았음
+        return ("이 길은 절반 넘게 '어두운 구간'으로 계산됐어요. 공공 가로등·보안등 자료에 등록된 등이 적은 곳이에요. "
+                "실제로 어두울 수 있으니 밤에는 조심하고, 가게 불빛처럼 자료에 없는 조명은 점수에 들어가지 않아요.")
     except Exception as ex:
         print(f"⚠️ 자료 한계 알림 실패: {ex}")
     return None

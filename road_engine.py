@@ -31,6 +31,25 @@ WALK_MPS = 1.17            # 걷는 속도 (티맵 보행 시간과 비슷하게
 STEPS_PENALTY = 0.5        # 계단 구간은 길이를 1.5배로 침 (유모차·어르신)
 
 
+def _bearing(a, b):
+    """a→b 로 갈 때 향하는 방향 (도, 북쪽 0·동쪽 90)"""
+    return math.degrees(math.atan2((b[1] - a[1]) * math.cos(math.radians(a[0])), b[0] - a[0])) % 360.0
+
+
+def _turn_word(b_prev, b_next):
+    d = ((b_next - b_prev + 180.0) % 360.0) - 180.0        # 오른쪽 +, 왼쪽 -
+    if abs(d) < 30: return ""
+    if abs(d) > 150: return "유턴 후 "
+    return ("우회전" if d > 0 else "좌회전") + " 후 "
+
+
+def _eul(word):
+    """'중앙로' → '중앙로를', '광양11길' → '광양11길을' (받침에 맞는 조사)"""
+    ch = word[-1:]
+    if "가" <= ch <= "힣": return word + ("을" if (ord(ch) - 0xAC00) % 28 else "를")
+    return word + ("을" if ch in "013678" else "를")
+
+
 class RoadEngine:
     def __init__(self):
         self.ready = False
@@ -165,20 +184,29 @@ class RoadEngine:
             total += float(self.elen[eid]); dark_m += float(self.elen[eid] * self.dark_frac[eid])
             if self.steps[eid]: steps_m += float(self.elen[eid])
             nm = self.names[int(self.ename[eid])] if self.ename is not None else ""
-            if runs and runs[-1][0] == nm: runs[-1][1] += float(self.elen[eid])
-            else: runs.append([nm, float(self.elen[eid]), float(pts[0][0]), float(pts[0][1])])
+            b_in, b_out = _bearing(pts[0], pts[1]), _bearing(pts[-2], pts[-1])      # 이 구간에 들어설 때·나올 때 향하는 방향
+            if runs and runs[-1][0] == nm:
+                runs[-1][1] += float(self.elen[eid]); runs[-1][5] = b_out
+            else: runs.append([nm, float(self.elen[eid]), float(pts[0][0]), float(pts[0][1]), b_in, b_out])
         coords.append([float(e_lat), float(e_lng)])
         total_all = total + ds + de                      # 출발·도착에서 길까지의 직선 거리 포함
         # 이름 없는 짧은 덩어리(40m 미만)는 앞 덩어리에 붙여서 안내가 잘게 쪼개지지 않게 함
         merged = []
         for r in runs:
-            if merged and (r[0] == merged[-1][0] or (not r[0] and r[1] < 40)): merged[-1][1] += r[1]
+            if merged and (r[0] == merged[-1][0] or (not r[0] and r[1] < 40)):
+                merged[-1][1] += r[1]; merged[-1][5] = r[5]
             else: merged.append(list(r))
         roads = []
         for r in merged:
             if r[0] and r[0] not in roads: roads.append(r[0])
-        steps = [{"text": (f"{r[0]} 따라 {int(round(r[1] / 10.0)) * 10}m 이동" if r[0] else f"길 따라 {int(round(r[1] / 10.0)) * 10}m 이동"),
-                  "lat": r[2], "lng": r[3]} for r in merged if r[1] >= 10]
+        # [2026-11-26] 길이 바뀌는 곳에서 어느 쪽으로 꺾는지도 알려 줌 (앞 덩어리를 나올 때 방향과 다음 덩어리에 들어설 때 방향의 차이)
+        steps, prev_out = [], None
+        for r in merged:
+            if r[1] < 10: continue
+            turn = _turn_word(prev_out, r[4]) if prev_out is not None else ""
+            # 티맵 안내와 같은 말투로 ("우회전 후 중앙로를 따라 1290m 이동") — 지도 화면의 중국어 바꾸기·짧게 줄이기가 그대로 통함
+            steps.append({"text": f"{turn}{(_eul(r[0]) + ' 따라 ') if r[0] else ''}{int(round(r[1] / 10.0)) * 10}m 이동", "lat": r[2], "lng": r[3]})
+            prev_out = r[5]
         return {"coords": coords, "distance_m": int(round(total_all)), "time_sec": int(round(total_all / WALK_MPS)),
                 "dark_m": int(round(dark_m)), "steps_m": int(round(steps_m)), "cost": float(dist[e]), "beta": float(beta),
                 "roads": roads, "steps": steps,

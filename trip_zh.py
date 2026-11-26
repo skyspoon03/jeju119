@@ -43,6 +43,10 @@ KO2ZH = {
     "함덕해수욕장": "咸德海水浴场", "김녕해안": "金宁海岸", "월정리해변": "月汀里海边",
     "애월 한담해안산책로": "涯月汉潭海岸步道", "곽지해수욕장": "郭支海水浴场", "협재해수욕장": "挟才海水浴场",
     "중문색달해수욕장": "中文穑达海水浴场",
+    # [2026-11-26] 관광공사 보고서에 나온 섬 곳곳의 관광지·해변 (시내 밖 숙소용)
+    "성산일출봉": "城山日出峰", "섭지코지": "涉地可支", "우도": "牛岛", "비자림": "榧子林", "카멜리아힐": "山茶花之丘",
+    "이호테우해변": "梨湖海边", "삼양해수욕장": "三阳海水浴场", "중문색달해변": "中文穑达海边", "김녕해수욕장": "金宁海水浴场",
+    "금능해수욕장": "金陵海水浴场", "표선해수욕장": "表善海水浴场", "서귀포매일올레시장": "西归浦每日偶来市场",
 }
 KIND_ZH = {"한식": "韩餐", "중식": "中餐", "일식": "日料", "양식": "西餐", "분식": "小吃", "치킨": "炸鸡", "술집": "酒馆",
            "카페": "咖啡", "육류,고기": "烤肉", "해물,생선": "海鲜", "국수": "面", "패스트푸드": "快餐", "간식": "点心",
@@ -50,6 +54,9 @@ KIND_ZH = {"한식": "韩餐", "중식": "中餐", "일식": "日料", "양식":
            "도시락": "便当", "샤브샤브": "涮锅", "족발,보쌈": "猪蹄", "호프,요리주점": "啤酒屋", "실내포장마차": "路边摊",
            "회": "生鱼片", "해장국": "醒酒汤", "국밥": "汤饭", "냉면": "冷面", "찌개,전골": "炖锅", "갈비": "排骨",
            "삼겹살": "五花肉", "닭요리": "鸡肉料理", "곱창,막창": "烤肠", "칼국수": "刀削面", "돈까스,우동": "炸猪排", "초밥,롤": "寿司"}
+
+
+HOME_SKIP_M = 150.0       # 출발지에서 이 거리 안의 구경거리는 코스에 넣지 않음 (이미 그 자리에 있음)
 
 
 def _kst_now():
@@ -174,9 +181,13 @@ def register(app, M):
             else:
                 if not str(start or "").strip():
                     return {"success": False, "code": "no_start"}
-                c = (M.search_place_candidates(start, limit=1) or [None])[0]
+                # [2026-11-26] 지도 화면과 같은 방법으로 찾음: 동네 이름(老衡洞=노형동)은 가게가 아니라 동네 가운데로
+                #  (예전엔 '검색 첫 결과'를 써서 老衡洞 이 '신비의도로'로 잡혔음)
+                c = M.search_kakao_place(start) or (M.search_place_candidates(start, limit=1) or [None])[0]
                 if not c:
                     return {"success": False, "code": "start_not_found"}
+                if c.get("out_of_jeju"):
+                    return {"success": False, "code": "out_of_jeju"}
                 home = {"name": c["name"], "lat": c["lat"], "lng": c["lng"], "address": c.get("address")}
             if not M.is_in_jeju(home["lat"], home["lng"]):
                 return {"success": False, "code": "out_of_jeju"}
@@ -210,6 +221,32 @@ def register(app, M):
                     calls.append(fn); keys.append(key)
             got = M._parallel(calls)
             pools = {k: (v or []) for k, v in zip(keys, got)}
+            # [2026-11-26] 시내 밖(성산·한림·중문 등)은 내장 관광지 목록에 가까운 곳이 없어 '附近没有找到'만 나왔음.
+            #  → 구경거리가 2곳도 안 되면, 제주관광공사 보고서에 나온 관광지·해변(data/tourism/spots.json)을 더 넓게 찾아 채움.
+            #    좌표는 이 요청 안에서만 카카오 검색으로 찾고 저장하지 않음 (기존 '밤 산책 추천'과 같은 방법). 실패하면 그냥 넘어감
+            try:
+                view_now = sum(len([c for c in pools.get(k, []) if c["d0"] >= HOME_SKIP_M]) for k in ("sight", "sea"))
+                if (wants & {"sight", "sea"}) and view_now < 2:
+                    items = []
+                    for it in (tourism_data.spot_list("night_walk").get("items") or []) + (tourism_data.spot_list("barrier_free").get("items") or []):
+                        if "야간 관광지" in str(it.get("kind") or ""): continue          # 밤에만 여는 곳은 낮 코스에 넣지 않음
+                        if not any(x["name"] == it["name"] for x in items): items.append(it)
+                    found = M._parallel([(lambda it=it: M._spot_xy(it["query"])) for it in items])
+                    home_isl = M._island_of(lat, lng)[0]
+                    for it, hit in zip(items, found):
+                        if not hit: continue
+                        d = hav(lat, lng, hit["lat"], hit["lng"])
+                        if d > R_sight * 2 or M._island_of(hit["lat"], hit["lng"])[0] != home_isl: continue      # 배를 타야 하는 곳은 뺌
+                        k = "sea" if it.get("kind") == "해변" else "sight"
+                        if k not in wants: continue
+                        if any(hav(hit["lat"], hit["lng"], c["lat"], c["lng"]) < 300 for c in pools.get(k, [])): continue
+                        pools.setdefault(k, []).append({"kind": k, "name": it["name"], "lat": hit["lat"], "lng": hit["lng"], "d0": d,
+                                                        "crowd": crowd_of(hit["lat"], hit["lng"]), "from_report": True})
+            except Exception as ex:
+                print(f"⚠️ [하루 동선] 보고서 관광지 더 찾기 실패 (그냥 넘어감): {type(ex).__name__}: {ex}")
+            # [2026-11-26] 출발지 바로 그 자리(150m 안)의 구경거리는 뺌 (东门市场 에서 출발했는데 첫 코스가 동문시장 0m 로 나왔음)
+            for k in ("sight", "sea"):
+                if k in pools: pools[k] = [c for c in pools[k] if c["d0"] >= HOME_SKIP_M]
             for lst in pools.values():
                 for c in lst: c["crowd"] = crowd_of(c["lat"], c["lng"])
 
@@ -287,6 +324,9 @@ def register(app, M):
                 try:
                     opts = bus.plan(a["lat"], a["lng"], b["lat"], b["lng"], max_options=1) if bus.BUS.get("ready") else []
                 except Exception:
+                    opts = []
+                # [2026-11-26] 걸어가는 것보다 느리거나 지금 다니지 않는 버스는 보여 주지 않음 (5km 구간에 '버스 80~94분'이 나왔음)
+                if opts and (opts[0].get("off_hours") or opts[0]["cost"] >= road / 67.0):
                     opts = []
                 if opts:
                     o = opts[0]

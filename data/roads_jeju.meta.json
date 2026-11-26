@@ -45,9 +45,11 @@
   33.6,
   127.0
  ],
- "osm_base": "2026-11-26T09:55:08Z",
+ "named_roads": 2795,
+ "named_edge_pct": 41.4,
+ "osm_base": "2026-11-26T10:32:51Z",
  "license": "© OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright)",
- "source": "https://overpass-api.de/api/interpreter",
- "built_at": "2026-11-26T09:57:16Z",
- "file_mb": 5.09
+ "source": "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+ "built_at": "2026-11-26T10:35:16Z",
+ "file_mb": 5.14
 }

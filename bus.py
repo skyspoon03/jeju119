@@ -638,25 +638,43 @@ def plan_transfer(s_lat, s_lng, e_lat, e_lng, max_options=3):
                     second.setdefault(routes[ri]["stops"][pa]["id"], []).append((ri, pa, pb, w2))
         if not second: continue
         best = {}
+        # [2026-11-26] 빠르게: 노선 번호 정리와 정류장 사이 거리를 조합마다 다시 계산하지 않음
+        #  (시청처럼 버스가 많은 곳은 조합이 190만 개라, 느린 서버에서 이 계산만 20초가 넘게 걸렸음)
+        norm = {}
+        def nno(ri):
+            v = norm.get(ri)
+            if v is None: v = norm[ri] = _norm_no(routes[ri]["no"])
+            return v
+        near_cache = {}      # 내린 정류장 → [(걸어서 갈 수 있는 정류장, 걷는 거리)]
         for sid, w1 in near_s:
             for ri1, pa1 in BUS["at"].get(sid, []):
                 r1 = routes[ri1]
-                if _no_board(r1["stops"][pa1]) or _norm_no(r1["no"]) in DISCONTINUED: continue
+                n1 = nno(ri1)
+                if _no_board(r1["stops"][pa1]) or n1 in DISCONTINUED: continue
+                no1 = r1["no"]
                 for pb1 in range(pa1 + 1, min(len(r1["stops"]), pa1 + 81)):
                     t1 = r1["stops"][pb1]
                     if _no_alight(t1): continue
                     # 내린 정류장에서 걸어서 갈 수 있는 정류장들 (자기 자신 포함)
-                    p = [t1["lat"] * 111195.0, t1["lng"] * 111195.0 * math.cos(math.radians(BUS["lat0"]))]
-                    for i in BUS["tree"].query_ball_point(p, r=TRANSFER_WALK_M):
-                        t2id = BUS["ids"][i]
-                        for ri2, pa2, pb2, w2 in second.get(t2id, []):
-                            r2 = routes[ri2]
-                            if _norm_no(r2["no"]) == _norm_no(r1["no"]): continue
-                            xw = _dist(t1["lat"], t1["lng"], stops[t2id]["lat"], stops[t2id]["lng"])
-                            key = (r1["no"], r2["no"])
+                    walkable = near_cache.get(t1["id"])
+                    if walkable is None:
+                        p = [t1["lat"] * 111195.0, t1["lng"] * 111195.0 * math.cos(math.radians(BUS["lat0"]))]
+                        walkable = []
+                        for i in BUS["tree"].query_ball_point(p, r=TRANSFER_WALK_M):
+                            t2id = BUS["ids"][i]
+                            if t2id in second:
+                                walkable.append((t2id, _dist(t1["lat"], t1["lng"], stops[t2id]["lat"], stops[t2id]["lng"])))
+                        near_cache[t1["id"]] = walkable
+                    ride1 = pb1 - pa1
+                    for t2id, xw in walkable:
+                        wx = w1 + xw
+                        for ri2, pa2, pb2, w2 in second[t2id]:
                             # 빠른 어림 (자세한 계산은 상위 후보만)
-                            approx = (w1 + xw + w2) / 67.0 + (pb1 - pa1 + pb2 - pa2) * 1.3
-                            if key in best and best[key][0] <= approx: continue
+                            approx = (wx + w2) / 67.0 + (ride1 + pb2 - pa2) * 1.3
+                            key = (no1, routes[ri2]["no"])
+                            cur = best.get(key)
+                            if cur is not None and cur[0] <= approx: continue
+                            if nno(ri2) == n1: continue
                             best[key] = (approx, ri1, pa1, pb1, w1, ri2, pa2, pb2, w2, xw)
         if not best: continue
         cands = []
@@ -844,7 +862,8 @@ def stop_from_foreign(text):
     import re
     t = str(text or "").strip().lower()
     t2 = t.removesuffix("站").removesuffix(" bus stop").strip()
-    nums = [k for k, v in STOP_I18N.items() if any(str(v.get(x) or "").strip().lower() in (t, t2) for x in ("zh", "en"))]
+    if not t or not t2: return None      # [2026-11-26] 빈칸을 넣으면 번역이 비어 있는 정류장과 '같다'고 보고 엉뚱한 정류장을 돌려줬음
+    nums = [k for k, v in STOP_I18N.items() if any(str(v.get(x) or "").strip().lower() in (t, t2) for x in ("zh", "en") if str(v.get(x) or "").strip())]
     if not nums or not BUS.get("ready"): return None
     for sid, s in BUS["stops"].items():
         if re.sub(r"\D", "", sid) in nums:

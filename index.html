@@ -650,6 +650,12 @@
       [/위치를 찾(을 수 없|지 못)/, '找不到这个地点。请输入韩文地名或地址，或从输入框的下拉列表中选择常见景点。'],
       [/제주 밖/, '只支持济州岛内的步行路线。'],
       [/걸어서 [\d.]+km/, '距离太远，不适合步行。建议乘坐公交或出租车。'],
+      [/들를 곳.*(떨어져|모두 들르면)/, '途经地点太远，不适合步行。请换一个近一点的地点，或减少途经地点。'],
+      [/걸을 수 있는 길이 없|걸어갈 수 있는 길을 찾지 못/, '这个位置附近没有可以步行的路（可能选到了海上或山里）。请改选路边的建筑、店铺或车站。'],
+      [/배를 타야/, '这里是需要乘船的岛，无法提供与本岛相连的路线。请先查询到码头的路线。'],
+      [/걷는 게 빨라|같은 곳이에요/, '出发地和目的地很近，步行更快。请查看步行路线。'],
+      [/요청이 많아서/, '今天的路线查询次数已用完，请明天再试。'],
+      [/출발지를 적어/, '请输入出发地。'],
       [/들를 곳/, '找不到途经地点。请用韩文店名或地址再试一次。'],
       [/산책 코스를 만들지 못했/, '无法生成散步路线。请把出发地换到大路附近再试。'],
       [/경로를 (받|찾)지 못했/, '暂时无法获取步行路线，请稍后再试。'],
@@ -1090,6 +1096,13 @@
 
   // 지도를 못 띄운 '진짜 이유'를 구분해서 보여줌
   const HELP_TAIL = `<br><br><small>설정을 바꾼 뒤에는 이 페이지를 새로고침(Ctrl+F5)해 주세요.</small>`;
+  // [2026-11-26] 내 컴퓨터에서 개발할 때만 설정 방법을 보여 주고, 공개 서버에서는 쉬운 안내만 (예전엔 방문자에게도 '서버실행.bat'을 켜라고 나왔음)
+  const IS_LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  const MAP_ERRORS_PUBLIC = {
+    nokey: () => `<b>지도를 불러오지 못했어요.</b><br><br>잠시 뒤 새로고침해 주세요. 길 안내 글은 그대로 볼 수 있어요.`,
+    noserver: () => `<b>서버에 연결하지 못했어요.</b><br><br>인터넷 연결을 확인하고 잠시 뒤 다시 해 주세요. (한동안 쓰지 않으면 서버가 깨어나는 데 1분쯤 걸려요)`,
+    domain: () => `<b>지도를 불러오지 못했어요.</b><br><br>잠시 뒤 새로고침해 주세요. 길 안내 글은 그대로 볼 수 있어요.`,
+  };
   const MAP_ERRORS = {
     nokey: () => `<b>서버가 카카오 JavaScript 키를 받지 못했어요.</b><br><br>
       서버실행.bat 안에 <code>set KAKAO_JS_KEY=키</code> 줄이 있는지 확인하고, <b>서버실행.bat으로</b> 서버를 다시 켜 주세요.<br>
@@ -1106,7 +1119,7 @@
       (127.0.0.1 과 localhost 는 다른 주소로 취급돼요. 둘 다 등록해 두면 좋아요.)<br>
       그래도 안 되면 같은 앱에서 <b>카카오맵</b> 사용 설정이 켜져 있는지 확인해 주세요.`,
   };
-  function mapError(kind) { const e = $('mapErr'); e.innerHTML = (ZH ? '<b>地图加载失败。</b>请刷新页面或稍后再试。<br><br><small>以下为韩文技术说明：</small><br>' : '') + MAP_ERRORS[kind]() + HELP_TAIL; e.style.display = 'block'; }
+  function mapError(kind) { const e = $('mapErr'); e.innerHTML = (ZH ? '<b>地图加载失败。</b>请刷新页面或稍后再试。<br><br><small>以下为韩文技术说明：</small><br>' : '') + ((!IS_LOCAL && MAP_ERRORS_PUBLIC[kind]) ? MAP_ERRORS_PUBLIC[kind]() : MAP_ERRORS[kind]() + HELP_TAIL); e.style.display = 'block'; }
 
   async function initMap() {
     let key = '';
@@ -2120,10 +2133,13 @@
                                   (i < legs.length - 1 ? '내려서 갈아타고,' : '내리려고 해요.')).join('<br>');
     $('bDriver').innerHTML = `<p>${L('기사님이나 주변 사람에게 이 화면을 보여 주세요', '可以把这张卡片给司机或路人看')}</p><div lang="ko">${ko}</div>`;
     $('bNote').textContent = L(d.note || '', (xfer ? '没有直达的公交，所以找了换乘一次的路线。' : '') + '乘车时间按公交类型的平均速度估算，等车时间按发车间隔的一半估算。实际到站时间请看站牌电子屏或公交APP。');
-    if (d.direct_m != null && d.direct_m < 1200) {     // 아주 가까우면 걷기를 먼저 권함
+    if (d.walk_faster || (d.direct_m != null && d.direct_m < 1200)) {     // 걷는 게 더 빠르거나 아주 가까우면 걷기를 먼저 권함
       const tip = document.createElement('div'); tip.className = 'suggest'; tip.style.display = 'block';
-      tip.innerHTML = L(`출발지와 목적지가 직선으로 ${fmtM(d.direct_m)}밖에 안 떨어져 있어요. 걸어가는 게 더 빠를 수 있어요.`,
-                        `出发地和目的地直线距离只有 ${fmtM(d.direct_m)}，步行可能更快。`) +
+      tip.innerHTML = (d.walk_faster
+        ? L(`걸어가면 약 ${d.walk_est_min}분(어림)이에요. 기다리는 시간까지 치면 버스보다 걷는 게 빠를 수 있어요.`,
+            `步行大约 ${d.walk_est_min} 分钟（估算）。算上等车时间，步行可能比坐公交更快。`)
+        : L(`출발지와 목적지가 직선으로 ${fmtM(d.direct_m)}밖에 안 떨어져 있어요. 걸어가는 게 더 빠를 수 있어요.`,
+            `出发地和目的地直线距离只有 ${fmtM(d.direct_m)}，步行可能更快。`)) +
         `<br><button type="button" id="bWalkBtn">${L('걷는 길 보기', '查看步行路线')}</button>`;
       $('bSteps').before(tip);
       tip.querySelector('button').onclick = () => { setMode('route'); runSearch({ start: d.start, end: d.end, purpose: '밝은 길' }, tip.querySelector('button')); };
@@ -2204,7 +2220,14 @@
       const res = await fetch('/api/bus?' + new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString());
       const d = await res.json();
       if (!d.success) { document.body.classList.remove('has-result'); const er = d.error || (d.detail ? '입력값이 올바르지 않아요. 경로를 다시 찾아 주세요.' : '알 수 없는 오류가 났어요. 잠시 뒤 다시 시도해 주세요.');
-        showMsg('error', ZH ? zhError(er) : esc(er)); return; }
+        showMsg('error', ZH ? zhError(er) : esc(er));
+        if (d.walk_better && d.direct_m >= 30) {     // [2026-11-26] 가까워서 걷는 게 빠르면 바로 걷는 길로 넘어갈 수 있게
+          const wb = document.createElement('button'); wb.type = 'button'; wb.className = 'ghost'; wb.style.marginTop = '8px';
+          wb.textContent = L('🚶 걷는 길 보기', '🚶 查看步行路线');
+          wb.onclick = () => { setMode('route'); runSearch({ start: params.start, end: params.end, start_xy: (d.start_xy || []).join(','), end_xy: (d.end_xy || []).join(','), purpose: '밝은 길' }, $('searchBtn')); };
+          $('msg').appendChild(document.createElement('br')); $('msg').appendChild(wb);
+        }
+        return; }
       const keep = new URLSearchParams(Object.entries({ mode: 'bus', start: params.start, end: params.end, start_xy: params.start_xy, end_xy: params.end_xy }).filter(([, v]) => v));
       if (ZH) keep.set('lang', 'zh');
       history.replaceState(null, '', '/map?' + keep.toString());
@@ -2241,7 +2264,7 @@
       if (!map) { showMsg('error', L('경로는 찾았지만 지도를 불러오지 못했어요. 지도 자리에 나온 안내를 확인해 주세요.', '已找到路线，但地图加载失败。请刷新页面再试。')); return; }
       render(d.map_data);
     } catch (err) {
-      showMsg('error', L('서버에 연결하지 못했어요. 서버실행.bat이 켜져 있는지 확인해 주세요.', '无法连接服务器，请稍后再试。'));
+      showMsg('error', L('서버에 연결하지 못했어요. 인터넷 연결을 확인하고 잠시 뒤 다시 해 주세요. (한동안 쓰지 않으면 서버가 깨어나는 데 1분쯤 걸려요)', '无法连接服务器，请稍后再试。'));
     } finally {
       btn.disabled = false;
     }
