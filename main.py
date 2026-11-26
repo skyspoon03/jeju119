@@ -2709,6 +2709,67 @@ def _pick_bright_waypoints(p_short, max_points=2):
         if len(picks) >= max_points: break
     return picks
 
+# [2026-11-26] 성능 시험(도심 40쌍)에서 드러난 문제: 위 함수는 경로의 30·50·70% 지점만 봐서,
+#  어두운 구간이 그 지점과 겹치지 않으면 그 구간을 피하는 후보가 아예 안 만들어졌음 (어두운 구간이 있던 16쌍 중 8쌍이 그대로).
+#  → 기준 길의 '어두운 구간' 가운데에서 좌우로 비켜난 곳 중 가로등이 확실히 많은 곳을 경유지로 추가
+DARK_BYPASS_MIN_M = 100.0          # 이보다 짧은 어두운 구간은 비켜 갈 후보를 만들지 않음 (끝자락 자투리)
+DARK_BYPASS_OFFSETS_M = (150.0, -150.0, 250.0, -250.0, 400.0, -400.0)
+
+def _pick_dark_bypass_waypoints(p_short, taken=(), max_points=2):
+    """기준 길의 긴 어두운 구간부터, 그 옆의 밝은 곳(120m 안 가로등 8개 이상이고 구간 가운데보다 1.2배 넘게 많은 곳)을 하나씩 고름.
+    taken = 이미 다른 후보가 쓰는 경유지 [(lat, lng), …] — 그와 200m 안이면 같은 길이 나오므로 건너뜀"""
+    if not light_tree: return []
+    darks = [d for d in find_dark_sections(p_short) if d["end_m"] - d["start_m"] >= DARK_BYPASS_MIN_M and len(d.get("coords") or []) >= 3]
+    if not darks: return []
+
+    def lamps_at(lat, lng, r=120):
+        return len(light_tree.query_ball_point(to_meters(lat, lng), r=r))
+
+    picks = []
+    for d in sorted(darks, key=lambda d: d["end_m"] - d["start_m"], reverse=True):
+        cs = d["coords"]
+        mid = cs[len(cs) // 2]
+        ay, ax = to_meters(*cs[0][:2])
+        by, bx = to_meters(*cs[-1][:2])
+        dy, dx = by - ay, bx - ax
+        norm = math.hypot(dy, dx)
+        if norm < 1.0: continue
+        py, px = -dx / norm, dy / norm           # 진행 방향에 수직인 방향
+        cy, cx = to_meters(*mid[:2])
+        here = lamps_at(mid[0], mid[1])
+        best = None
+        for off in DARK_BYPASS_OFFSETS_M:
+            lat, lng = (cy + py * off) / LAT_TO_M, (cx + px * off) / LON_TO_M
+            n = lamps_at(lat, lng)
+            if n >= 8 and n > here * 1.2 and (best is None or n > best[0]):
+                best = (n, lat, lng)
+        if not best: continue
+        _, lat, lng = best
+        if any(haversine_distance(lat, lng, q[0], q[1]) <= 200 for q in list(taken) + picks): continue
+        picks.append((lat, lng))
+        if len(picks) >= max_points: break
+    return picks
+
+
+# [2026-11-26] 밝은 길 고르기 규칙 두 가지 (성능 시험에서 드러난 문제를 바로잡음)
+BRIGHT_DARK_TOL_M = 20             # 밝은 길 후보의 어두운 구간이 기준 길보다 이만큼 넘게 길면 후보에서 뺌
+SHORTEST_SWAP_MIN_M = 10           # 티맵 '최단'보다 이만큼 넘게 짧은 후보가 있으면 그 길을 '최단 경로'(비교 기준)로 삼음
+
+def _bright_no_darker(allowed, base):
+    """밝은 길은 '안전 점수가 가장 높은 길'로 고르는데, 점수의 절반이 편의점·파출소 같은 시설이라
+    시설이 많은 길이 어두운 구간이 더 길어도 뽑히는 일이 있었음 (40쌍 중 3쌍).
+    → 기준 길보다 어두운 구간이 늘어나는 후보는 뺌. 다 빠지면 원래 목록 그대로"""
+    limit = (base.get("sub_scores") or {}).get("dark_m", 0) + BRIGHT_DARK_TOL_M
+    keep = [c for c in allowed if c is base or (c.get("sub_scores") or {}).get("dark_m", 0) <= limit]
+    return keep or allowed
+
+def _true_shortest(evals, base):
+    """티맵이 '최단'으로 준 길(base)보다 더 짧은 후보가 있으면 그 후보를 돌려줌 (없으면 base 그대로).
+    티맵 최단 탐색은 한 번의 결과라, 우리가 경유지를 넣어 만든 후보가 더 짧을 때가 있음 (40쌍 중 2쌍)"""
+    sh = min(evals, key=lambda c: c["distance_m"])
+    return sh if (sh is not base and sh["distance_m"] <= base["distance_m"] - SHORTEST_SWAP_MIN_M) else base
+
+
 # [수정 2026-10-14 #9] 공정한 장소 수 비교
 # 예전: 경로마다 따로 검색 → 한 지점에서 최대 15곳까지만 세서, 장소가 많은 동네는 어느 길이든 숫자가 비슷하게 잘림
 # 지금: 모든 후보 경로 주변을 한 번에 검색해 '장소 모음'을 만들고, 각 경로에서 100m 안에 있는 장소를 똑같은 기준으로 셈
@@ -4443,8 +4504,12 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                 closest = min(safe_path_coords, key=lambda c: haversine_distance(mid[0], mid[1], c[0], c[1]))
                 if haversine_distance(mid[0], mid[1], closest[0], closest[1]) <= 500.0:
                     todo.append(("안심귀갓길경유", 0, f"{closest[1]},{closest[0]}"))
-            for i, (wl, wg) in enumerate(_pick_bright_waypoints(p_short), 1):
+            _bright_wps = _pick_bright_waypoints(p_short)
+            for i, (wl, wg) in enumerate(_bright_wps, 1):
                 todo.append((f"밝은곳경유{i}", 0, f"{wg},{wl}"))
+            # [2026-11-26] 기준 길의 어두운 구간을 옆으로 비켜 가는 후보 (최대 2개)
+            for i, (wl, wg) in enumerate(_pick_dark_bypass_waypoints(p_short, taken=_bright_wps), 1):
+                todo.append((f"어두운곳비켜가기{i}", 0, f"{wg},{wl}"))
         if any(t in ("새로운길", "빠른길", "평지", "언덕") for t in themes):
             for i, (wl, wg) in enumerate(_pick_detour_waypoints(p_short), 1):
                 todo.append((f"비켜가기{i}", 0, f"{wg},{wl}"))
@@ -4482,6 +4547,16 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     evals = _evaluate(kept, theme)
     _mark("후보 평가")
     base = next(c for c in evals if c.get("is_shortest"))
+    # [2026-11-26] 티맵 '최단'보다 더 짧은 후보가 있으면 그 길이 진짜 '최단 경로' → 비교 기준을 바꿈
+    #  (예전엔 "최단 경로보다 짧은 길"이 나오는 모순이 있었음. 들를 곳이 있을 때는 기준이 '들르지 않는 길'이라 그대로 둠)
+    if not stop_list:
+        _sh = _true_shortest(evals, base)
+        if _sh is not base:
+            base["is_shortest"] = False
+            _sh["is_shortest"] = True
+            base = _sh
+            p_short, d_short = base["polyline"], base["distance_m"]
+            t_short_sec = next((k["time"] for k in kept if k["name"] == base["name"]), base["time_min"] * 60)
     for c in evals:
         c["overlap"] = 1.0 if c is base else round(_overlap_ratio(c["polyline"], p_short), 3)
         c["avoided_hit"] = _avoids(c, avoid)
@@ -4491,6 +4566,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     if "안심" in themes and not stop_list:
         floor = base["lamps_per_km"] * 0.8
         allowed = [c for c in allowed if c is base or c["lamps_per_km"] >= floor] or allowed
+        allowed = _bright_no_darker(allowed, base)      # [2026-11-26] 어두운 구간이 기준 길보다 늘어나는 후보는 뺌
     target_word = _theme_word(theme)
     # [2026-11-02] 다른 길을 못 고를 때 돌아갈 '기준 길'. 최단 경로가 피하고 싶은 도로를 지나면,
     #  그 도로를 피하는 길 중 가장 짧은 길을 기준으로 (예전엔 최단 경로로 되돌아가 피하기가 풀렸음)
@@ -5281,6 +5357,8 @@ def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, r
             "distance_increase_rate": round(max(0.0, (best["distance_m"] - base["distance_m"]) / max(base["distance_m"], 1) * 100), 1),
             "distance_diff_m": best["distance_m"] - base["distance_m"],
             "safety_gain_lamps_per_km": round(best["lamps_per_km"] - base["lamps_per_km"], 1),
+            "shortest_safety_score": base.get("score"), "shortest_lamps_per_km": base.get("lamps_per_km"),
+            "shortest_dark_m": (base.get("sub_scores") or {}).get("dark_m"),
             "overlap_pct": int(best.get("overlap", 1.0) * 100)} if base else {}),
     }
     if include_map:
