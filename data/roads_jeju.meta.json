@@ -1,0 +1,53 @@
+{
+ "nodes": 147299,
+ "edges": 166090,
+ "geom_points": 604618,
+ "ways": 37170,
+ "total_km": 9599.8,
+ "max_edge_m": 139.8,
+ "classes": [
+  "footway",
+  "path",
+  "pedestrian",
+  "steps",
+  "living_street",
+  "residential",
+  "service",
+  "track",
+  "unclassified",
+  "tertiary",
+  "secondary",
+  "primary",
+  "trunk",
+  "cycleway",
+  "other"
+ ],
+ "class_edges": {
+  "tertiary": 21343,
+  "secondary": 20783,
+  "service": 23229,
+  "residential": 48163,
+  "unclassified": 15103,
+  "path": 12069,
+  "track": 9668,
+  "cycleway": 1270,
+  "footway": 13455,
+  "pedestrian": 384,
+  "other": 139,
+  "living_street": 130,
+  "steps": 330,
+  "primary": 24
+ },
+ "split_m": 80.0,
+ "bbox": [
+  33.1,
+  126.08,
+  33.6,
+  127.0
+ ],
+ "osm_base": "2026-11-26T09:55:08Z",
+ "license": "© OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright)",
+ "source": "https://overpass-api.de/api/interpreter",
+ "built_at": "2026-11-26T09:57:16Z",
+ "file_mb": 5.09
+}
