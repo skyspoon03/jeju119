@@ -73,3 +73,24 @@ def test_티맵과_카카오가_모두_멈춰도_자체_엔진으로_길을_준�
     assert nav(A, None, "밝은 길", end=None, loop_minutes=30)["success"]
     o = nav("33.60,126.60", B, "밝은 길")                                     # 바다: 엔진도 길이 없음 → 쉬운 안내
     assert o["success"] is False and "걸을 수 있는 길이 없어요" in o["error"] and "Tmap" not in o["error"]
+
+
+def test_티맵이_멈추면_카카오로_넘어가고_누가_계산했는지_맞게_적는다():
+    Fake.tmap_down = True; Fake.kakao_walk_on = True
+    o = nav(A, B, "빠른 길")
+    assert o["success"] and o["route_engine"] == "kakao" and "카카오맵" in o["distance_notice"]
+
+
+def test_길에서_떨어진_출발지도_카카오로_다시_물어서_길을_만든다():
+    """성산일출봉(가장 가까운 길까지 267m)에서, 티맵이 멈췄을 때 산책 코스를 못 만들었음"""
+    S = "33.4587,126.9425"
+    Fake.tmap_down = True; Fake.kakao_walk_on = True
+    o = nav(S, None, "밝은 길", end=None, loop_minutes=30)
+    assert o["success"] and o["mode"] == "loop", o.get("error")
+    import road_engine
+    d = road_engine.ENGINE.nearest_road_point(33.4500, 126.9300, 1500)          # 1km쯤 떨어진, 길 위의 한 점
+    o = nav(S, f"{d[0]:.6f},{d[1]:.6f}", "빠른 길")
+    assert o["success"] and o["route_engine"] == "kakao", o.get("error")
+    Fake.kakao_walk_on = False                                   # 카카오까지 멈추면 자체 엔진으로 (꼭짓점이 바다에 찍혀도 가까운 길로 옮김)
+    o = nav(S, None, "밝은 길", end=None, loop_minutes=30)
+    assert o["success"] and o["mode"] == "loop", o.get("error")

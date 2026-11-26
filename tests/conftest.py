@@ -48,8 +48,10 @@ POLICE = [{"id": f"p{i}", "place_name": f"시험지구대{i}", "y": 33.47 + _rnd
 class Fake:
     """가짜 티맵·카카오. tmap_down=True 면 티맵이 고장난 것처럼, kakao_calls 는 카카오 검색을 부른 횟수"""
     tmap_down = False
+    kakao_walk_on = False      # True 면 가짜 카카오 길찾기가 답함 (단, 진짜처럼 모든 점이 길에서 30m 안일 때만)
     tmap_calls = 0
     kakao_calls = 0
+    kakao_walk_calls = 0
 
     class R:
         def __init__(self, js, code=200): self._js, self.status_code, self.text = js, code, ""
@@ -84,6 +86,18 @@ class Fake:
             docs = [{"place_name": k, "y": str(v[0]), "x": str(v[1]), "road_address_name": "제주 어딘가", "category_name": "여행 > 관광,명소",
                      "id": k, "place_url": ""} for k, v in KNOWN.items() if k in qq.replace(" ", "")]
             return cls.R({"documents": docs, "meta": {"is_end": True, "total_count": len(docs)}})
+        if "routing/walk" in url:
+            cls.kakao_walk_calls += 1
+            if not cls.kakao_walk_on: return cls.R({})
+            pts = [(float(q["start_y"]), float(q["start_x"]))]
+            if q.get("via_x"): pts += list(zip(map(float, q["via_y"].split(",")), map(float, q["via_x"].split(","))))
+            pts.append((float(q["end_y"]), float(q["end_x"])))
+            if any((road_engine.ENGINE.nearest_road_point(la, lo, 30) is None) for la, lo in pts):
+                return cls.R({"status": "START_LINK_NOT_FOUND"})
+            path = [[lo, la] for la, lo in pts]
+            d = int(sum(H(a[0], a[1], b[0], b[1]) for a, b in zip(pts, pts[1:])) * 1.25)
+            return cls.R({"status": "OK", "route": {"properties": {"totalDistance": d, "totalTime": int(d / 1.0)},
+                                                    "legs": [{"steps": [{"properties": {"guidance": "길을 따라 이동", "x": path[0][0], "y": path[0][1]}, "path": {"points": path}}]}]}})
         if "category.json" in url:
             cls.kakao_calls += 1
             src = STORES if q.get("category_group_code") == "CS2" else (POLICE if q.get("category_group_code") == "PO3" else [])
@@ -121,6 +135,7 @@ def client():
 @pytest.fixture(autouse=True)
 def _clean():
     Fake.tmap_down = False
+    Fake.kakao_walk_on = False
     main._RATE_HITS.clear()
     main._req_state.lab = None
     main._req_state.lab_betas = None

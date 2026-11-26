@@ -177,6 +177,16 @@ class RoadEngine:
             if c not in out: out[c] = (int(ii), float(dd))
         return out
 
+    def nearest_road_point(self, lat, lng, max_m=SNAP_MAX_M):
+        """가장 가까운 길 위의 점 → (위도, 경도, 거리 m). max_m 안에 없으면 None. 끊긴 작은 조각보다 큰 덩어리의 점을 먼저 고름"""
+        if not self.ready: return None
+        d, i = self.node_tree.query([lat * self.lat_to_m, lng * self.lon_to_m], k=8, distance_upper_bound=max_m)
+        hits = [(float(dd), int(ii)) for dd, ii in zip(np.atleast_1d(d), np.atleast_1d(i)) if np.isfinite(dd)]
+        if not hits: return None
+        big = [h for h in hits if self.comp_size[self.comp[h[1]]] >= SMALL_PIECE_NODES]
+        dd, ii = (big or hits)[0]
+        return float(self.lat[ii]), float(self.lng[ii]), dd
+
     def _snap_pair(self, s_lat, s_lng, e_lat, e_lng):
         """출발지·도착지를 '같은 덩어리'의 점에 붙임 → (s, ds, e, de, 까닭). 못 붙이면 s 가 None 이고 까닭이 들어감"""
         a, b = self._near_by_comp(s_lat, s_lng), self._near_by_comp(e_lat, e_lng)

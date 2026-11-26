@@ -1063,8 +1063,9 @@ def _fetch_kakao_walk(s_lat, s_lng, e_lat, e_lng, search_option=0, pass_list="")
         return None
 
 
-def fetch_tmap_pedestrian_route_advanced(s_lat, s_lng, e_lat, e_lng, search_option=0, pass_list=""):
-    """걷는 길 한 개 받기: 티맵 먼저, 티맵이 못 주면 카카오맵 도보 경로로 한 번 더"""
+def fetch_tmap_pedestrian_route_advanced(s_lat, s_lng, e_lat, e_lng, search_option=0, pass_list="", s_loose=False, e_loose=False):
+    """걷는 길 한 개 받기: 티맵 먼저, 티맵이 못 주면 카카오맵 도보 경로로 한 번 더, 그래도 안 되면 자체 엔진.
+    s_loose·e_loose = 출발·도착이 사람이 고른 곳이 아니라 우리가 찍은 점(산책 코스의 꼭짓점)이라, 길에서 멀어도 가까운 길로 옮겨도 됨"""
     got = _fetch_tmap_walk(s_lat, s_lng, e_lat, e_lng, search_option=search_option, pass_list=pass_list)
     if got and got[0]: return got
     alt = _fetch_kakao_walk(s_lat, s_lng, e_lat, e_lng, search_option=search_option, pass_list=pass_list)
@@ -1072,14 +1073,53 @@ def fetch_tmap_pedestrian_route_advanced(s_lat, s_lng, e_lat, e_lng, search_opti
         box = getattr(_req_state, "tmap_err", None)
         if isinstance(box, dict): box["kakao_walk"] = box.get("kakao_walk", 0) + 1      # 이 요청에서 카카오 길을 썼다는 표시 (안내문에 씀)
         return alt
+    # [2026-11-26 밤] 카카오는 출발지·도착지·거쳐 가는 점이 길에서 조금만 떨어져 있어도 '길 없음'이라고 답함
+    #  (티맵은 알아서 가까운 길에 붙여 줌). 그래서 성산일출봉에서 산책 코스를 못 만들었음.
+    #  → 우리 도로망에서 가장 가까운 길 위의 점으로 옮겨서 카카오에 한 번 더 물어봄
+    snapped = _snap_points_to_road(s_lat, s_lng, e_lat, e_lng, pass_list, s_loose=s_loose, e_loose=e_loose)
+    if snapped:
+        (sa, so), (ea, eo), pass_list2 = snapped
+        alt = _fetch_kakao_walk(sa, so, ea, eo, search_option=search_option, pass_list=pass_list2)
+        if alt:
+            box = getattr(_req_state, "tmap_err", None)
+            if isinstance(box, dict): box["kakao_walk"] = box.get("kakao_walk", 0) + 1
+            return alt
     # [2026-11-26] 티맵도 카카오도 길을 못 주면(하루 한도를 다 썼거나 둘 다 멈췄을 때) 자체 길찾기 엔진으로 계산.
     #  엔진은 바깥 서비스를 부르지 않아서, 바깥 길찾기가 전부 멈춰도 길 안내가 끊기지 않음
-    own = _fetch_engine_walk(s_lat, s_lng, e_lat, e_lng, pass_list=pass_list)
+    if snapped and (s_loose or e_loose):       # 우리가 찍은 점은 옮긴 자리에서, 사람이 고른 곳은 원래 자리에서 시작
+        (sa, so), (ea, eo), _pl = snapped
+        own = _fetch_engine_walk(sa if s_loose else s_lat, so if s_loose else s_lng, ea if e_loose else e_lat, eo if e_loose else e_lng, pass_list=_pl)
+    else:
+        own = _fetch_engine_walk(s_lat, s_lng, e_lat, e_lng, pass_list=(snapped[2] if snapped else pass_list))
     if own:
         box = getattr(_req_state, "tmap_err", None)
         if isinstance(box, dict): box["engine_walk"] = box.get("engine_walk", 0) + 1
         return own
     return got
+
+
+VIA_SNAP_MAX_M = 1500.0      # 거쳐 가는 점(산책 코스의 꼭짓점 등)은 이 거리 안의 가장 가까운 길로 옮김 (바다·산 위에 찍힐 수 있어서)
+
+def _snap_points_to_road(s_lat, s_lng, e_lat, e_lng, pass_list="", s_loose=False, e_loose=False):
+    """출발지·도착지(300m 안)와 거쳐 가는 점(1.5km 안)을 우리 도로망의 가장 가까운 길 위로 옮김
+    → ((출발 위도, 경도), (도착 위도, 경도), 거쳐 가는 점들). 옮길 것이 없거나 옮길 수 없으면 None"""
+    eng = road_engine.ENGINE
+    if not eng.ready: return None
+    try:
+        S = eng.nearest_road_point(float(s_lat), float(s_lng), VIA_SNAP_MAX_M if s_loose else road_engine.SNAP_MAX_M)
+        E = eng.nearest_road_point(float(e_lat), float(e_lng), VIA_SNAP_MAX_M if e_loose else road_engine.SNAP_MAX_M)
+        if not S or not E: return None
+        vias = []
+        for q in str(pass_list or "").split("_"):
+            if q.count(",") != 1: continue
+            x, y = q.split(",")
+            p = eng.nearest_road_point(float(y), float(x), VIA_SNAP_MAX_M)
+            if not p: return None
+            vias.append(p)
+        if max([S[2], E[2]] + [v[2] for v in vias]) < 20.0: return None      # 이미 다 길 위에 있음 → 다시 물어볼 필요 없음
+        return (S[0], S[1]), (E[0], E[1]), "_".join(f"{v[1]:.6f},{v[0]:.6f}" for v in vias)
+    except Exception:
+        return None
 
 
 def _fetch_engine_walk(s_lat, s_lng, e_lat, e_lng, pass_list=""):
@@ -3199,13 +3239,15 @@ def _route_points(points, search_option=0):
     """points = [출발, (경유지…), 도착]. 출발과 도착이 같으면(한 바퀴) 두 구간으로 나눠 받아서 이어 붙임"""
     s, e, vias = points[0], points[-1], points[1:-1]
 
-    def call(a, b, mids):
+    def call(a, b, mids, s_loose=False, e_loose=False):
         pl = "_".join(f"{m[1]},{m[0]}" for m in mids)
-        return fetch_tmap_pedestrian_route_advanced(a[0], a[1], b[0], b[1], search_option=search_option, pass_list=pl)
+        return fetch_tmap_pedestrian_route_advanced(a[0], a[1], b[0], b[1], search_option=search_option, pass_list=pl,
+                                                    s_loose=s_loose, e_loose=e_loose)
 
     if haversine_distance(s[0], s[1], e[0], e[1]) >= 30 or not vias:
         return call(s, e, vias)
-    p1, p2 = _parallel([lambda: call(s, vias[-1], vias[:-1]), lambda: call(vias[-1], e, [])])
+    # 한 바퀴: 마지막 꼭짓점에서 둘로 나눔. 그 꼭짓점은 우리가 찍은 점이라 길에서 멀 수 있음(바다·산) → 가까운 길로 옮겨도 된다고 알려 줌
+    p1, p2 = _parallel([lambda: call(s, vias[-1], vias[:-1], e_loose=True), lambda: call(vias[-1], e, [], s_loose=True)])
     if not p1[0]: return p1
     if not p2[0]: return p2
     roads = p1[3] + [r for r in p2[3] if r not in p1[3]]
@@ -5205,7 +5247,10 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     _res = _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, reason, notice, "route",
                          base if has_alt else None, has_alt, nearby, probe_source, probe_info, stops_info, include_map, cand_log)
     if isinstance(_res, dict) and _res.get("success"):
-        _res["route_engine"] = "own" if best.get("engine") else "tmap"       # 이 길을 누가 계산했는지
+        _te = getattr(_req_state, "tmap_err", None) or {}
+        # 이 길을 누가 계산했는지 (own = 자체 엔진, kakao = 티맵이 안 돼서 카카오, tmap). [2026-11-26 밤] 카카오가 계산한 길도 'tmap' 이라고 적혔음
+        _res["route_engine"] = ("own" if (best.get("engine") or (_te.get("engine_walk") and not _te.get("kakao_walk"))) else
+                                ("kakao" if _te.get("kakao_walk") else "tmap"))
     if getattr(_req_state, "lab", None) and isinstance(_res, dict) and _res.get("success"):
         # [2026-11-26] 실험용 요청에는 어떤 후보를 비교했고 무엇을 골랐는지 함께 줌 (점수는 모든 후보를 같은 기준으로 매긴 것)
         _res["lab"] = {"mode": _req_state.lab, "engine_ready": road_engine.ENGINE.ready, "chosen": best.get("name"),
