@@ -12,6 +12,14 @@ mcp = MCPServer("Jeju-SAFE-119", version="1.0.0",
                 instructions="Jeju Safe Walk(제주안심산책로) — 제주 걷기 길 추천 도구입니다. 처음이면 service_intro, 장소 확인은 find_places, 길찾기는 calculate_context_route, 걷기엔 멀거나 버스를 탈 때는 plan_bus_trip, 목적지가 애매하면(주변 바다, 애월 쪽 맛집, 숙소 근처 먹을 데) suggest_places 를 쓰세요.")
 FASTAPI_BASE_URL = os.environ.get("FASTAPI_BASE_URL", "http://127.0.0.1:8000")   # 서버에 올릴 땐 환경변수로 바꿀 수 있음
 
+
+def _get(url, **kw):
+    """[2026-11-26] 이 서버를 스스로 부를 때 '안에서 부른 요청' 표시를 붙임 (횟수 제한에서 빼기 위해. 표시는 서버를 켤 때마다 새로 만들어짐)"""
+    hd = dict(kw.pop("headers", None) or {})
+    tok = os.environ.get("INTERNAL_CALL_TOKEN")
+    if tok: hd["x-internal-token"] = tok
+    return requests.get(url, headers=hd, **kw)
+
 THEME_LIST = ("빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 언덕 길(오르막 많은 운동 길) / 옷가게가 많은 길 / 음식점이 많은 길 / "
               "관광지가 많은 길 / 카페가 많은 길 / 러닝 코스(달리기·마라톤, 5km 넘어도 됨) / 그 외(직접 말하기)")
 RUN_WORDS = ("러닝", "런닝", "마라톤", "달리기", "조깅", "뛰기", "러너", "하프", "풀코스")
@@ -78,7 +86,7 @@ def service_intro() -> str:
     Summarize the result in 3-5 short lines in the user's language, then continue with the user's original request. Do not call it again in the same conversation."""
     text = SERVICE_INTRO
     try:   # 높이 자료가 없는 서버(무료 해외 서버 등)에서는 평지 길을 소개하지 않음
-        if not requests.get(f"{FASTAPI_BASE_URL}/api/status", timeout=5).json().get("elevation", True):
+        if not _get(f"{FASTAPI_BASE_URL}/api/status", timeout=5).json().get("elevation", True):
             text += "\n(참고: 이 서버에는 높이 자료가 연결되지 않아 지금은 '평지 길'과 오르막 정보를 쓸 수 없어요. 소개할 때 2번은 빼 주세요.)\n"
     except Exception:
         pass
@@ -95,7 +103,7 @@ def find_places(start: Annotated[str, Field(description="Start place the user sa
     Never choose the route type for the user (e.g. 'bright' because it is night, 'fast' because it is close).
     After the user answers, call calculate_context_route with the confirmed xy values."""
     try:
-        res = requests.get(f"{FASTAPI_BASE_URL}/api/places", params={"start": start, "end": end, "stops": stops}, timeout=30).json()
+        res = _get(f"{FASTAPI_BASE_URL}/api/places", params={"start": start, "end": end, "stops": stops}, timeout=30).json()
     except Exception as e:
         return f"⚠ 백엔드 엔진(main.py) 호출 실패: {e}"
 
@@ -168,7 +176,7 @@ def calculate_context_route(
         elif not params.get("end") and not is_run: params["loop_minutes"] = 30
         if variant: params["variant"] = int(variant)
         if avoid_roads: params["avoid_roads"] = avoid_roads
-        res = requests.get(f"{FASTAPI_BASE_URL}/api/navigate", params=params, timeout=120).json()
+        res = _get(f"{FASTAPI_BASE_URL}/api/navigate", params=params, timeout=120).json()
 
         if not res.get("success"):
             if res.get("need_theme"):
@@ -448,7 +456,7 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
         for k, v in (("start", start), ("route_no", route_no), ("purpose", purpose), ("start_xy", start_xy), ("end_xy", end_xy)):
             if v: params[k] = v
         t_start = time.time()
-        res = requests.get(f"{FASTAPI_BASE_URL}/api/bus", params=params, timeout=120).json()
+        res = _get(f"{FASTAPI_BASE_URL}/api/bus", params=params, timeout=120).json()
         took = f" (처리 {time.time() - t_start:.1f}초)"
         if not res.get("success"):
             return f"🚌 {res.get('error', '버스 안내를 만들지 못했어요.')}"
@@ -573,7 +581,7 @@ def suggest_places(start: Annotated[str, Field(description="Start (hotel, school
         if area: params["area"] = area
         if start_xy: params["start_xy"] = start_xy
         t_start = time.time()
-        res = requests.get(f"{FASTAPI_BASE_URL}/api/suggest", params=params, timeout=90).json()
+        res = _get(f"{FASTAPI_BASE_URL}/api/suggest", params=params, timeout=90).json()
         took = time.time() - t_start
         if not res.get("success"):
             return f"🔎 {res.get('error') or '후보를 찾지 못했어요.'}"

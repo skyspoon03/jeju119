@@ -813,8 +813,108 @@ async def lifespan(app: FastAPI):
     else:
         yield
 
+# ---------------------------------------------------------------------------
+# [2026-11-26] 서버 보호: 한 곳에서 너무 많이 부르는 것 막기 · 잘못된 방식(POST 등) 알려 주기 · 보안 머리말
+#  - 횟수 제한: 길찾기처럼 바깥 서비스(티맵·카카오)를 부르는 주소만, 한 인터넷 주소(IP)에서 1분에 ROUTE_RATE_PER_MIN 번까지.
+#    AI 도구(/mcp)와 서버 안에서 스스로 부르는 요청은 세지 않음 (카카오 PlayMCP 는 모든 사용자가 같은 주소로 들어옴).
+#    기록은 서버 메모리에만 1분 동안 두고 파일·DB 에 남기지 않음
+# ---------------------------------------------------------------------------
+import json
+import threading
+ROUTE_RATE_PER_MIN = int(os.environ.get("ROUTE_RATE_PER_MIN", "60") or 60)
+RATE_PATHS = {"/api/navigate", "/api/bus", "/api/trip", "/api/search", "/api/suggest", "/api/places"}
+LAB_RATE_PER_MIN = int(os.environ.get("LAB_RATE_PER_MIN", "240") or 240)      # 자체 엔진만 쓰는 주소는 바깥 한도를 안 쓰므로 넉넉히 (밝기 조절 막대용)
+MAX_QUERY_BYTES = 8000
+_RATE_HITS, _RATE_LOCK = {}, threading.Lock()
+# AI 도구(mcp_server.py)가 이 서버를 스스로 부를 때 붙이는 표시. 서버를 켤 때마다 새로 만들어 메모리에만 둠
+import secrets
+INTERNAL_TOKEN = os.environ.setdefault("INTERNAL_CALL_TOKEN", secrets.token_hex(16))
+
+
+def _client_ip(headers, client_host=""):
+    """요청을 보낸 곳의 주소. 클라우드플레어가 알려 주는 값이 있으면 그것을 씀 (x-forwarded-for 의 앞부분은 보내는 쪽이 지어낼 수 있음)"""
+    return ((headers.get("cf-connecting-ip") or headers.get("true-client-ip") or "").strip()
+            or (headers.get("x-forwarded-for") or "").split(",")[0].strip() or client_host or "")
+
+
+def _rate_over(ip, limit=None, now=None):
+    import time as _t
+    limit = ROUTE_RATE_PER_MIN if limit is None else limit
+    if limit <= 0: return False
+    now = _t.time() if now is None else now
+    with _RATE_LOCK:
+        if len(_RATE_HITS) > 5000: _RATE_HITS.clear()
+        hits = [t for t in _RATE_HITS.get(ip, ()) if now - t < 60.0]
+        if len(hits) >= limit:
+            _RATE_HITS[ip] = hits
+            return True
+        hits.append(now); _RATE_HITS[ip] = hits
+        return False
+
+
+class _Guard:
+    def __init__(self, app):
+        self.app = app
+        self._routes = None
+
+    def _allowed(self, path):
+        """이 주소가 받는 방식들 (우리가 만든 주소가 아니면 None)"""
+        if self._routes is None:
+            self._routes = [(r.path_regex, set(r.methods or ())) for r in app.routes if getattr(r, "methods", None) and getattr(r, "path_regex", None)]
+        out = set()
+        for rx, ms in self._routes:
+            if rx.match(path): out |= ms
+        return out or None
+
+    async def _json(self, send, status, body, extra=()):
+        raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        await send({"type": "http.response.start", "status": status,
+                    "headers": [(b"content-type", b"application/json; charset=utf-8"), (b"content-length", str(len(raw)).encode()),
+                                (b"x-content-type-options", b"nosniff")] + list(extra)})
+        await send({"type": "http.response.body", "body": raw})
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            return await self.app(scope, receive, send)
+        path, method = scope.get("path", ""), scope.get("method", "GET")
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        if len(scope.get("query_string", b"")) > MAX_QUERY_BYTES:
+            return await self._json(send, 414, {"success": False, "error": "입력이 너무 길어요. 장소 이름을 짧게 적어 주세요."})
+        # /api/ 로 시작하는 우리 주소만 살핌 (/mcp 는 같은 주소에 GET 안내와 POST 본체가 따로 있어서 건드리면 안 됨)
+        if path.startswith("/api/") and (method not in ("GET", "HEAD", "OPTIONS") or path == "/api/feedback"):
+            allowed = self._allowed(path)
+            if allowed and method not in allowed and method != "OPTIONS":      # 예전엔 '없는 주소(404)'라고 나왔음
+                return await self._json(send, 405, {"success": False, "error": f"이 주소는 {', '.join(sorted(allowed))} 방식으로만 부를 수 있어요."},
+                                        [(b"allow", ", ".join(sorted(allowed)).encode())])
+        if (path in RATE_PATHS or path == "/api/lab/route") and method == "GET":
+            client_host = (scope.get("client") or ("", 0))[0]
+            forwarded = headers.get("cf-connecting-ip") or headers.get("true-client-ip") or headers.get("x-forwarded-for")
+            internal = ((not forwarded and client_host in ("127.0.0.1", "::1", "localhost", "testclient"))
+                        or secrets.compare_digest(headers.get("x-internal-token", ""), INTERNAL_TOKEN))
+            lab = path == "/api/lab/route"
+            lim = LAB_RATE_PER_MIN if lab else ROUTE_RATE_PER_MIN
+            if not internal and _rate_over(("lab:" if lab else "") + _client_ip(headers, client_host), limit=lim):
+                return await self._json(send, 429, {"success": False, "rate_limited": True,
+                                                    "error": f"잠깐 사이에 너무 많이 요청했어요 (1분에 {lim}번까지). 1분쯤 뒤에 다시 해 주세요."},
+                                        [(b"retry-after", b"60")])
+        https = headers.get("x-forwarded-proto", scope.get("scheme", "")) == "https"
+
+        async def snd(m):
+            if m.get("type") == "http.response.start":
+                hs = list(m.get("headers") or [])
+                have = {k.lower() for k, _ in hs}
+                for k, v in ((b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"strict-origin-when-cross-origin")):
+                    if k not in have: hs.append((k, v))
+                if https and b"strict-transport-security" not in have: hs.append((b"strict-transport-security", b"max-age=31536000"))
+                m = dict(m); m["headers"] = hs
+            await send(m)
+        return await self.app(scope, receive, snd)
+
+
 app = FastAPI(title="Jeju SAFE-119 Spatial Engine", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(_Guard)      # 횟수 제한·보안 머리말 (아래 CORS 가 그 바깥을 감쌈)
+# [2026-11-26] allow_credentials 를 껐음: 로그인·쿠키를 쓰지 않는데 '모든 곳 허용 + 인증 정보 허용'으로 돼 있었음 (교과서에 나오는 잘못된 설정)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=False, allow_methods=["*"], allow_headers=["*"])
 
 
 def haversine_distance(lat1, lon1, lat2, lon2):
@@ -904,8 +1004,14 @@ def _kakao_walk_quota_ok():
         return True
 
 
-def _kakao_walk_mark(result):
+def _kakao_walk_mark(result, about_input=False):
+    """about_input=True: 카카오는 멀쩡한데 넣은 좌표에 길이 없다는 답(START_LINK_NOT_FOUND 등).
+    [2026-11-26] 예전엔 이것도 상태에 그대로 적어서, 누가 바다를 찍으면 10분 동안 예비 길찾기가 고장난 것처럼 보였음"""
     import time as _t
+    if about_input:
+        _kakao_walk_health.update(last_no_route=str(result)[:80])
+        if _kakao_walk_health.get("result") is None: _kakao_walk_health.update(result="OK", at=_t.time())      # 답은 왔으니 살아 있음
+        return
     _kakao_walk_health.update(result=str(result)[:160], at=_t.time())
 
 
@@ -927,7 +1033,8 @@ def _fetch_kakao_walk(s_lat, s_lng, e_lat, e_lng, search_option=0, pass_list="")
         js = r.json()
         if not isinstance(js, dict) or js.get("status") != "OK":
             print(f"⚠️ [걷는 길 예비] 카카오 도보 경로 결과 {js.get('status') if isinstance(js, dict) else type(js).__name__}")
-            _kakao_walk_mark(js.get("status") if isinstance(js, dict) else "응답 모양이 다름")
+            if isinstance(js, dict) and js.get("status"): _kakao_walk_mark(js.get("status"), about_input=True)
+            else: _kakao_walk_mark("응답 모양이 다름")
             return None
         route = js.get("route") or {}
         props = route.get("properties") or {}
@@ -965,7 +1072,39 @@ def fetch_tmap_pedestrian_route_advanced(s_lat, s_lng, e_lat, e_lng, search_opti
         box = getattr(_req_state, "tmap_err", None)
         if isinstance(box, dict): box["kakao_walk"] = box.get("kakao_walk", 0) + 1      # 이 요청에서 카카오 길을 썼다는 표시 (안내문에 씀)
         return alt
+    # [2026-11-26] 티맵도 카카오도 길을 못 주면(하루 한도를 다 썼거나 둘 다 멈췄을 때) 자체 길찾기 엔진으로 계산.
+    #  엔진은 바깥 서비스를 부르지 않아서, 바깥 길찾기가 전부 멈춰도 길 안내가 끊기지 않음
+    own = _fetch_engine_walk(s_lat, s_lng, e_lat, e_lng, pass_list=pass_list)
+    if own:
+        box = getattr(_req_state, "tmap_err", None)
+        if isinstance(box, dict): box["engine_walk"] = box.get("engine_walk", 0) + 1
+        return own
     return got
+
+
+def _fetch_engine_walk(s_lat, s_lng, e_lat, e_lng, pass_list=""):
+    """자체 엔진으로 가장 짧은 길 (들를 곳이 있으면 차례로 이어 붙임). 티맵 함수와 같은 모양으로 돌려줌. 못 만들면 None"""
+    eng = road_engine.ENGINE
+    if not ENGINE_FALLBACK or not eng.ready: return None
+    try:
+        pts = [(float(s_lat), float(s_lng))]
+        for q in str(pass_list or "").split("_"):
+            if q.count(",") == 1:
+                x, y = q.split(","); pts.append((float(y), float(x)))      # 티맵 형식은 "경도,위도"
+        pts.append((float(e_lat), float(e_lng)))
+        poly, dist, tsec, roads, steps = [], 0, 0, [], []
+        for a, b in zip(pts, pts[1:]):
+            if haversine_distance(a[0], a[1], b[0], b[1]) < 15: continue
+            r = eng.route(a[0], a[1], b[0], b[1], beta=0.0)
+            if not r: return None
+            poly += r["coords"] if not poly else r["coords"][1:]
+            dist += r["distance_m"]; tsec += r["time_sec"]
+            roads += [x for x in (r.get("roads") or []) if x not in roads]; steps += r.get("steps") or []
+        if len(poly) < 2: return None
+        return poly, int(dist), int(tsec), filter_pure_road_names(roads), steps
+    except Exception as e:
+        print(f"⚠️ [걷는 길 예비] 자체 엔진으로도 만들지 못했어요 ({type(e).__name__}: {e})")
+        return None
 
 
 def _fetch_tmap_walk(s_lat, s_lng, e_lat, e_lng, search_option=0, pass_list=""):
@@ -1437,7 +1576,7 @@ def place_search(request: Request, q: str = Query(""), near: str = Query(None), 
                 "dist_m": (int(haversine_distance(cxy[0], cxy[1], c["lat"], c["lng"])) if cxy else None)} for c in cands]
         if not out:      # [2026-11-26] 0곳인데 '이름으로 찾은 장소예요'라고 나왔음
             return {"success": False, "not_found": True,
-                    "error": f"'{what}'을(를) 제주에서 찾지 못했어요. 이름을 다시 확인하거나, '시청 주변 카페'처럼 '어디 주변 무엇'으로 적어 주세요."}
+                    "error": f"'{_short(what)}'을(를) 제주에서 찾지 못했어요. 이름을 다시 확인하거나, '시청 주변 카페'처럼 '어디 주변 무엇'으로 적어 주세요."}
         return {"success": True, "kind": "name", "query": {"q": q, "near": near, "what": what, "radius_m": None},
                 "center": ({"name": near or "내 위치 근처", "lat": cxy[0], "lng": cxy[1]} if cxy else None),
                 "count": len(out), "items": out, "source": "kakao",
@@ -1446,7 +1585,7 @@ def place_search(request: Request, q: str = Query(""), near: str = Query(None), 
         return {"success": False, "need_near": True, "error": "어디 주변에서 찾을지 함께 적어 주세요. 예: '시청 주변 카페' (또는 📍 내 위치)"}
     center = {"name": near or "내 위치 근처", "lat": cxy[0], "lng": cxy[1]} if cxy else search_kakao_place(near)
     if not center:
-        return {"success": False, "error": f"'{near}'을(를) 찾지 못했어요. 장소 이름이나 주소를 다시 적어 주세요."}
+        return {"success": False, "error": f"'{_short(near)}'을(를) 찾지 못했어요. 장소 이름이나 주소를 다시 적어 주세요."}
     if center.get("out_of_jeju") or not is_in_jeju(center["lat"], center["lng"]):
         return {"success": False, "error": f"'{near}'이(가) 제주 밖으로 찾아졌어요. 제주 안의 장소를 적어 주세요."}
     R = int(max(200, min(2000, radius_m or 700)))
@@ -1809,7 +1948,7 @@ def resolve_theme(purpose):
     if theme in ("평지", "언덕") or any(k in w0 for k in SLOPE_WORDS):
         if DEM is None:
             return None, None, {"success": False, "unsupported_theme": True,
-                                "error": f"'{purpose}'은(는) 아직 지원하지 않습니다. 높낮이(경사) 데이터가 아직 연결되지 않았어요. "
+                                "error": f"'{_short(purpose)}'은(는) 아직 지원하지 않습니다. 높낮이(경사) 데이터가 아직 연결되지 않았어요. "
                                          f"대신 고를 수 있는 경로: {', '.join(v for k, v in THEME_DISPLAY.items() if k not in ('평지', '언덕'))}, 그 외"}
         # '평지가 아닌 길', '평지 말고', '오르막 많은', '운동' → 언덕 길 / '오르막 없는', '평지' → 평지 길
         if theme == "언덕" or (any(k in w0 for k in ("평지", "평탄", "완만")) and any(n in w0 for n in ("아닌", "말고", "싫", "빼", "말구"))) \
@@ -1844,7 +1983,7 @@ def resolve_theme(purpose):
     for key, why in UNSUPPORTED_CONDITIONS.items():
         if key in word:
             return None, None, {"success": False, "unsupported_theme": True,
-                                "error": f"'{purpose}'은(는) 아직 지원하지 않습니다. 현재 {why} 이 조건을 판단할 수 없습니다. "
+                                "error": f"'{_short(purpose)}'은(는) 아직 지원하지 않습니다. 현재 {why} 이 조건을 판단할 수 없습니다. "
                                          f"대신 고를 수 있는 경로: {theme_choices_text()}"}
 
     if len(word) < 2 or len(word) > 10:
@@ -2355,7 +2494,7 @@ def calculate_safety_score(dist_m, lamp_count, safety_pois, safe_path_list, dark
 from collections import OrderedDict, Counter
 import uuid
 from fastapi import Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 _ROUTE_STORE = OrderedDict()
 
@@ -2642,7 +2781,7 @@ def _fb_store(rec):
 
 @app.post("/api/feedback")
 async def post_feedback(request: Request):
-    ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "")
+    ip = _client_ip(request.headers, request.client.host if request.client else "")
     if _fb_too_many(ip):
         return JSONResponse({"success": False, "error": "평가를 너무 많이 보냈어요. 잠시 뒤에 다시 보내 주세요."}, status_code=429)
     try:
@@ -2661,32 +2800,72 @@ async def post_feedback(request: Request):
     return {"success": True, "stored": where}
 
 
+_FAVICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1f3a5f"/>'
+                '<circle cx="32" cy="24" r="11" fill="#ffd35a"/><rect x="29" y="34" width="6" height="18" rx="3" fill="#e9eef5"/></svg>')
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    """[2026-11-26] 주소창 옆 작은 그림 (없어서 화면을 열 때마다 '없는 주소' 오류가 났음). 가로등 모양"""
+    return Response(_FAVICON_SVG, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=604800"})
+
+
+@app.get("/robots.txt", include_in_schema=False)
+def robots():
+    return Response("User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /mcp\n", media_type="text/plain; charset=utf-8",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/api/feedback/reasons")
 def feedback_reasons():
     return {"reasons": FEEDBACK_REASONS}
 
 
+LAB_ERRORS = {
+    "bad_xy": "좌표를 '위도,경도' 모양으로 넣어 주세요 (예: 33.4996,126.5312).",
+    "out_of_jeju": "제주도 밖의 좌표예요.",
+    "too_far": "두 곳이 직선으로 8km 넘게 떨어져 있어요. 더 가까운 두 곳으로 해 주세요.",
+    "start_off_road": "출발지 근처(300m 안)에 걸을 수 있는 길이 없어요.",
+    "end_off_road": "도착지 근처(300m 안)에 걸을 수 있는 길이 없어요.",
+    "not_connected": "출발지 근처의 길과 도착지 근처의 길이 지도 자료에서 서로 이어져 있지 않아요.",
+    "same_point": "출발지와 도착지가 같은 곳이에요.",
+    "no_route": "두 곳을 잇는 길을 찾지 못했어요.",
+}
+
+
 @app.get("/api/lab/route")
-def lab_route(start_xy: str = Query(...), end_xy: str = Query(...), beta: float = Query(2.0)):
+def lab_route(start_xy: str = Query(...), end_xy: str = Query(...), beta: float = Query(2.0), raw: int = Query(0)):
     """[2026-11-26] 실험용: 자체 길찾기 엔진만으로 계산한 길. 티맵·카카오를 부르지 않아 한도를 쓰지 않음.
-    beta = 어두움 벌점 (0 이면 가장 짧은 길, 클수록 어두운 구간을 더 돌아서 피함)"""
+    beta = 어두움 벌점 (0 이면 가장 짧은 길, 클수록 어두운 구간을 더 돌아서 피함).
+    기본은 '화면과 같은 자로 다시 골라 주는' 방식(route_ranked), raw=1 이면 엔진이 그 beta 로 바로 계산한 길"""
+    def fail(code):
+        return {"success": False, "code": code, "error": LAB_ERRORS.get(code, "길을 계산하지 못했어요.")}
     eng = road_engine.ENGINE
     if not eng.ready:
-        return {"success": False, "code": "engine_not_ready", "error": eng.error}
-    s, e = _parse_xy(start_xy), _parse_xy(end_xy)
-    if not s or not e:
-        return {"success": False, "code": "bad_xy"}
-    if not (is_in_jeju(s[0], s[1]) and is_in_jeju(e[0], e[1])):
-        return {"success": False, "code": "out_of_jeju"}
-    if haversine_distance(s[0], s[1], e[0], e[1]) > 8000:
-        return {"success": False, "code": "too_far"}
+        return {"success": False, "code": "engine_not_ready", "error": "길찾기 엔진이 아직 준비 중이에요. 잠시 뒤 다시 해 주세요.", "detail": eng.error}
+    def _two(xy):
+        try:
+            a, b = [float(v) for v in str(xy).split(",")]
+            return (a, b) if math.isfinite(a) and math.isfinite(b) else None
+        except Exception:
+            return None
+    s, e = _two(start_xy), _two(end_xy)
+    if not s or not e: return fail("bad_xy")
+    if not (is_in_jeju(s[0], s[1]) and is_in_jeju(e[0], e[1])): return fail("out_of_jeju")
+    if haversine_distance(s[0], s[1], e[0], e[1]) > 8000: return fail("too_far")
+    if not math.isfinite(beta): beta = 2.0       # nan·inf 는 기본값으로 (예전엔 20 으로 계산됐음)
     beta = max(0.0, min(20.0, float(beta)))
-    r = eng.route(s[0], s[1], e[0], e[1], beta=beta)
+    _dark_m = lambda coords, dist: sum(d["end_m"] - d["start_m"] for d in find_dark_sections(coords, dist))
+    r = eng.route(s[0], s[1], e[0], e[1], beta=beta) if raw else eng.route_ranked(s[0], s[1], e[0], e[1], beta, _dark_m)
     if not r:
-        return {"success": False, "code": "no_route"}
+        why = eng.last_fail or "no_path"
+        return fail({"start_off_road": "start_off_road", "end_off_road": "end_off_road", "not_connected": "not_connected",
+                     "same_point": "same_point"}.get(why, "no_route"))
     darks = find_dark_sections(r["coords"], r.get("distance_m"))            # 기존 서비스와 같은 '어두운 구간' 판정 (200m 안 가로등 5개 미만)
     lamps = get_unique_lamps_count(resample_polyline_at_intervals(r["coords"], 20.0))
-    return {"success": True, "beta": beta, "distance_m": r["distance_m"], "time_min": int(math.ceil(r["time_sec"] / 60.0)),
+    return {"success": True, "beta": beta, "method": "raw" if raw else "ladder+rerank", "ranked_from": r.get("ranked_from"),
+            "snap_warning": (f"출발지·도착지에서 가장 가까운 길까지 {max(r['snap_m'])}m 는 길 자료가 없어 직선으로 이었어요." if max(r["snap_m"]) > ENGINE_SNAP_OK_M else None),
+            "distance_m": r["distance_m"], "time_min": int(math.ceil(r["time_sec"] / 60.0)),
             "dark_m": int(sum(d["end_m"] - d["start_m"] for d in darks)), "unlit_m": r["dark_m"], "steps_m": r["steps_m"],
             "lamps_per_km": round(lamps / max(r["distance_m"] / 1000.0, 0.05), 1),
             "dark_sections": [{"start_m": d["start_m"], "end_m": d["end_m"], "coords": [[round(c[0], 6), round(c[1], 6)] for c in d["coords"]]} for d in darks],
@@ -2857,9 +3036,58 @@ def _true_shortest(evals, base):
 # 지금: 모든 후보 경로 주변을 한 번에 검색해 '장소 모음'을 만들고, 각 경로에서 100m 안에 있는 장소를 똑같은 기준으로 셈
 POI_NEAR_ROUTE_M = 100.0
 
+POI_GRID_M = 400.0        # [2026-11-26] 안전시설(편의점·파출소)을 찾는 고정 칸 한 변의 길이
+POI_GRID_REACH_M = 150.0  # 길에서 이 거리 안의 시설을 점수에 셈 (pois_near_route 의 max_m 과 같아야 함)
+
+def _poi_grid_cells(poly, reach_m=POI_GRID_REACH_M, grid_m=POI_GRID_M):
+    """이 길에서 reach_m 안의 모든 곳을 덮는 '고정 칸(바둑판)' 번호들 (길을 따라 처음 닿는 순서).
+    칸은 지도 위에 고정돼 있어서, 같은 길은 언제 계산해도 같은 칸이 나옴"""
+    step = grid_m / 5.0
+    pad = reach_m + step / 2.0 + 1.0          # 점과 점 사이(최대 step/2)에 있는 길까지 덮도록
+    cells, seen = [], set()
+    for lat, lng in resample_polyline_at_intervals(poly, interval_m=step):
+        x, y = to_meters(lat, lng)
+        for ix in range(int(math.floor((x - pad) / grid_m)), int(math.floor((x + pad) / grid_m)) + 1):
+            for iy in range(int(math.floor((y - pad) / grid_m)), int(math.floor((y + pad) / grid_m)) + 1):
+                if (ix, iy) in seen: continue
+                # 이 점에서 그 칸(네모)까지의 가장 가까운 거리가 pad 안일 때만
+                dx = max(ix * grid_m - x, 0.0, x - (ix + 1) * grid_m)
+                dy = max(iy * grid_m - y, 0.0, y - (iy + 1) * grid_m)
+                if dx * dx + dy * dy <= pad * pad:
+                    seen.add((ix, iy)); cells.append((ix, iy))
+    return cells
+
+
+def _build_safety_pool_grid(polylines, rules):
+    """[2026-11-26] 같은 길인데 점수가 달라지던 문제(제주시청→탑동 최단 길 53.7점 ↔ 54.6점)를 고침.
+    예전: 후보 길 위의 점들에서 반경 150m 씩 검색 → 후보가 하나 더 끼면 검색하는 점의 자리가 달라져, 길 가장자리 가게가 잡혔다 안 잡혔다 함.
+    지금: 지도 위에 고정된 칸의 가운데에서, 그 칸을 다 덮는 반경으로 검색 → 길에서 150m 안의 시설은 빠짐없이, 다른 후보와 상관없이 같게 잡힘."""
+    from itertools import zip_longest
+    per_poly = [_poi_grid_cells(poly) for poly in polylines if poly and len(poly) >= 2]
+    cells, seen = [], set()
+    for group in zip_longest(*per_poly):          # 후보들을 번갈아 가며 (시간이 모자라 일부만 받아도 고르게)
+        for c in group:
+            if c is None or c in seen: continue
+            seen.add(c); cells.append(c)
+    r_q = int(math.ceil(POI_GRID_M * math.sqrt(2) / 2.0)) + 2      # 칸의 가운데에서 모서리까지
+    centers = [((ix + 0.5) * POI_GRID_M / LAT_TO_M, (iy + 0.5) * POI_GRID_M / LON_TO_M) for ix, iy in cells]
+    pool, lower, missed = {}, False, 0
+    jobs = [(lambda lat=lat, lng=lng, rule=rule: fetch_kakao_poi_worker(lat, lng, r_q, rule)) for lat, lng in centers for rule in rules]
+    for pois, over, ok in _parallel(jobs, workers=POI_WORKERS, deadline=_pool_deadline(), fail=([], False, False)):
+        if not ok: missed += 1
+        if ok and over: lower = True
+        for p in pois:
+            pool.setdefault(p['id'], dict(p))
+    if missed:      # 시간 안에 못 받은 칸이 있으면 점수가 실제보다 낮을 수 있음 → 결과에 표시
+        _req_state.pool_missed = (getattr(_req_state, "pool_missed", 0) or 0) + missed
+    return list(pool.values()), lower
+
+
 def build_poi_pool(polylines, theme, radius_m=150, sample_m=200.0):
     rules = get_theme_poi_rules(theme)
     if not rules: return [], False
+    if theme == "안심" and radius_m == 150 and sample_m == 200.0 and not any(r.get("type") == "tmap" for r in rules):
+        return _build_safety_pool_grid(polylines, rules)
     if any(r.get("type") == "tmap" for r in rules):
         radius_m, sample_m = 1000, 1000.0     # 티맵은 최소 반경이 1km라 1km 간격으로 한 번씩만 검색
     from itertools import zip_longest
@@ -3310,6 +3538,12 @@ def contour_bearing(lat, lng, radius_m):
     return (uphill + 90) % 360
 
 
+def _short(text, n=40):
+    """오류 문장에 사용자가 넣은 말을 되돌려 줄 때 너무 길면 줄임 (5,000자를 넣으면 5,000자가 그대로 돌아갔음)"""
+    t = str(text or "")
+    return t if len(t) <= n else t[:n] + "…"
+
+
 def _bright_gain_text(best, base):
     """[2026-11-26] 밝은 길이 최단 경로보다 무엇이 나아졌는지. 안전 점수는 가로등 수 + 어두운 구간 + 안전시설을 합친 것인데,
     예전 문구는 가로등 수만 보여 줘서 '점수는 높은데 가로등은 -5.1개'처럼 앞뒤가 안 맞게 보였음"""
@@ -3361,6 +3595,8 @@ def _evaluate(cands, theme):
                     "slope": route_slope(poly), "coast_pct": coast_share(poly)})
     return out
 
+ENGINE_FALLBACK = os.environ.get("ENGINE_FALLBACK", "1") != "0"      # 티맵·카카오가 모두 길을 못 주면 자체 엔진으로 (0 이면 끔)
+ENGINE_SNAP_OK_M = 150.0      # [2026-11-26] 엔진의 길을 후보로 쓸 때, 출발지·도착지에서 길까지 직선으로 이어도 되는 가장 먼 거리
 LAB_BETAS_DEFAULT = (1.0, 3.0)
 ENGINE_HYBRID = os.environ.get("ENGINE_HYBRID", "1") != "0"      # 밝은 길에 자체 엔진의 길을 후보로 넣을지 (기본 켬)
 ENGINE_NOTE = "이 길은 자체 길찾기 엔진이 도로망에서 직접 계산했어요 (도로망 © OpenStreetMap). 횡단보도·인도는 현장에서 확인해 주세요."
@@ -3438,10 +3674,17 @@ def navigate(request: Request, start: str = Query(...), end: str = Query(None), 
     #  [2026-11-26 저녁] 40쌍 시험에서 '티맵 후보 + 엔진의 길을 함께 비교'가 가장 좋아 밝은 길의 기본 동작으로 켬 (ENGINE_HYBRID=0 이면 끔)
     _req_state.lab = lab if lab in ("add", "only", "off") else None      # off = 엔진 없이(예전 방식) — 비교 실험용
     _req_state.lab_betas = beta
+    _req_state.pool_missed = 0
     try:
-        return _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_name, stops,
-                              loop_minutes, variant, avoid_roads, include_map)
+        res = _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_name, stops,
+                             loop_minutes, variant, avoid_roads, include_map)
+        # [2026-11-26] 편의점·파출소 검색을 시간 안에 다 받지 못했으면 그렇다고 표시 (점수가 실제보다 낮을 수 있음)
+        if isinstance(res, dict) and res.get("success") and (getattr(_req_state, "pool_missed", 0) or 0) > 0:
+            res["safety_partial"] = True
+            res["safety_partial_note"] = "주변 편의점·파출소 검색 중 일부를 시간 안에 받지 못해, 안전시설 점수가 실제보다 낮을 수 있어요. 다시 찾으면 달라질 수 있어요."
+        return res
     finally:
+        _req_state.pool_missed = 0
         _req_state.lab = None            # 같은 작업 스레드를 쓰는 다음 요청(버스·AI 도구 등)에 실험 설정이 남지 않게
         _req_state.lab_betas = None
         _new_kcache()
@@ -3842,9 +4085,9 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
         found = _parallel(calls)
         e_info, s_info = found[0], (found[1] if start else None)
         if not e_info:
-            return {"success": False, "error": f"목적지 '{end}'의 위치를 찾지 못했어요."}
+            return {"success": False, "error": f"목적지 '{_short(end)}'의 위치를 찾지 못했어요."}
         if start and not s_info:
-            return {"success": False, "error": f"출발지 '{start}'의 위치를 찾지 못했어요."}
+            return {"success": False, "error": f"출발지 '{_short(start)}'의 위치를 찾지 못했어요."}
         # [2026-11-02] 제주 밖으로 찾아진 곳(예: 서울역)은 버스 안내를 하지 않음
         for nm_, info_ in (("목적지", e_info), ("출발지", s_info)):
             if info_ and (info_.get("out_of_jeju") or not is_in_jeju(info_["lat"], info_["lng"])):
@@ -4391,10 +4634,10 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
         found = _parallel(calls)
         s_info = found[0]
         if not s_info:
-            return {"success": False, "error": f"출발지 '{start}'의 위치를 찾지 못했어요."}
+            return {"success": False, "error": f"출발지 '{_short(start)}'의 위치를 찾지 못했어요."}
         c_info = found[1] if area_q else s_info
         if area_q and not c_info:
-            return {"success": False, "error": f"'{area}' 지역을 찾지 못했어요. 동네 이름을 다시 알려 주세요."}
+            return {"success": False, "error": f"'{_short(area)}' 지역을 찾지 못했어요. 동네 이름을 다시 알려 주세요."}
         # [2026-11-02] 제주 밖으로 찾아진 출발지·지역(예: 강남역)은 받지 않음
         for nm_, info_ in ((f"출발지 '{start}'", s_info), (f"'{area}' 지역", c_info if area_q else None)):
             if info_ and (info_.get("out_of_jeju") or not is_in_jeju(info_["lat"], info_["lng"])):
@@ -4592,7 +4835,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         s_found, e_found = (None if sxy else search_kakao_place(start)), None
     s_info = {"name": start, "lat": sxy[0], "lng": sxy[1]} if sxy else s_found
     if not s_info:
-        return {"success": False, "error": f"출발지 '{start}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
+        return {"success": False, "error": f"출발지 '{_short(start)}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
     is_loop = loop_minutes is not None or not end or (end.strip() == start.strip() and not exy)
     same_place = bool(end) and loop_minutes is None and not stroll_word and is_loop      # 도착지를 적었는데 출발지와 같은 곳
     if is_loop:
@@ -4600,7 +4843,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     else:
         e_info = {"name": end, "lat": exy[0], "lng": exy[1]} if exy else (e_found or search_kakao_place(end))
         if not e_info:
-            return {"success": False, "error": f"도착지 '{end}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
+            return {"success": False, "error": f"도착지 '{_short(end)}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
     # [수정 2026-11-19] 사용자가 말한 이름으로 알려 줌 ('강남역' → 예전엔 찾은 가게 '제주은희네해장국 강남역점'으로 나왔음)
     outside = [f"{label} '{inp}'" for label, info, inp in (("출발지", s_info, start), ("도착지", e_info, end or e_info.get("name")))
                if info.get("out_of_jeju") and (label == "출발지" or not is_loop)]     # 산책(한 바퀴)은 도착지가 따로 없음
@@ -4764,7 +5007,8 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         raw += [_cand(t[0], r) for t, r in zip(todo, got)]
         if _lab and road_engine.ENGINE.ready:             # [2026-11-26] 자체 길찾기 엔진이 계산한 길을 후보로
             for b in _lab_betas():
-                er = road_engine.ENGINE.route(S[0], S[1], E[0], E[1], beta=b)
+                # [2026-11-26] 출발지·도착지에서 길까지 150m 넘게 직선으로 이어야 하면 엔진의 길은 후보에 넣지 않음 (성산일출봉은 267m 를 직선으로 이었음)
+                er = road_engine.ENGINE.route(S[0], S[1], E[0], E[1], beta=b, snap_max=ENGINE_SNAP_OK_M)
                 if er:
                     raw.append(_cand(f"자체엔진(β={b:g})", (er["coords"], er["distance_m"], er["time_sec"],
                                                           filter_pure_road_names(er.get("roads") or []), er.get("steps") or []), engine=er))
@@ -5590,6 +5834,9 @@ def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, r
     if (getattr(_req_state, "tmap_err", None) or {}).get("kakao_walk"):
         _kw = "티맵 길찾기가 응답하지 않아 카카오맵 도보 길찾기로 계산한 길이에요."
         notice = f"{notice} {_kw}" if notice else _kw
+    if (getattr(_req_state, "tmap_err", None) or {}).get("engine_walk"):
+        _ew = "티맵·카카오 길찾기가 응답하지 않아, 자체 길찾기 엔진으로 계산한 길이 들어 있어요 (도로망 © OpenStreetMap). 횡단보도·인도는 현장에서 확인해 주세요."
+        notice = f"{notice} {_ew}" if notice else _ew
     s_enc, e_enc = urllib.parse.quote(s_info['name']), urllib.parse.quote(e_info['name'])
     kmap_url = f"https://map.kakao.com/link/from/{s_enc},{s_info['lat']},{s_info['lng']}/to/{e_enc},{e_info['lat']},{e_info['lng']}"
     # [수정 2026-10-15 #26] 지도 링크에는 '검색 조건'만 담고, 페이지를 열 때 다시 계산함 (서버에 검색 결과를 저장하지 않음)

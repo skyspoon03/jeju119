@@ -4,6 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>안심제주 걷기 지도</title>
+<meta name="description" content="제주에서 걸을 때 가로등·안전시설 자료로 더 밝은 길을 골라 주는 지도. 한 바퀴 산책, 러닝 코스, 버스 안내도 함께 볼 수 있어요.">
+<meta property="og:title" content="안심제주 걷기 지도">
+<meta property="og:description" content="제주 공공데이터(가로등·안전시설)로 더 밝은 걷는 길을 골라 드려요.">
+<meta property="og:type" content="website">
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <style>
   /* [수정 2026-10-15 #31] 화면 다시 꾸미기
@@ -325,6 +330,11 @@
     body.has-result .brand > div span, body.has-result .brand svg { display: none; }
   }
   @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+/* [2026-11-26] 손가락으로 누르기 쉽게: 작은 버튼·링크의 누르는 영역을 키움 (휴대폰에서 27~31px 였음) */
+@media (pointer: coarse) {
+  #langBtn, #helpBtn, #startHere, #introHideDay, #introClose2 { min-height: 36px; }
+  .pageLinks a { display: inline-block; padding: 10px 4px; }
+}
 </style>
 </head>
 <body>

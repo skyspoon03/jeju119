@@ -1,0 +1,27 @@
+# 자동 시험: main 에 올리거나 PR 을 만들 때마다 tests/ 의 시험을 돌림.
+# 인터넷(티맵·카카오)을 쓰지 않고 가짜로 바꿔 끼워서 돌리므로 키가 필요 없고 한도도 쓰지 않음.
+name: 자동 시험
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: pytest -q
+        env:
+          KAKAO_API_KEY: dummy
+          TMAP_API_KEY: dummy
+          MCP_HTTP: "1"

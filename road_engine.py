@@ -17,6 +17,7 @@
 import json
 import math
 import os
+import threading
 import time
 
 import numpy as np
@@ -50,9 +51,15 @@ def _eul(word):
     return word + ("을" if ch in "013678" else "를")
 
 
+SMALL_PIECE_NODES = 50          # 점이 이보다 적은 덩어리는 '끊긴 작은 조각'으로 봄
+LADDER = (0.0, 0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 20.0)      # route_ranked 가 길을 뽑을 때 쓰는 가중치들
+
+
 class RoadEngine:
     def __init__(self):
         self.ready = False
+        self._tl = threading.local()       # 요청(스레드)마다 따로: 마지막으로 길을 못 찾은 까닭
+        self._ladder_cache = {}
         self.meta = {}
         self.error = None
 
@@ -120,10 +127,20 @@ class RoadEngine:
             self.adj_eid = ee
             self._csr = csr_matrix
             self.N, self.E = N, E
+            # 3) [2026-11-26] 서로 이어진 길끼리 '덩어리' 번호를 매김. 지도 자료에는 다른 길과 안 이어진 끊긴 조각이 있어서,
+            #    출발지가 그런 조각에 붙으면 길을 못 찾았음(중문). 출발지·도착지는 같은 덩어리 안에서 붙임
+            from scipy.sparse.csgraph import connected_components
+            n_comp, labels = connected_components(csr_matrix((np.ones(len(self.indices), dtype=np.int8), self.indices, self.indptr), shape=(N, N)),
+                                                  directed=False)
+            self.comp = labels.astype(np.int32)
+            self.comp_size = np.bincount(self.comp, minlength=n_comp)
+            self._ladder_cache = {}
             try:
                 self.meta = json.load(open(META_FILE, encoding="utf-8"))
             except Exception:
                 self.meta = {}
+            self.meta.update({"components": int(n_comp), "main_component_pct": round(float(self.comp_size.max()) / max(N, 1) * 100, 1),
+                              "small_piece_nodes": int((self.comp_size[self.comp] < SMALL_PIECE_NODES).sum())})
             self.meta.update({"nodes": int(N), "edges": int(E), "dark_edge_pct": round(float((self.dark_frac >= 0.5).mean() * 100), 1),
                               "dark_km": round(float((self.dark_frac * elen).sum() / 1000), 1), "total_km": round(float(elen.sum() / 1000), 1),
                               "load_sec": round(time.time() - t0, 2)})
@@ -146,22 +163,57 @@ class RoadEngine:
         d, i = self.node_tree.query([lat * self.lat_to_m, lng * self.lon_to_m], k=1)
         return (int(i), float(d)) if d <= SNAP_MAX_M else (None, float(d))
 
-    def route(self, s_lat, s_lng, e_lat, e_lng, beta=2.0, avoid_steps=True):
-        """가장 '비용'이 작은 길. 돌려주는 것: {"coords": [[lat, lng], …], "distance_m", "time_sec", "dark_m"(이 엔진 기준), …} 또는 None"""
-        if not self.ready: return None
+    @property
+    def last_fail(self):
+        return getattr(self._tl, "fail", None)
+
+    def _near_by_comp(self, lat, lng, k=24):
+        """300m 안의 가까운 점들을 덩어리별로 하나씩(가장 가까운 것): {덩어리 번호: (점 번호, 거리)}"""
+        d, i = self.node_tree.query([lat * self.lat_to_m, lng * self.lon_to_m], k=k, distance_upper_bound=SNAP_MAX_M)
+        out = {}
+        for dd, ii in zip(np.atleast_1d(d), np.atleast_1d(i)):
+            if not np.isfinite(dd): continue
+            c = int(self.comp[int(ii)])
+            if c not in out: out[c] = (int(ii), float(dd))
+        return out
+
+    def _snap_pair(self, s_lat, s_lng, e_lat, e_lng):
+        """출발지·도착지를 '같은 덩어리'의 점에 붙임 → (s, ds, e, de, 까닭). 못 붙이면 s 가 None 이고 까닭이 들어감"""
+        a, b = self._near_by_comp(s_lat, s_lng), self._near_by_comp(e_lat, e_lng)
+        if not a: return None, 0.0, None, 0.0, "start_off_road"
+        if not b: return None, 0.0, None, 0.0, "end_off_road"
+        best = None
+        for c in set(a) & set(b):
+            # 아주 작은 조각(건물 안 통로 등)보다 큰 덩어리를 먼저 고르도록 30m 만큼 불리하게
+            cost = a[c][1] + b[c][1] + (30.0 if self.comp_size[c] < SMALL_PIECE_NODES else 0.0)
+            if best is None or cost < best[0]: best = (cost, c)
+        if best is None: return None, 0.0, None, 0.0, "not_connected"
+        c = best[1]
+        return a[c][0], a[c][1], b[c][0], b[c][1], None
+
+    def route(self, s_lat, s_lng, e_lat, e_lng, beta=2.0, avoid_steps=True, snap_max=None):
+        """가장 '비용'이 작은 길. 돌려주는 것: {"coords": [[lat, lng], …], "distance_m", "time_sec", "dark_m"(이 엔진 기준), …} 또는 None.
+        snap_max = 출발지·도착지에서 길까지 이보다 멀면(m) 길을 만들지 않음 (그 사이는 직선으로 잇기 때문)"""
+        self._tl.fail = None
+        if not self.ready:
+            self._tl.fail = "not_ready"; return None
         from scipy.sparse.csgraph import dijkstra
         t0 = time.time()
-        s, ds = self._snap(s_lat, s_lng)
-        e, de = self._snap(e_lat, e_lng)
-        if s is None or e is None: return None
-        if s == e: return None
+        s, ds, e, de, why = self._snap_pair(s_lat, s_lng, e_lat, e_lng)
+        if s is None:
+            self._tl.fail = why; return None
+        if snap_max is not None and max(ds, de) > snap_max:
+            self._tl.fail = "snap_too_far"; return None
+        if s == e:
+            self._tl.fail = "same_point"; return None
         w = self.elen * (1.0 + float(beta) * self.dark_frac)
         if avoid_steps: w = w + self.elen * STEPS_PENALTY * self.steps
         g = self._csr((w[self.adj_eid], self.indices, self.indptr), shape=(self.N, self.N))
         # 너무 먼 곳까지 계산하지 않게 한도를 둠: (직선 거리 × 4 + 2km) × (1 + β)
         straight = math.hypot(self.ny[e] - self.ny[s], self.nx[e] - self.nx[s])
         dist, pred = dijkstra(g, directed=True, indices=s, return_predecessors=True, limit=(straight * 4 + 2000.0) * (1.0 + float(beta)))
-        if not np.isfinite(dist[e]): return None
+        if not np.isfinite(dist[e]):
+            self._tl.fail = "no_path"; return None
         nodes = [e]
         while nodes[-1] != s:
             p = int(pred[nodes[-1]])
@@ -212,9 +264,38 @@ class RoadEngine:
                 "roads": roads, "steps": steps,
                 "snap_m": [int(round(ds)), int(round(de))], "nodes": len(nodes), "ms": int((time.time() - t0) * 1000)}
 
+    def route_ranked(self, s_lat, s_lng, e_lat, e_lng, beta, dark_fn, snap_max=None):
+        """[2026-11-26] 화면과 '같은 자'로 고르는 길.
+        엔진은 '가로등 30m 안에 없는 길이'를 줄이는데, 화면·점수의 어두운 구간은 '200m 에 가로등 5개 미만'이라 자가 달랐음
+        (가중치를 올렸는데 화면의 어두운 구간이 늘어나는 일이 15쌍 중 4쌍).
+        → 정해진 가중치 사다리(LADDER)로 길을 여러 개 뽑고, 각 길을 화면과 같은 자(dark_fn)로 다시 잰 뒤,
+          '길이 + beta × 어두운 구간'이 가장 작은 길을 고름. 후보가 늘 같으므로, beta 를 올리면 어두운 구간은 절대 늘지 않고 길이는 절대 줄지 않음.
+        dark_fn(coords, distance_m) → 화면 기준 어두운 구간 길이(m)"""
+        key = (round(s_lat, 5), round(s_lng, 5), round(e_lat, 5), round(e_lng, 5), snap_max)
+        cands = self._ladder_cache.get(key)
+        t0 = time.time()
+        if cands is None:
+            uniq = {}
+            for b in LADDER:
+                r = self.route(s_lat, s_lng, e_lat, e_lng, beta=b, snap_max=snap_max)
+                if not r: break
+                k = (r["distance_m"], r["nodes"], round(r["cost"] - b * r["dark_m"], 1))
+                if k not in uniq:
+                    r["dark_window_m"] = int(dark_fn(r["coords"], r["distance_m"]))
+                    uniq[k] = r
+            cands = list(uniq.values())
+            if len(self._ladder_cache) >= 64: self._ladder_cache.pop(next(iter(self._ladder_cache)))
+            self._ladder_cache[key] = cands        # 우리 도로망·가로등 자료로 한 계산이라 잠깐 기억해도 됨 (밝기 조절 막대를 움직일 때 바로 답하려고)
+        if not cands: return None
+        b = float(beta)
+        best = min(cands, key=lambda r: (r["distance_m"] + b * r["dark_window_m"], r["distance_m"]))
+        out = dict(best); out["beta"] = b; out["ranked_from"] = len(cands); out["ms"] = int((time.time() - t0) * 1000)
+        return out
+
     def status(self):
         return {"ready": self.ready, "error": self.error, **({k: self.meta.get(k) for k in
-                ("nodes", "edges", "total_km", "dark_km", "dark_edge_pct", "osm_base", "built_at", "load_sec", "license")} if self.ready else {})}
+                ("nodes", "edges", "total_km", "dark_km", "dark_edge_pct", "components", "main_component_pct", "small_piece_nodes",
+                 "osm_base", "built_at", "load_sec", "license")} if self.ready else {})}
 
 
 ENGINE = RoadEngine()
