@@ -464,7 +464,7 @@
   #mapWrap > #placeSearch { position: absolute; left: 404px; top: 16px; right: 196px; z-index: 12; background: none; box-shadow: none; padding: 0;
                             border-radius: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; pointer-events: none; }
   #mapWrap > #placeSearch > * { pointer-events: auto; }
-  #mapWrap #psForm { flex: 0 1 310px; min-width: 0; align-items: center; gap: 0; height: 44px; padding: 0 4px 0 14px; background: var(--paper);
+  #mapWrap #psForm { flex: 0 1 270px; min-width: 0; align-items: center; gap: 0; height: 44px; padding: 0 4px 0 14px; background: var(--paper);
                      border-radius: 22px; box-shadow: var(--pill); }
   #mapWrap #psForm::before { content: ''; flex: none; width: 16px; height: 16px; margin-right: 8px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B7684' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m16 16 4 4'/%3E%3C/svg%3E") center / contain no-repeat; }
   #mapWrap #psInput { border: 0; border-radius: 0; padding: 0; height: 42px; background: none; font-size: 14px; }
@@ -478,7 +478,7 @@
   #mapWrap #psResult { flex: 0 0 100%; max-width: 380px; max-height: min(60vh, 520px); overflow-y: auto; background: var(--paper);
                        border-radius: 16px; box-shadow: var(--card); padding: 14px 16px; }
   #mapWrap #intro { left: 404px; top: 72px; max-height: calc(100% - 88px); width: min(460px, calc(100% - 420px)); box-shadow: var(--card); }
-  #placeCard { left: 404px; bottom: 16px; width: min(380px, calc(100% - 420px)); }
+  #placeCard { left: auto; right: 16px; bottom: 64px; width: min(360px, calc(100% - 420px)); }   /* 화면 가운데를 가리지 않게 오른쪽 아래 구석 ('내 위치 저장' 단추 위) */
   #followBar { left: 404px; right: 16px; bottom: 16px; }
   #mapErr { padding-left: 430px; }
   #layerBox { right: 60px; }                       /* 오른쪽 끝의 확대·축소 단추와 겹치지 않게 */
@@ -1101,11 +1101,9 @@
     if (fw && fw.last) return go(fw.last[0], fw.last[1]);             // 따라 걷는 중이면 마지막 위치를 바로 씀
     if (!navigator.geolocation) { showMsg('error', L('이 브라우저는 위치 기능을 지원하지 않아요.', '这个浏览器不支持定位功能。')); return; }
     const old = btn.textContent; btn.disabled = true; btn.textContent = L('위치 찾는 중…', '正在定位…');
-    const done = () => { btn.disabled = false; btn.textContent = old; };
-    navigator.geolocation.getCurrentPosition(
-      p => { done(); go(p.coords.latitude, p.coords.longitude); },
-      () => { done(); showMsg('error', L('내 위치를 찾지 못했어요. 위치 사용을 허락했는지, 휴대폰의 위치(GPS)가 켜져 있는지 확인해 주세요.', '无法获取我的位置。请确认已允许使用位置，并打开了手机定位（GPS）。')); },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+    getHere().then(xy => { hereCheck(xy); go(xy[0], xy[1]); const w = hereWarn(xy); if (w) showMsg('loading', esc(w.trim())); })
+      .catch(e => showMsg('error', esc(e.message)))
+      .finally(() => { btn.disabled = false; btn.textContent = old; });
   }
   // ── [2026-11-09] 지도에서 가게를 누르면 가게 카드 (카카오맵·네이버 지도처럼) ─────────
   //  카카오 지도 바탕의 가게 이름은 눌러도 신호가 없어서, 누른 자리 몇십 m 안의 가게를 서버가 카카오에서 찾아 줌
@@ -1726,25 +1724,53 @@
     return best;
   }
   const HERE_WORDS = ['here', '내 위치', '현재 위치', '지금 위치', '여기', '我的位置', '当前位置'];
+  // [2026-11-27] 내 위치가 실제와 몇 km 다르게 잡히던 문제:
+  //  기기가 처음 알려 주는 위치는 대충 잡은 것(인터넷 주소·와이파이 기준)일 때가 많은데, 그걸 그대로 믿고 썼음.
+  //  → 몇 초 동안 여러 번 받아서 가장 정확한 것을 쓰고, 기기가 스스로 밝힌 오차(accuracy)가 크면 쓰지 않고 그대로 알려 줌
+  const HERE_BAD_M = 1000, HERE_WARN_M = 150;      // 오차 1km 넘으면 못 믿음, 150m 넘으면 '다를 수 있어요'
   function getHere() {
     return new Promise((ok, no) => {
       if (!navigator.geolocation) return no(new Error(L('이 브라우저는 위치 기능을 지원하지 않아요.', '这个浏览器不支持定位功能。')));
-      navigator.geolocation.getCurrentPosition(p => ok([p.coords.latitude, p.coords.longitude]),
-        e => no(new Error(e.code === 1 ? L('위치 사용을 허락해 주세요 (주소창 왼쪽 자물쇠 → 위치 → 허용)', '请允许使用位置（地址栏左侧的锁 → 位置 → 允许）')
-                                       : L('내 위치를 찾지 못했어요. 휴대폰의 위치(GPS)가 켜져 있는지 확인해 주세요', '无法定位，请确认手机的定位（GPS）已打开'))),
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+      let best = null, done = false, wid = null;
+      const stop = () => { done = true; clearTimeout(tm); clearTimeout(tm2); if (wid != null) navigator.geolocation.clearWatch(wid); };
+      const finish = () => {
+        if (done) return; stop();
+        if (!best) return no(new Error(L('내 위치를 찾지 못했어요. 휴대폰의 위치(GPS)가 켜져 있는지 확인해 주세요', '无法定位，请确认手机的定位（GPS）已打开')));
+        const xy = [best.lat, best.lng]; xy.acc = best.acc; ok(xy);
+      };
+      const tm = setTimeout(finish, 7000);          // 길어도 7초
+      const tm2 = setTimeout(() => { if (best && (best.acc <= 100 || best.acc > HERE_BAD_M)) finish(); }, 3500);   // 꽤 정확하거나, 아예 못 믿을 값이면 3.5초에 끝냄
+      wid = navigator.geolocation.watchPosition(p => {
+        if (done) return;
+        const acc = Number(p.coords.accuracy) > 0 ? p.coords.accuracy : 99999;
+        if (!best || acc < best.acc) best = { lat: p.coords.latitude, lng: p.coords.longitude, acc };
+        if (acc <= 40) finish();                    // 충분히 정확하면 바로
+      }, e => {
+        if (done) return;
+        if (best) return finish();
+        stop();
+        no(new Error(e.code === 1 ? L('위치 사용을 허락해 주세요 (주소창 왼쪽 자물쇠 → 위치 → 허용)', '请允许使用位置（地址栏左侧的锁 → 位置 → 允许）')
+                                  : L('내 위치를 찾지 못했어요. 휴대폰의 위치(GPS)가 켜져 있는지 확인해 주세요', '无法定位，请确认手机的定位（GPS）已打开')));
+      }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
     });
   }
+  function hereCheck(xy) {        // 기기가 밝힌 오차가 너무 크면 그 위치를 쓰지 않음
+    if (xy && xy.acc > HERE_BAD_M) throw new Error(L(`이 기기가 알려 준 위치가 정확하지 않아요 (오차 약 ${fmtM(xy.acc)}). 컴퓨터처럼 GPS가 없는 기기는 인터넷 연결 지점으로 대충 잡아서 실제와 몇 km 다를 수 있어요. 휴대폰에서 위치(GPS)를 켜고 다시 누르거나, 장소 이름을 직접 적어 주세요.`,
+      `这台设备给出的位置不准确（误差约 ${fmtM(xy.acc)}）。没有 GPS 的电脑只能按网络大致定位，可能与实际相差几公里。请在手机上打开定位（GPS）后再试，或直接输入地点名称。`));
+    return xy;
+  }
+  const hereWarn = xy => (xy && xy.acc > HERE_WARN_M) ? L(` 기기가 알려 준 위치의 오차가 약 ${fmtM(xy.acc)}라서 실제와 다를 수 있어요.`, ` 设备给出的位置误差约 ${fmtM(xy.acc)}，可能与实际不同。`) : '';
   async function setStartHere(xy) {
     hereStart = null; startXY = null; $('startHere').classList.remove('on');
     if (!xy) return null;
+    hereCheck(xy);
     const lm = await nearestLandmark(xy);
     if (!lm) throw new Error(L('가까운 출발 지점을 찾지 못했어요. 출발지를 직접 적어 주세요.', '找不到附近的出发点，请直接输入出发地。'));
     hereStart = { name: lm.name, xy: `${lm.lat.toFixed(6)},${lm.lng.toFixed(6)}` }; startXY = hereStart.xy;
     $('startInput').value = lm.name; $('startHere').classList.add('on');
-    showMsg(lm.d > 800 ? 'error' : 'loading', L(`📍 내 위치에서 가장 가까운 정류장 <b>${esc(lm.name)}</b>(약 ${fmtM(lm.d)})을 출발지로 잡았어요.` +
-      (lm.d > 800 ? ' 꽤 멀어서, 맞지 않으면 출발지를 직접 적어 주세요.' : '') + ' 내 위치는 서버로 보내지 않아요.',
-      `📍 已把离你最近的车站 <b>${esc(lm.name)}</b>（约 ${fmtM(lm.d)}）设为出发地。` + (lm.d > 800 ? '距离较远，如不合适请直接输入出发地。' : '') + '你的位置不会发送到服务器。'));
+    showMsg(lm.d > 800 ? 'error' : 'loading', L(`내 위치에서 가장 가까운 정류장 <b>${esc(lm.name)}</b>(약 ${fmtM(lm.d)})을 출발지로 잡았어요.` +
+      (lm.d > 800 ? ' 꽤 멀어서, 맞지 않으면 출발지를 직접 적어 주세요.' : '') + hereWarn(xy) + ' 내 위치는 서버로 보내지 않아요.',
+      `已把离你最近的车站 <b>${esc(lm.name)}</b>（约 ${fmtM(lm.d)}）设为出发地。` + (lm.d > 800 ? '距离较远，如不合适请直接输入出发地。' : '') + hereWarn(xy) + '你的位置不会发送到服务器。'));
     return lm;
   }
   $('startHere').onclick = async () => {
@@ -1822,7 +1848,7 @@
       if (!m && !NEAR_RE.test(q) && (KINDS.test(q) || ZH_KIND[q])) m = [q, '', '', ZH_KIND[q] || q];
       if (m && ZH_KIND[String(m[3]).replace(/^的/, '')]) m[3] = ZH_KIND[String(m[3]).replace(/^的/, '')];
       if (m) {          // '내 위치 주변 카페' → 휴대폰이 가장 가까운 정류장을 골라 그 근처에서 찾음 (GPS는 서버로 안 보냄)
-        const lm = await nearestLandmark(await getHere());
+        const lm = await nearestLandmark(hereCheck(await getHere()));
         if (!lm) throw new Error(L('가까운 기준 지점을 찾지 못했어요.', '找不到附近的参考点。'));
         Object.assign(params, { q: '', what: toKo(m[3] || '카페'), near: lm.name, near_xy: `${lm.lat},${lm.lng}` });
       } else if (!NEAR_RE.test(q) && hereStart) {
