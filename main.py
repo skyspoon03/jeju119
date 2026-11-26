@@ -4,6 +4,7 @@ import sys
 import re
 import requests
 import bus
+import road_engine     # [2026-11-26] 자체 길찾기 엔진 (실험용, /api/navigate 의 lab 값으로만 켜짐)
 import tourism_data      # [추가 2026-10-21] 제주관광빅데이터플랫폼 데이터 (동네별 관광 지표·밤 산책·무장애 장소)
 from requests.adapters import HTTPAdapter
 # [수정 2026-10-15 #40] 카카오·티맵 연결을 매번 새로 만들지 않고 다시 씀 (해외 서버에서 특히 빨라짐)
@@ -798,6 +799,8 @@ async def lifespan(app: FastAPI):
     init_spatial_databases()
     load_dem()
     bus.load(background=True)        # 버스 노선은 뒤에서 받음 (서버는 바로 켜짐)
+    # [2026-11-26] 자체 길찾기 엔진의 도로망을 뒤에서 읽음 (없거나 실패해도 서버는 그대로 켜짐)
+    threading.Thread(target=lambda: road_engine.ENGINE.load(light_tree, to_meters, LAT_TO_M, LON_TO_M), daemon=True).start()
     if _MCP_APP is not None:          # PlayMCP용 /mcp 를 같이 열었으면 MCP 세션 관리자도 함께 켬
         async with _MCP_SERVER.session_manager.run():
             print(f"📌 [MCP] {PUBLIC_BASE_URL or ''}/mcp 주소로 MCP(Streamable HTTP)를 열었어요")
@@ -2619,9 +2622,39 @@ def feedback_reasons():
     return {"reasons": FEEDBACK_REASONS}
 
 
+@app.get("/api/lab/route")
+def lab_route(start_xy: str = Query(...), end_xy: str = Query(...), beta: float = Query(2.0)):
+    """[2026-11-26] 실험용: 자체 길찾기 엔진만으로 계산한 길. 티맵·카카오를 부르지 않아 한도를 쓰지 않음.
+    beta = 어두움 벌점 (0 이면 가장 짧은 길, 클수록 어두운 구간을 더 돌아서 피함)"""
+    eng = road_engine.ENGINE
+    if not eng.ready:
+        return {"success": False, "code": "engine_not_ready", "error": eng.error}
+    s, e = _parse_xy(start_xy), _parse_xy(end_xy)
+    if not s or not e:
+        return {"success": False, "code": "bad_xy"}
+    if not (is_in_jeju(s[0], s[1]) and is_in_jeju(e[0], e[1])):
+        return {"success": False, "code": "out_of_jeju"}
+    if haversine_distance(s[0], s[1], e[0], e[1]) > 8000:
+        return {"success": False, "code": "too_far"}
+    beta = max(0.0, min(20.0, float(beta)))
+    r = eng.route(s[0], s[1], e[0], e[1], beta=beta)
+    if not r:
+        return {"success": False, "code": "no_route"}
+    darks = find_dark_sections(r["coords"])            # 기존 서비스와 같은 '어두운 구간' 판정 (200m 안 가로등 5개 미만)
+    lamps = get_unique_lamps_count(resample_polyline_at_intervals(r["coords"], 20.0))
+    return {"success": True, "beta": beta, "distance_m": r["distance_m"], "time_min": int(math.ceil(r["time_sec"] / 60.0)),
+            "dark_m": int(sum(d["end_m"] - d["start_m"] for d in darks)), "unlit_m": r["dark_m"], "steps_m": r["steps_m"],
+            "lamps_per_km": round(lamps / max(r["distance_m"] / 1000.0, 0.05), 1),
+            "dark_sections": [{"start_m": d["start_m"], "end_m": d["end_m"], "coords": [[round(c[0], 6), round(c[1], 6)] for c in d["coords"]]} for d in darks],
+            "coords": [[round(c[0], 6), round(c[1], 6)] for c in r["coords"]], "engine_ms": r["ms"], "snap_m": r["snap_m"],
+            "source": "도로망 © OpenStreetMap contributors (ODbL) · 가로등: 제주시·서귀포시 공공데이터"}
+
+
 @app.api_route("/api/status", methods=["GET", "HEAD"])
 def read_status(check: str = ""):
     out = {"status": "ok", "engine": "Jeju SAFE-119 Ready", "elevation": DEM is not None, "bus": bus.status().get("ready", False)}
+    if check == "engine":
+        out["engine"] = road_engine.ENGINE.status()       # [2026-11-26] 자체 길찾기 엔진(실험용)이 준비됐는지
     if check == "walk":
         # [2026-11-23] 걷는 길 예비(카카오맵 도보 경로)가 실제로 되는지 확인. 10분에 한 번만 진짜로 불러 봄 (무료 횟수를 아끼려고)
         import time as _t
@@ -3259,6 +3292,19 @@ def _evaluate(cands, theme):
                     "slope": route_slope(poly), "coast_pct": coast_share(poly)})
     return out
 
+LAB_BETAS_DEFAULT = (1.0, 3.0)
+
+def _lab_betas():
+    """실험용 어두움 벌점 목록 (요청의 beta 값 "1,3" → [1.0, 3.0], 없으면 기본값). 0~20 사이 4개까지"""
+    out = []
+    for x in str(getattr(_req_state, "lab_betas", None) or "").split(","):
+        try:
+            v = float(x)
+            if 0 <= v <= 20 and v not in out: out.append(v)
+        except ValueError:
+            pass
+    return out[:4] or list(LAB_BETAS_DEFAULT)
+
 def _cand(name, r, **extra):
     poly, dist, tsec, roads, steps = r
     return {"name": name, "poly": poly, "dist": dist, "time": tsec, "road_names": roads, "steps": steps, **extra}
@@ -3312,14 +3358,20 @@ def navigate(request: Request, start: str = Query(...), end: str = Query(None), 
              start_xy: str = Query(None), end_xy: str = Query(None),
              via_xy: str = Query(None), via_name: str = Query(None), stops: str = Query(None),
              loop_minutes: int = Query(None), variant: int = Query(0), avoid_roads: str = Query(None),
-             include_map: int = Query(0)):
+             include_map: int = Query(0), lab: str = Query(None), beta: str = Query(None)):
     # [수정 2026-10-15 #26] 카카오 검색 결과는 이 요청 안에서만 쓰고 끝나면 지움
     _new_kcache()
     _req_state.tmap_err = {}
+    # [2026-11-26] 실험용: lab=add 는 자체 길찾기 엔진의 길을 후보에 더하고, lab=only 는 (티맵 최단 + 엔진의 길)만 비교.
+    #  beta 는 어두움 벌점 "1,3" 처럼 쉼표로. 아무것도 안 주면 평소와 완전히 같음
+    _req_state.lab = lab if lab in ("add", "only") else None
+    _req_state.lab_betas = beta
     try:
         return _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_name, stops,
                               loop_minutes, variant, avoid_roads, include_map)
     finally:
+        _req_state.lab = None            # 같은 작업 스레드를 쓰는 다음 요청(버스·AI 도구 등)에 실험 설정이 남지 않게
+        _req_state.lab_betas = None
         _new_kcache()
 
 
@@ -4529,9 +4581,16 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                 if cp and all(haversine_distance(cp[0], cp[1], x[0], x[1]) > 300 for x in cps): cps.append(cp)
             for i, combo in enumerate([[c] for c in cps] + ([cps] if len(cps) == 2 else []), 1):
                 todo.append((f"해안경유{i}", 0, "_".join(f"{c[1]},{c[0]}" for c in combo)))
+        _lab = getattr(_req_state, "lab", None) if "안심" in themes else None
+        if _lab == "only": todo = []                      # 실험: 티맵 후보 없이 (티맵 최단 + 자체 엔진)만
         got = _parallel([(lambda t=t: _route(s_info, e_info, t[1], t[2])) for t in todo],
                         deadline=_budget_left(t0, keep=ROUTE_EVAL_RESERVE_S), fail=(None, 0, 0, [], []))
         raw += [_cand(t[0], r) for t, r in zip(todo, got)]
+        if _lab and road_engine.ENGINE.ready:             # [2026-11-26] 자체 길찾기 엔진이 계산한 길을 후보로
+            for b in _lab_betas():
+                er = road_engine.ENGINE.route(S[0], S[1], E[0], E[1], beta=b)
+                if er:
+                    raw.append(_cand(f"자체엔진(β={b:g})", (er["coords"], er["distance_m"], er["time_sec"], [], []), engine=er))
 
     _mark("후보 경로")
     # 후보 걸러내기 (Tmap 실패·거리 초과·중복)
@@ -4708,8 +4767,15 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                          "score": c["score"], "overlap": c.get("overlap"), "avoided": c["avoided_hit"],
                          "ascent": (c.get("slope") or {}).get("ascent_m"), "multi": c.get("multi_score"),
                          "status": "채택" if c is best else "후보"})
-    return _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, reason, notice, "route",
+    _res = _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, reason, notice, "route",
                          base if has_alt else None, has_alt, nearby, probe_source, probe_info, stops_info, include_map, cand_log)
+    if getattr(_req_state, "lab", None) and isinstance(_res, dict) and _res.get("success"):
+        # [2026-11-26] 실험용 요청에는 어떤 후보를 비교했고 무엇을 골랐는지 함께 줌 (점수는 모든 후보를 같은 기준으로 매긴 것)
+        _res["lab"] = {"mode": _req_state.lab, "engine_ready": road_engine.ENGINE.ready, "chosen": best.get("name"),
+                       "candidates": [{"name": c.get("name"), "distance_m": c["distance_m"], "score": c["score"], "lamps_per_km": c["lamps_per_km"],
+                                       "dark_m": (c.get("sub_scores") or {}).get("dark_m"), "is_shortest": bool(c.get("is_shortest")),
+                                       "allowed": any(c is a for a in allowed), "engine_ms": (c.get("engine") or {}).get("ms")} for c in evals]}
+    return _res
 
 
 def _stops_with_hours(stop_list):
