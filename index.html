@@ -407,6 +407,7 @@
 .sc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 4px; }
 #scoreBlock .sc-head h2 { font-size: 17px; margin: 0; }
 .sc-head small { font-size: 13px; color: #6B7684; }
+.sc-note { font-size: 12.5px; line-height: 1.5; color: #6B7684; margin: 0 0 4px; }
 .row, .rowd > summary { display: flex; align-items: center; gap: 14px; padding: 11px 0; }
 .rowd > summary { list-style: none; cursor: pointer; font-size: inherit; font-weight: inherit; color: inherit; margin: 0; }
 .rowd[open] > summary { margin-bottom: 0; }
@@ -478,7 +479,8 @@
   #mapWrap #psResult { flex: 0 0 100%; max-width: 380px; max-height: min(60vh, 520px); overflow-y: auto; background: var(--paper);
                        border-radius: 16px; box-shadow: var(--card); padding: 14px 16px; }
   #mapWrap #intro { left: 404px; top: 72px; max-height: calc(100% - 88px); width: min(460px, calc(100% - 420px)); box-shadow: var(--card); }
-  #placeCard { left: auto; right: 16px; bottom: 64px; width: min(360px, calc(100% - 420px)); }   /* 화면 가운데를 가리지 않게 오른쪽 아래 구석 ('내 위치 저장' 단추 위) */
+  #saveFab { bottom: 44px; }                       /* 지도 오른쪽 아래의 카카오 표시·축척 막대를 가리지 않게 */
+  #placeCard { left: auto; right: 16px; bottom: 96px; width: min(360px, calc(100% - 420px)); }   /* 화면 가운데를 가리지 않게 오른쪽 아래 구석 ('내 위치 저장' 단추 위) */
   #followBar { left: 404px; right: 16px; bottom: 16px; }
   #mapErr { padding-left: 430px; }
   #layerBox { right: 60px; }                       /* 오른쪽 끝의 확대·축소 단추와 겹치지 않게 */
@@ -669,6 +671,7 @@
 
       <div class="block" id="scoreBlock">
         <div class="sc-head"><h2><span data-zh="安全分数">안전 점수</span> <span class="num" id="scTotal"></span></h2><small data-zh="满分100分">100점 만점</small></div>
+        <p class="sc-note" data-zh="根据公开的路灯、安全设施数据计算的参考分数，不保证实际安全。">공공데이터(가로등·안전시설)로 계산한 참고 점수예요. 실제 안전을 보장하지 않아요.</p>
         <div class="row"><span class="ric lampic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A5D00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.4.3.6.8.6 1.2h6c0-.4.2-.9.6-1.2A6 6 0 0 0 12 3z"/></svg></span><span class="rtx"><b data-zh="路灯">가로등</b><small id="cLamp"></small></span><b class="rval num" id="scLampTxt"></b></div>
         <div class="row"><span class="ric"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#333D4B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5c0 4.6 2.9 8.3 7 10 4.1-1.7 7-5.4 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg></span><span class="rtx"><b data-zh="安全设施">안전시설</b><small id="cFac"></small></span><b class="rval num" id="scFacTxt"></b></div>
         <details class="rowd" id="darkBlock">

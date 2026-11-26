@@ -791,8 +791,26 @@ def init_spatial_databases():
     print("="*70 + "\n")
 
 
+def _quiet_access_log():
+    """[2026-11-27] 서버 접속 기록에서 주소의 물음표 뒤(사용자가 넣은 장소 이름·좌표)를 지움. 어떤 주소를 불렀는지와 결과 번호만 남음"""
+    import logging
+
+    class _NoQuery(logging.Filter):
+        def filter(self, record):
+            try:
+                a = record.args
+                if isinstance(a, tuple) and len(a) >= 3 and isinstance(a[2], str) and "?" in a[2]:
+                    record.args = a[:2] + (a[2].split("?", 1)[0] + "?…",) + a[3:]
+            except Exception:
+                pass
+            return True
+    lg = logging.getLogger("uvicorn.access")
+    if not any(type(f).__name__ == "_NoQuery" for f in lg.filters): lg.addFilter(_NoQuery())
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _quiet_access_log()
     if not KAKAO_API_KEY or not TMAP_API_KEY:
         print("\n❌ [보안 에러] API 키 환경 변수가 설정되지 않았습니다.")
         sys.exit(1)
@@ -825,6 +843,18 @@ ROUTE_RATE_PER_MIN = int(os.environ.get("ROUTE_RATE_PER_MIN", "60") or 60)
 RATE_PATHS = {"/api/navigate", "/api/bus", "/api/trip", "/api/search", "/api/suggest", "/api/places"}
 LAB_RATE_PER_MIN = int(os.environ.get("LAB_RATE_PER_MIN", "240") or 240)      # 자체 엔진만 쓰는 주소는 바깥 한도를 안 쓰므로 넉넉히 (밝기 조절 막대용)
 MAX_QUERY_BYTES = 8000
+# [2026-11-27] 보안 점검: 길찾기 말고도 바깥 서비스를 부르거나 숫자를 세는 주소가 제한 없이 열려 있었음
+API_RATE_PER_MIN = int(os.environ.get("API_RATE_PER_MIN", "240") or 240)     # 그 밖의 /api/ 주소 전체 (한 곳에서 1분에)
+TAP_RATE_PER_MIN = int(os.environ.get("TAP_RATE_PER_MIN", "60") or 60)       # 지도에서 가게 누르기 (누를 때마다 카카오 검색을 부름)
+MCP_RATE_PER_MIN = int(os.environ.get("MCP_RATE_PER_MIN", "240") or 240)     # AI 도구 주소 (/mcp). 카카오 등 여러 사람이 한 주소로 들어오므로 넉넉히
+API_MAX_BODY, MCP_MAX_BODY = 16 * 1024, 256 * 1024                           # 보내는 내용(몸통) 크기 한도
+RATE_FREE_PATHS = {"/api/status", "/api/bus/status"}                         # 서버가 살아 있는지 보는 주소는 세지 않음
+EMBED_OK_PATHS = {"/map", "/zh"}                                             # 숙소·가게 홈페이지에 넣을 수 있다고 안내한 화면 (다른 사이트 안에 넣기 허용)
+CSP_ALWAYS = "base-uri 'self'; object-src 'none'; form-action 'self'"
+# 아래는 '지켜보기만' 하는 규칙 (막지는 않고 브라우저 개발자 도구에 어긋난 것을 적어 줌). 카카오 지도가 쓰는 주소를 다 확인한 뒤에 막는 규칙으로 올릴 예정
+CSP_WATCH = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://dapi.kakao.com https://*.daumcdn.net https://cdn.jsdelivr.net; "
+             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; "
+             "img-src 'self' data: blob: https:; connect-src 'self' https://*.kakao.com https://*.daumcdn.net; worker-src 'self' blob:; frame-src 'none'")
 _RATE_HITS, _RATE_LOCK = {}, threading.Lock()
 # AI 도구(mcp_server.py)가 이 서버를 스스로 부를 때 붙이는 표시. 서버를 켤 때마다 새로 만들어 메모리에만 둠
 import secrets
@@ -886,14 +916,38 @@ class _Guard:
             if allowed and method not in allowed and method != "OPTIONS":      # 예전엔 '없는 주소(404)'라고 나왔음
                 return await self._json(send, 405, {"success": False, "error": f"이 주소는 {', '.join(sorted(allowed))} 방식으로만 부를 수 있어요."},
                                         [(b"allow", ", ".join(sorted(allowed)).encode())])
+        # [2026-11-27] 보내는 내용(몸통)이 너무 크면 받지 않음 (큰 덩어리를 계속 보내 서버 메모리를 채우는 것을 막음)
+        if method in ("POST", "PUT", "PATCH"):
+            body_max = MCP_MAX_BODY if path.startswith("/mcp") else API_MAX_BODY
+            cl = headers.get("content-length", "")
+            if cl.isdigit() and int(cl) > body_max:
+                return await self._json(send, 413, {"success": False, "error": "보낸 내용이 너무 커요."})
+            seen, inner_receive = [0], receive
+
+            async def receive():
+                m = await inner_receive()
+                if m.get("type") == "http.request":
+                    seen[0] += len(m.get("body", b""))
+                    if seen[0] > body_max: return {"type": "http.disconnect"}
+                return m
+        # 횟수 제한: 길찾기(기존) · 밝기 실험 · 지도 누르기 · 그 밖의 /api/ · AI 도구(/mcp). (광고 눌림은 그 주소 안에서 따로 더 엄하게 셈)
+        bucket = None
         if (path in RATE_PATHS or path == "/api/lab/route") and method == "GET":
+            lab = path == "/api/lab/route"
+            bucket = ("lab:" if lab else "", LAB_RATE_PER_MIN if lab else ROUTE_RATE_PER_MIN)
+        elif path == "/api/place_at":
+            bucket = ("tap:", TAP_RATE_PER_MIN)
+        elif path.startswith("/api/") and path not in RATE_FREE_PATHS and method != "OPTIONS":
+            bucket = ("api:", API_RATE_PER_MIN)
+        elif path.startswith("/mcp") and method == "POST":
+            bucket = ("mcp:", MCP_RATE_PER_MIN)
+        if bucket:
             client_host = (scope.get("client") or ("", 0))[0]
             forwarded = headers.get("cf-connecting-ip") or headers.get("true-client-ip") or headers.get("x-forwarded-for")
             internal = ((not forwarded and client_host in ("127.0.0.1", "::1", "localhost", "testclient"))
                         or secrets.compare_digest(headers.get("x-internal-token", ""), INTERNAL_TOKEN))
-            lab = path == "/api/lab/route"
-            lim = LAB_RATE_PER_MIN if lab else ROUTE_RATE_PER_MIN
-            if not internal and _rate_over(("lab:" if lab else "") + _client_ip(headers, client_host), limit=lim):
+            lim = bucket[1]
+            if not internal and _rate_over(bucket[0] + _client_ip(headers, client_host), limit=lim):
                 return await self._json(send, 429, {"success": False, "rate_limited": True,
                                                     "error": f"잠깐 사이에 너무 많이 요청했어요 (1분에 {lim}번까지). 1분쯤 뒤에 다시 해 주세요."},
                                         [(b"retry-after", b"60")])
@@ -903,9 +957,21 @@ class _Guard:
             if m.get("type") == "http.response.start":
                 hs = list(m.get("headers") or [])
                 have = {k.lower() for k, _ in hs}
-                for k, v in ((b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"strict-origin-when-cross-origin")):
+                for k, v in ((b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                             (b"permissions-policy", b"geolocation=(self), camera=(), microphone=(), payment=(), usb=()")):
                     if k not in have: hs.append((k, v))
                 if https and b"strict-transport-security" not in have: hs.append((b"strict-transport-security", b"max-age=31536000"))
+                # [2026-11-27] 보안 점검에서 빠져 있던 머리말들
+                ctype = next((v for k, v in hs if k.lower() == b"content-type"), b"")
+                if ctype.startswith(b"text/html"):
+                    embed_ok = path in EMBED_OK_PATHS
+                    if b"content-security-policy" not in have:        # 다른 사이트가 이 화면을 자기 화면 안에 몰래 끼워 넣는 것(클릭 가로채기)을 막음
+                        hs.append((b"content-security-policy", (CSP_ALWAYS + ("" if embed_ok else "; frame-ancestors 'self'")).encode()))
+                    if not embed_ok and b"x-frame-options" not in have: hs.append((b"x-frame-options", b"SAMEORIGIN"))
+                    if path not in ("/docs", "/redoc") and b"content-security-policy-report-only" not in have:
+                        hs.append((b"content-security-policy-report-only", CSP_WATCH.encode()))
+                elif path.startswith("/api/") and b"cache-control" not in have:
+                    hs.append((b"cache-control", b"no-store"))        # 길·장소 결과를 중간 서버나 브라우저가 붙잡아 두지 않게
                 m = dict(m); m["headers"] = hs
             await send(m)
         return await self.app(scope, receive, snd)
@@ -2999,6 +3065,17 @@ def robots():
                     headers={"Cache-Control": "public, max-age=86400"})
 
 
+@app.get("/.well-known/security.txt", include_in_schema=False)
+def security_txt():
+    """[2026-11-27] 보안 문제를 발견한 사람이 어디로 알리면 되는지 (보안 업계의 약속된 자리)"""
+    from datetime import timezone, timedelta
+    contact = os.environ.get("SUPPORT_EMAIL", "").strip()
+    exp = (datetime.now(timezone.utc) + timedelta(days=180)).strftime("%Y-%m-%dT00:00:00Z")
+    lines = ([f"Contact: mailto:{contact}"] if contact else [f"Contact: {(PUBLIC_BASE_URL or '').rstrip('/')}/about"]) + \
+            [f"Expires: {exp}", "Preferred-Languages: ko, en", f"Policy: {(PUBLIC_BASE_URL or '').rstrip('/')}/privacy"]
+    return Response("\n".join(lines) + "\n", media_type="text/plain; charset=utf-8", headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/api/feedback/reasons")
 def feedback_reasons():
     return {"reasons": FEEDBACK_REASONS}
@@ -3736,6 +3813,14 @@ def contour_bearing(lat, lng, radius_m):
     if math.hypot(gx, gy) < 1e-6: return None
     uphill = math.degrees(math.atan2(gx, gy)) % 360
     return (uphill + 90) % 360
+
+
+def _clean_name(text, n=80):
+    """[2026-11-27] 좌표와 함께 받은 장소 이름은 검색 없이 그대로 화면·AI 답에 실림 → 줄바꿈·보이지 않는 글자를 지우고 길이를 자름
+    (긴 지시문을 이름 자리에 넣어 AI가 따르게 하려는 시도를 줄임)"""
+    t = re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]+", " ", str(text or ""))
+    t = re.sub(r"\s+", " ", t).strip()
+    return t if len(t) <= n else t[:n].rstrip() + "…"
 
 
 def _short(text, n=40):
@@ -5053,6 +5138,8 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
 
     sxy, exy = (_parse_xy(start_xy) if start_xy else None), (_parse_xy(end_xy) if end_xy else None)
     start, end = str(start or "").strip(), (str(end).strip() if end is not None else None)
+    if sxy: start = _clean_name(start)
+    if exy and end is not None: end = _clean_name(end)
     if not start and not sxy:       # [2026-11-26] 출발지를 빈칸으로 보내면 엉뚱한 정류장이 출발지로 잡혔음
         return {"success": False, "error": "출발지를 적어 주세요. 장소 이름이나 도로명 주소를 알려 주세요."}
     if not start: start = "출발지"
@@ -6229,14 +6316,21 @@ if MCP_HTTP:
                 async def snd(m):
                     if m.get("type") == "http.response.start":
                         chunks.append(f"status={m.get('status')}")
-                    elif m.get("type") == "http.response.body" and len(chunks) < 3:
-                        chunks.append(m.get("body", b"")[:300].decode("utf-8", "replace"))
                     await send(m)
-                hdr = {k.decode(): v.decode() for k, v in scope.get("headers", []) if k.decode() in ("accept", "content-type", "mcp-protocol-version", "user-agent")}
+                hdr = {k.decode(): v.decode() for k, v in scope.get("headers", []) if k.decode() in ("mcp-protocol-version", "user-agent")}
                 try:
                     await self.inner(scope, recv, snd)
                 finally:
-                    print(f"🔎 [MCP] {scope.get('method')} {scope.get('path')} 헤더={hdr} 요청={body[:300].decode('utf-8', 'replace')} 응답={' | '.join(chunks)}", flush=True)
+                    # [2026-11-27] 예전엔 요청·응답 앞부분(사용자가 말한 장소 이름·좌표)이 서버 기록에 그대로 남았음 → 어떤 도구를 불렀는지만 적음
+                    what = ""
+                    try:
+                        j = json.loads(body.decode("utf-8", "replace") or "{}")
+                        if isinstance(j, dict):
+                            what = str(j.get("method") or "")[:40]
+                            if what == "tools/call": what += ":" + str((j.get("params") or {}).get("name") or "")[:40]
+                    except Exception:
+                        what = "?"
+                    print(f"🔎 [MCP] {scope.get('method')} {scope.get('path')} {what} {chunks[0] if chunks else ''} 헤더={hdr}", flush=True)
         app.add_middleware(lambda inner: _McpLog(inner))
 else:
     _MCP_SERVER = _MCP_APP = None

@@ -307,6 +307,7 @@
       '“游客多 / 较少”来自济州旅游大数据平台的街区月均游客数（移动通信数据），不是实时人流。',
       '“合作（广告）”是与本服务合作的店铺。合作不会影响路线的安全评分。',
       '地点和路线是每次即时查询的，本服务不保存您的位置和查询内容。',
+      '路线、时间、票价和安全信息根据公开数据计算，仅供参考，不保证实际安全。请以现场情况为准；紧急情况请拨打 112（警察）或 119（急救·消防）。',
     ].map(t => `<li>${t}</li>`).join('');
     $('fb').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', 'false'); b.disabled = false; }); $('fbDone').textContent = '';
     $('result').style.display = 'block';

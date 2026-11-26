@@ -1,9 +1,10 @@
-fastapi>=0.110
-uvicorn>=0.29
-requests>=2.31
-pandas>=2.1
-numpy>=1.26
-scipy>=1.11
+# [2026-11-27] 위쪽 한도를 둠: 어느 날 큰 판(메이저 버전)이 새로 나와 서버가 갑자기 달라지는 일을 막음. requests 는 보안 수정이 들어간 판부터
+fastapi>=0.110,<1
+uvicorn>=0.29,<1
+requests>=2.32.4,<3
+pandas>=2.1,<4
+numpy>=1.26,<3
+scipy>=1.11,<2
 mcp>=2.3,<3
 xlrd>=2.0
 openpyxl>=3.1
