@@ -9,6 +9,8 @@
   edge_u, edge_v       int32  잇는 두 점의 번호
   edge_len             float32  길이(m)
   edge_cls             uint8  도로 종류 번호 (meta 의 classes 순서)
+  edge_name            int32  도로 이름 번호 (names 배열의 순서, 0 = 이름 없음)
+  names                문자열 배열  도로 이름 (0번은 빈 문자열)
   geom_off             int32  [E+1]  edge i 의 굽은 모양 = geom_lat/lng[geom_off[i]:geom_off[i+1]] (양 끝점 포함)
   geom_lat, geom_lng   int32  도(°) × 1e7
 와 설명 파일 data/roads_jeju.meta.json.
@@ -103,6 +105,7 @@ def build(js):
         return i
 
     eu, ev, elen, ecls, goff, glat, glng = [], [], [], [], [0], [], []
+    ename, names, name_id = [], [""], {"": 0}
     virt = 0
     cls_count = Counter()
     for w in ways:
@@ -110,6 +113,10 @@ def build(js):
         hw = tags.get("highway", "")
         base = hw[:-5] if hw.endswith("_link") else hw
         cls = CLS_OF.get(base, CLS_OF["other"])
+        nm = str(tags.get("name") or tags.get("name:ko") or "").strip()
+        if nm not in name_id:
+            name_id[nm] = len(names); names.append(nm)
+        nmi = name_id[nm]
         pts = []                                     # (키, lat, lng) — 긴 직선은 SPLIT_M 마다 점을 끼워 넣음
         prev = None
         for n in w["nodes"]:
@@ -140,7 +147,7 @@ def build(js):
             a, b = pts[start], pts[i]
             u, v = node_of(a[0], a[1], a[2]), node_of(b[0], b[1], b[2])
             if u != v:
-                eu.append(u); ev.append(v); elen.append(acc); ecls.append(cls)
+                eu.append(u); ev.append(v); elen.append(acc); ecls.append(cls); ename.append(nmi)
                 for p in pts[start:i + 1]:
                     glat.append(p[1]); glng.append(p[2])
                 goff.append(len(glat))
@@ -151,12 +158,14 @@ def build(js):
         "node_lat": np.round(np.array(nlat) * E7).astype(np.int32), "node_lng": np.round(np.array(nlng) * E7).astype(np.int32),
         "edge_u": np.array(eu, dtype=np.int32), "edge_v": np.array(ev, dtype=np.int32),
         "edge_len": np.array(elen, dtype=np.float32), "edge_cls": np.array(ecls, dtype=np.uint8),
+        "edge_name": np.array(ename, dtype=np.int32), "names": np.array(names, dtype=str),
         "geom_off": np.array(goff, dtype=np.int32),
         "geom_lat": np.round(np.array(glat) * E7).astype(np.int32), "geom_lng": np.round(np.array(glng) * E7).astype(np.int32),
     }
     meta = {"nodes": len(nlat), "edges": len(eu), "geom_points": len(glat), "ways": len(ways),
             "total_km": round(float(sum(elen)) / 1000.0, 1), "max_edge_m": round(float(max(elen)), 1) if elen else 0,
             "classes": CLASSES, "class_edges": dict(cls_count), "split_m": SPLIT_M, "bbox": BBOX,
+            "named_roads": len(names) - 1, "named_edge_pct": round(sum(1 for x in ename if x) / max(len(ename), 1) * 100, 1),
             "osm_base": (js.get("osm3s") or {}).get("timestamp_osm_base"),
             "license": "© OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright)"}
     return arrays, meta

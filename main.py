@@ -3293,6 +3293,8 @@ def _evaluate(cands, theme):
     return out
 
 LAB_BETAS_DEFAULT = (1.0, 3.0)
+ENGINE_HYBRID = os.environ.get("ENGINE_HYBRID", "1") != "0"      # 밝은 길에 자체 엔진의 길을 후보로 넣을지 (기본 켬)
+ENGINE_NOTE = "이 길은 자체 길찾기 엔진이 도로망에서 직접 계산했어요 (도로망 © OpenStreetMap). 횡단보도·인도는 현장에서 확인해 주세요."
 
 def _lab_betas():
     """실험용 어두움 벌점 목록 (요청의 beta 값 "1,3" → [1.0, 3.0], 없으면 기본값). 0~20 사이 4개까지"""
@@ -3363,8 +3365,9 @@ def navigate(request: Request, start: str = Query(...), end: str = Query(None), 
     _new_kcache()
     _req_state.tmap_err = {}
     # [2026-11-26] 실험용: lab=add 는 자체 길찾기 엔진의 길을 후보에 더하고, lab=only 는 (티맵 최단 + 엔진의 길)만 비교.
-    #  beta 는 어두움 벌점 "1,3" 처럼 쉼표로. 아무것도 안 주면 평소와 완전히 같음
-    _req_state.lab = lab if lab in ("add", "only") else None
+    #  beta 는 어두움 벌점 "1,3" 처럼 쉼표로.
+    #  [2026-11-26 저녁] 40쌍 시험에서 '티맵 후보 + 엔진의 길을 함께 비교'가 가장 좋아 밝은 길의 기본 동작으로 켬 (ENGINE_HYBRID=0 이면 끔)
+    _req_state.lab = lab if lab in ("add", "only", "off") else None      # off = 엔진 없이(예전 방식) — 비교 실험용
     _req_state.lab_betas = beta
     try:
         return _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_name, stops,
@@ -4581,7 +4584,8 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                 if cp and all(haversine_distance(cp[0], cp[1], x[0], x[1]) > 300 for x in cps): cps.append(cp)
             for i, combo in enumerate([[c] for c in cps] + ([cps] if len(cps) == 2 else []), 1):
                 todo.append((f"해안경유{i}", 0, "_".join(f"{c[1]},{c[0]}" for c in combo)))
-        _lab = getattr(_req_state, "lab", None) if "안심" in themes else None
+        _lab = (getattr(_req_state, "lab", None) or ("add" if ENGINE_HYBRID else None)) if "안심" in themes else None
+        if _lab == "off": _lab = None
         if _lab == "only": todo = []                      # 실험: 티맵 후보 없이 (티맵 최단 + 자체 엔진)만
         got = _parallel([(lambda t=t: _route(s_info, e_info, t[1], t[2])) for t in todo],
                         deadline=_budget_left(t0, keep=ROUTE_EVAL_RESERVE_S), fail=(None, 0, 0, [], []))
@@ -4590,7 +4594,8 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
             for b in _lab_betas():
                 er = road_engine.ENGINE.route(S[0], S[1], E[0], E[1], beta=b)
                 if er:
-                    raw.append(_cand(f"자체엔진(β={b:g})", (er["coords"], er["distance_m"], er["time_sec"], [], []), engine=er))
+                    raw.append(_cand(f"자체엔진(β={b:g})", (er["coords"], er["distance_m"], er["time_sec"],
+                                                          filter_pure_road_names(er.get("roads") or []), er.get("steps") or []), engine=er))
 
     _mark("후보 경로")
     # 후보 걸러내기 (Tmap 실패·거리 초과·중복)
@@ -4767,8 +4772,12 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                          "score": c["score"], "overlap": c.get("overlap"), "avoided": c["avoided_hit"],
                          "ascent": (c.get("slope") or {}).get("ascent_m"), "multi": c.get("multi_score"),
                          "status": "채택" if c is best else "후보"})
+    if best.get("engine"):
+        notice = f"{notice} {ENGINE_NOTE}" if notice else ENGINE_NOTE
     _res = _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, reason, notice, "route",
                          base if has_alt else None, has_alt, nearby, probe_source, probe_info, stops_info, include_map, cand_log)
+    if isinstance(_res, dict) and _res.get("success"):
+        _res["route_engine"] = "own" if best.get("engine") else "tmap"       # 이 길을 누가 계산했는지
     if getattr(_req_state, "lab", None) and isinstance(_res, dict) and _res.get("success"):
         # [2026-11-26] 실험용 요청에는 어떤 후보를 비교했고 무엇을 골랐는지 함께 줌 (점수는 모든 후보를 같은 기준으로 매긴 것)
         _res["lab"] = {"mode": _req_state.lab, "engine_ready": road_engine.ENGINE.ready, "chosen": best.get("name"),

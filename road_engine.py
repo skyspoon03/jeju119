@@ -56,6 +56,9 @@ class RoadEngine:
             eu, ev = z["edge_u"].astype(np.int64), z["edge_v"].astype(np.int64)
             elen = z["edge_len"].astype(np.float64)
             self.cls = z["edge_cls"]
+            # 도로 이름 (없는 옛 자료여도 동작: 이름 없이 길만 돌려줌)
+            self.ename = z["edge_name"] if "edge_name" in z.files else None
+            self.names = [str(x) for x in z["names"]] if "names" in z.files else [""]
             self.goff = z["geom_off"].astype(np.int64)
             self.glat = z["geom_lat"].astype(np.float64) / 1e7
             self.glng = z["geom_lng"].astype(np.float64) / 1e7
@@ -147,6 +150,7 @@ class RoadEngine:
             nodes.append(p)
         nodes.reverse()
         coords, total, dark_m, steps_m = [[float(s_lat), float(s_lng)]], 0.0, 0.0, 0.0
+        runs = []                                        # 같은 이름의 길을 이어서 걷는 덩어리: [이름, 길이 m, 시작 위도, 시작 경도]
         for a, b in zip(nodes, nodes[1:]):
             lo, hi = self.indptr[a], self.indptr[a + 1]
             j = lo + int(np.nonzero(self.indices[lo:hi] == b)[0][0])
@@ -160,10 +164,24 @@ class RoadEngine:
             coords.extend(pts if coords[-1] != pts[0] else pts[1:])
             total += float(self.elen[eid]); dark_m += float(self.elen[eid] * self.dark_frac[eid])
             if self.steps[eid]: steps_m += float(self.elen[eid])
+            nm = self.names[int(self.ename[eid])] if self.ename is not None else ""
+            if runs and runs[-1][0] == nm: runs[-1][1] += float(self.elen[eid])
+            else: runs.append([nm, float(self.elen[eid]), float(pts[0][0]), float(pts[0][1])])
         coords.append([float(e_lat), float(e_lng)])
         total_all = total + ds + de                      # 출발·도착에서 길까지의 직선 거리 포함
+        # 이름 없는 짧은 덩어리(40m 미만)는 앞 덩어리에 붙여서 안내가 잘게 쪼개지지 않게 함
+        merged = []
+        for r in runs:
+            if merged and (r[0] == merged[-1][0] or (not r[0] and r[1] < 40)): merged[-1][1] += r[1]
+            else: merged.append(list(r))
+        roads = []
+        for r in merged:
+            if r[0] and r[0] not in roads: roads.append(r[0])
+        steps = [{"text": (f"{r[0]} 따라 {int(round(r[1] / 10.0)) * 10}m 이동" if r[0] else f"길 따라 {int(round(r[1] / 10.0)) * 10}m 이동"),
+                  "lat": r[2], "lng": r[3]} for r in merged if r[1] >= 10]
         return {"coords": coords, "distance_m": int(round(total_all)), "time_sec": int(round(total_all / WALK_MPS)),
                 "dark_m": int(round(dark_m)), "steps_m": int(round(steps_m)), "cost": float(dist[e]), "beta": float(beta),
+                "roads": roads, "steps": steps,
                 "snap_m": [int(round(ds)), int(round(de))], "nodes": len(nodes), "ms": int((time.time() - t0) * 1000)}
 
     def status(self):
