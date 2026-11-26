@@ -230,6 +230,7 @@ def register(app, M):
                     items = []
                     for it in (tourism_data.spot_list("night_walk").get("items") or []) + (tourism_data.spot_list("barrier_free").get("items") or []):
                         if "야간 관광지" in str(it.get("kind") or ""): continue          # 밤에만 여는 곳은 낮 코스에 넣지 않음
+                        if "야시장" in str(it.get("name") or "") and 5 <= _kst_now().hour < 17: continue      # 야시장은 저녁에만
                         if not any(x["name"] == it["name"] for x in items): items.append(it)
                     found = M._parallel([(lambda it=it: M._spot_xy(it["query"])) for it in items])
                     home_isl = M._island_of(lat, lng)[0]
