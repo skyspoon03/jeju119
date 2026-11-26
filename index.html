@@ -481,6 +481,8 @@
   #placeCard { left: 404px; bottom: 16px; width: min(380px, calc(100% - 420px)); }
   #followBar { left: 404px; right: 16px; bottom: 16px; }
   #mapErr { padding-left: 430px; }
+  #layerBox { right: 60px; }                       /* 오른쪽 끝의 확대·축소 단추와 겹치지 않게 */
+  #mapWrap > #placeSearch { right: 240px; }
 }
 
 /* ── 좁은 화면(휴대폰): 지도 아래 회색 바탕에 흰 묶음 ── */
@@ -1299,10 +1301,10 @@
     });
     if (why !== 'ok') { mapError(why); return false; }
     map = new kakao.maps.Map($('map'), { center: ll(33.4996, 126.5312), level: 6 });
-    map.addControl(new kakao.maps.ZoomControl(), kakao.maps.ControlPosition.RIGHT);
+    map.addControl(new kakao.maps.ZoomControl(), WIDE() ? kakao.maps.ControlPosition.RIGHT : kakao.maps.ControlPosition.LEFT);   // 넓은 화면은 왼쪽에 패널이 떠 있어서 오른쪽, 휴대폰은 예전처럼 왼쪽
     // [2026-11-27] 새 화면: 넓은 화면에서는 패널이 지도 왼쪽 위에 떠 있어서, 길·장소를 화면에 맞출 때 그만큼 비켜서 맞춤
     const _setBounds = map.setBounds.bind(map);
-    map.setBounds = (b, t = 32, r = 32, bt = 32, l = 32) => WIDE() ? _setBounds(b, t + 56, r, bt, l + 388) : _setBounds(b, t, r, bt, l);
+    map.setBounds = (b, t = 32, r = 32, bt = 32, l = 32) => WIDE() ? _setBounds(b, t + 56, r + 40, bt, l + 388) : _setBounds(b, t + 26, r, bt, l);   // 위쪽 여유: 핀 머리가 잘리지 않게
     try { if (WIDE()) map.setCopyrightPosition(kakao.maps.CopyrightPosition.BOTTOMRIGHT, true); } catch (e) {}
     popup = new kakao.maps.CustomOverlay({ yAnchor: 1, zIndex: 3000, clickable: true });
     const box = $('layerChecks');
