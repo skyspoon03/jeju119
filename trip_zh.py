@@ -259,7 +259,7 @@ def register(app, M):
                 kinds = p.get("kinds") or []
                 k = "cafe" if "카페" in kinds else ("food" if "음식점" in kinds else None)
                 if not k: continue
-                partners[k].append({"kind": k, "partner": True, "name": p["name"], "lat": float(p["lat"]), "lng": float(p["lng"]), "d0": d,
+                partners[k].append({"kind": k, "partner": True, "pid": p.get("id"), "name": p["name"], "lat": float(p["lat"]), "lng": float(p["lng"]), "d0": d,
                                     "address": p.get("address"), "intro_zh": p.get("intro_zh") or None, "offer_zh": p.get("offer_zh") or None,
                                     "phone": p.get("phone") or None, "url": p.get("url") or None,
                                     "menu_zh": bool(p.get("menu_zh")), "halal": bool(p.get("halal")),
@@ -339,7 +339,9 @@ def register(app, M):
                                   "fare": (list(fare) if fare else None)}
                 legs.append(leg)
 
-            keep = ("kind", "name", "name_zh", "lat", "lng", "partner", "address", "intro_zh", "offer_zh", "phone", "url", "menu_zh", "halal",
+            for c in order:      # [2026-11-26] 제휴 가게가 코스에 들어갔으면 '보임' 1번 (가게 번호만 셈)
+                if c.get("partner") and c.get("pid"): M._ad_count(c["pid"], "shown")
+            keep = ("kind", "name", "name_zh", "lat", "lng", "partner", "pid", "address", "intro_zh", "offer_zh", "phone", "url", "menu_zh", "halal",
                     "count", "kinds", "examples", "landmark", "category", "night_view", "crowd", "meal")
             stops = [{k: c[k] for k in keep if c.get(k) not in (None, "", [])} for c in order]
             total_m = sum(l["dist_m"] for l in legs)

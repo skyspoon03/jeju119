@@ -1,0 +1,58 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>안심제주 소개·이용 안내</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css"><style>:root{--ink:#23292E;--sub:#5B646B;--line:#E3E6E4;--sea:#0E6E7E;--lamp:#EE7A1A;--bg:#F6F7F5;--paper:#fff}
+@media (prefers-color-scheme:dark){:root{--ink:#E8ECEE;--sub:#A5AEB4;--line:#33393E;--bg:#171B1E;--paper:#20262A}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 Pretendard,-apple-system,"Malgun Gothic",sans-serif}
+main{max-width:720px;margin:0 auto;padding:40px 20px 64px}h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:32px 0 8px}
+p,li{color:var(--ink)}.sub{color:var(--sub);font-size:14px}a{color:var(--sea)}ul{padding-left:20px}
+.en{margin-top:40px;padding-top:20px;border-top:1px solid var(--line);color:var(--sub);font-size:14px}
+nav.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:-16px 0 16px;overflow-x:auto}nav.tabs a{padding:10px 14px;text-decoration:none;color:var(--sub);font-weight:600;font-size:15px;border-bottom:2px solid transparent;white-space:nowrap}nav.tabs a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--lamp)}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:12px 0}
+.ad{border:2px dashed var(--lamp)}.tag{display:inline-block;background:var(--lamp);color:#fff;font-size:12px;font-weight:800;border-radius:6px;padding:1px 7px;margin-right:6px}
+.cta{display:inline-block;margin-top:8px;background:var(--sea);color:#fff;text-decoration:none;font-weight:700;border-radius:999px;padding:10px 18px}</style></head>
+<body><main>
+<nav class="tabs" aria-label="안내 페이지">
+<a href="/map">지도</a><a href="/guide">사용 안내</a><a href="/analysis">데이터 분석</a><a href="/sources">데이터 출처</a><a href="/privacy">개인정보</a><a href="/ads">광고 문의</a><a href="/about" aria-current="page">소개·이용 안내</a>
+</nav>
+
+<h1>안심제주 소개·이용 안내</h1>
+<p class="sub">시행일 2026년 11월 26일 · 시범 서비스(베타)</p>
+
+<h2>무엇을 하는 서비스인가요</h2>
+<p>제주에서 걸을 때, 가로등·안전시설 공공데이터로 길을 하나하나 따져 보고 더 밝은 길을 골라 주는 걷기 지도예요.
+한 바퀴 산책 코스, 러닝 코스, 버스 + 걷기 안내, 중국어 하루 코스(<a href="/zh">安心济州</a>)도 함께 제공해요.
+카카오 PlayMCP·Claude 같은 AI에 연결해 말로 물어볼 수도 있어요. 자세한 기능은 <a href="/guide">사용 안내</a>에 있어요.</p>
+
+<h2>누가 운영하나요</h2>
+<p>안심제주 팀이 운영하는 시범 서비스예요. 문의·제안·오류 신고는 아래 주소로 보내 주세요.</p>
+<p><b>{{CONTACT}}</b></p>
+
+<h2>이용 안내</h2>
+<ul>
+<li><b>무료</b>이고, 회원가입·로그인이 없어요.</li>
+<li><b>안전 점수는 참고 정보</b>예요. 공공데이터에 등록된 가로등·안전시설로 계산한 값이고, 실제 안전을 보장하지 않아요. 가게 불빛처럼 자료에 없는 조명은 점수에 들어가지 않아요.</li>
+<li>길은 티맵·카카오맵과 자체 길찾기 엔진(오픈스트리트맵 도로망)으로 계산해요. <b>공사·통제·횡단보도 위치는 현장과 다를 수 있으니</b> 실제 길 사정을 먼저 따라 주세요.</li>
+<li>버스 시간·요금, 영업시간은 자료를 받은 날 기준이에요. 가기 전에 한 번 더 확인해 주세요.</li>
+<li>시범 서비스라 예고 없이 느려지거나 멈추거나 기능이 바뀔 수 있어요. 무료 서버를 써서 한동안 쓰지 않으면 첫 응답이 늦어요.</li>
+<li>서버를 지키기 위해 한 곳에서 보내는 길찾기 요청을 <b>1분에 60번</b>까지만 받아요. 자동으로 대량 요청을 보내려면 먼저 문의해 주세요.</li>
+<li>쓰는 자료와 이용 조건은 <a href="/sources">데이터 출처</a>, 받는 정보는 <a href="/privacy">개인정보 처리방침</a>, 광고 원칙은 <a href="/ads">광고 문의</a>에 있어요.</li>
+</ul>
+
+<h2>제휴·도입 문의 (숙소·여행사·기관)</h2>
+<ul>
+<li><b>숙소·가게</b>: “우리 숙소에서 출발하는 밝은 길·산책 코스” 링크를 만들어 손님에게 드릴 수 있어요 (링크를 QR로 만들어 객실에 붙이거나, 홈페이지에 지도를 넣을 수 있어요). 중국어 하루 코스도 숙소 이름을 넣은 링크로 바로 열려요.</li>
+<li><b>여행사·플랫폼</b>: 길찾기 결과를 받아 쓸 수 있는 주소(API)가 있어요. 설명서: <a href="/docs">/docs</a>. 대량으로 쓰려면 문의해 주세요.</li>
+<li><b>기관</b>: 동네별 관광객 수와 가로등 수를 비교한 <a href="/analysis">데이터 분석</a>을 공개하고 있어요.</li>
+<li><b>광고</b>: <a href="/ads">광고 문의</a>를 봐 주세요. 광고는 언제나 ‘광고’ 표시를 붙이고, 안전 점수와 길 추천에는 섞지 않아요.</li>
+</ul>
+
+<h2>지금 안 되는 것</h2>
+<ul>
+<li>제주도 밖의 길은 안내하지 않아요.</li>
+<li>화면은 한국어·중국어예요. 장소 이름과 길 종류는 영어로 적어도 일부 알아들어요 (예: Jeju Airport, safe route).</li>
+<li>휠체어·유모차용 길 정보는 자료가 없어서 아직 안내하지 못해요.</li>
+</ul>
+
+<div class="en">About. Anxin Jeju (안심제주) is a beta walking-route service for Jeju, Korea. It scores routes with public street-light and safety-facility data.
+Safety scores are reference information only and do not guarantee safety. Free, no sign-up. Contact: {{CONTACT}}</div>
+</main></body></html>

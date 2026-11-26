@@ -1056,7 +1056,10 @@ def _fetch_kakao_walk(s_lat, s_lng, e_lat, e_lng, search_option=0, pass_list="")
             _kakao_walk_mark("OK인데 길 좌표가 없음")
             return None
         _kakao_walk_mark("OK")
-        return poly, int(props.get("totalDistance") or 0), int(props.get("totalTime") or 0), filter_pure_road_names(names), steps
+        # [2026-11-26] 카카오는 걷는 시간을 티맵보다 길게 잡아서(분당 약 61m), 카카오로 계산한 날은 '40분 산책'이 51분으로 나왔음
+        #  → 같은 거리면 같은 시간이 나오도록 우리 기준 빠르기(분당 70m)로 계산
+        _dist = int(props.get("totalDistance") or 0)
+        return poly, _dist, int(round(_dist / WALK_SPEED_M_PER_MIN * 60.0)), filter_pure_road_names(names), steps
     except Exception as e:
         print(f"⚠️ [걷는 길 예비] 카카오 도보 경로를 받지 못했어요 ({type(e).__name__})")
         _kakao_walk_mark(f"오류 {type(e).__name__}")
@@ -1466,6 +1469,62 @@ def _load_partners():
         print(f"ℹ️ [제휴] partners.json 을 읽지 못했어요: {e}")
         return []
 
+# ---------------------------------------------------------------------------
+# [2026-11-26] 광고가 몇 번 보였고 몇 번 눌렸는지 세기 — 광고주에게 알려 줄 숫자가 없었음.
+#  세는 것: 날짜 · 가게 번호 · 보인 횟수 · 눌린 횟수. 누가 봤는지(IP·위치·검색어)는 적지 않음.
+#  저장: Supabase 에 ad_stats 표가 있으면 거기에 1분에 한 번 모아서 적고, 없으면 서버 메모리에만 (서버가 다시 켜지면 0부터)
+# ---------------------------------------------------------------------------
+AD_STATS_TABLE = os.environ.get("AD_STATS_TABLE", "ad_stats")
+ADS_STATS_KEY = os.environ.get("ADS_STATS_KEY", "").strip()       # 넣어 두면 /api/ads/stats 를 볼 때 ?key= 가 맞아야 함
+_AD_MEM, _AD_PENDING, _AD_STATE = {}, {}, {"flush_at": 0.0, "db_off_until": 0.0, "since": None}
+_AD_LOCK = threading.Lock()
+
+
+def _kst_day():
+    from datetime import timezone, timedelta
+    return datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d")
+
+
+def _ad_db_headers():
+    hd = {"apikey": SUPABASE_KEY, "Content-Type": "application/json", "Prefer": "return=minimal"}
+    if not SUPABASE_KEY.startswith("sb_"): hd["Authorization"] = f"Bearer {SUPABASE_KEY}"
+    return hd
+
+
+def _ad_flush():
+    import time as _t
+    with _AD_LOCK:
+        rows = [{"day": d, "partner_id": pid, "shown": v[0], "clicked": v[1]} for (d, pid), v in _AD_PENDING.items() if v[0] or v[1]]
+        _AD_PENDING.clear()
+    if not rows: return
+    try:
+        r = _HTTP.post(f"{SUPABASE_URL}/rest/v1/{AD_STATS_TABLE}", json=rows, timeout=4, headers=_ad_db_headers())
+        if r.status_code in (200, 201, 204): return
+        print(f"ℹ️ [광고 숫자] 저장소 응답 {r.status_code} (ad_stats 표가 없으면 메모리에만 셈) {str(getattr(r, 'text', ''))[:120]}")
+    except Exception as e:
+        print(f"ℹ️ [광고 숫자] 저장소에 못 적었어요 ({type(e).__name__})")
+    with _AD_LOCK:                                   # 못 적은 것은 다시 대기 줄에 (1시간 동안은 다시 시도하지 않음)
+        for row in rows:
+            v = _AD_PENDING.setdefault((row["day"], row["partner_id"]), [0, 0]); v[0] += row["shown"]; v[1] += row["clicked"]
+        _AD_STATE["db_off_until"] = _t.time() + 3600
+
+
+def _ad_count(pid, field):
+    """field = 'shown'(보임) 또는 'clicked'(눌림)"""
+    import time as _t
+    if not pid: return
+    i = 0 if field == "shown" else 1
+    key = (_kst_day(), str(pid)[:40])
+    now = _t.time()
+    with _AD_LOCK:
+        if _AD_STATE["since"] is None: _AD_STATE["since"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        _AD_MEM.setdefault(key, [0, 0])[i] += 1
+        _AD_PENDING.setdefault(key, [0, 0])[i] += 1
+        due = bool(SUPABASE_URL and SUPABASE_KEY) and now - _AD_STATE["flush_at"] > 60 and now > _AD_STATE["db_off_until"]
+        if due: _AD_STATE["flush_at"] = now
+    if due: threading.Thread(target=_ad_flush, daemon=True).start()
+
+
 def _partner_for(center, kind_ko, radius_m):
     """찾은 기준 위치 근처(반경 안)에 있고 종류가 맞는 제휴 가게 1곳 (가까운 순)"""
     best = None
@@ -1659,7 +1718,9 @@ def place_search(request: Request, q: str = Query(""), near: str = Query(None), 
     out.sort(key=lambda x: x["dist_m"])
     kind_ko = SEARCH_KIND_KO.get(key, key)
     ad = _partner_for(center, kind_ko, R)
-    if ad: out = [o for o in out if o["name"] != ad["name"]]      # 같은 가게가 아래 목록에 또 나오지 않게
+    if ad:
+        out = [o for o in out if o["name"] != ad["name"]]      # 같은 가게가 아래 목록에 또 나오지 않게
+        _ad_count(ad.get("id"), "shown")
     return {"success": True, "ad": ad, "ad_slot": kind_ko in ("카페", "음식점", "편의점", "약국", "숙소", "관광지", "마트") if kind_ko else False,
             "query": {"q": q, "near": center["name"], "what": SEARCH_KIND_KO.get(key, key) or what, "what_zh": key if key in SEARCH_KIND_KO else None, "radius_m": R},
             "center": {"name": center["name"], "lat": center["lat"], "lng": center["lng"]},
@@ -1744,7 +1805,16 @@ def en_place_alias(q):
 # [2026-11-05] 사전에 없는 중국어 장소 이름: 한자를 한국어 소리로 읽어 봄 (西門公設市場 → 서문공설시장, 龍頭巖 → 용두암)
 #  - 제주 지명·시장·해변 이름은 대부분 한자어라 잘 맞음. 번체(대만·홍콩)·간체 모두 받음
 #  - 중국어로 뜻이 다른 낱말(机场=공항, 旅游区=관광단지 …)은 먼저 한국어 말로 바꿈
-ZH_WORD_KO = [("国际机场", "국제공항"), ("机场", "공항"), ("旅游度假区", "관광단지"), ("旅游区", "관광단지"), ("度假区", "관광단지"),
+ZH_WORD_KO = [
+              # [2026-11-26] 호텔 이름: 한자 소리로 읽으면 틀림 (城市酒店 → '성시 호텔', 神话世界 → '신화세계'). 중국어 페이지는 숙소 이름부터 넣는데 못 찾았음
+              ("乐天城市酒店", "롯데시티호텔"), ("城市酒店", "시티호텔"), ("神话世界", "신화월드"), ("梦想塔", "드림타워"),
+              ("新罗舒泰", "신라스테이"), ("君悦", "그랜드 하얏트"), ("凯悦", "하얏트"), ("华美达广场", "라마다프라자"), ("华美达", "라마다"),
+              ("万豪", "메리어트"), ("希尔顿", "힐튼"), ("假日酒店", "홀리데이인"), ("宜必思", "이비스"), ("贝斯特韦斯特", "베스트웨스턴"),
+              ("最佳西方", "베스트웨스턴"), ("海比奇", "해비치"), ("凤凰岛", "휘닉스 아일랜드"), ("百乐达斯", "파르나스"),
+              ("东方酒店", "오리엔탈호텔"), ("太平洋酒店", "퍼시픽호텔"), ("皇家酒店", "로얄호텔"), ("海洋套房", "오션스위츠"),
+              ("度假酒店", "리조트"), ("度假村", "리조트"), ("大酒店", "호텔"), ("大饭店", "호텔"), ("饭店", "호텔"), ("宾馆", "호텔"), ("旅馆", "호텔"),
+              ("民宿", "게스트하우스"),
+              ("国际机场", "국제공항"), ("机场", "공항"), ("旅游度假区", "관광단지"), ("旅游区", "관광단지"), ("度假区", "관광단지"),
               ("汉拿山", "한라산"), ("偶来", "올레"), ("客运站", "터미널"), ("巴士站", "정류장"), ("公交站", "정류장"), ("酒店", "호텔"),
               ("星巴克", "스타벅스"), ("乐天", "롯데"), ("便利店", "편의점"), ("免税店", "면세점"), ("博物馆", "박물관"), ("美术馆", "미술관"),
               ("海水浴场", "해수욕장"), ("海边", "해변"), ("海滩", "해변"),
@@ -1906,6 +1976,18 @@ THEME_DISPLAY = {
 THEME_ALIASES = {
     "빠른길": "빠른길", "최단": "빠른길", "최단경로": "빠른길",
     "밝은길": "안심", "안심": "안심", "안전": "안심", "안심길": "안심",
+    # [2026-11-26] '안전한 길로 가고 싶어'를 못 알아들었음 (앱의 핵심 낱말인데 '안전', '밝은길'만 됐음)
+    "안전한": "안심", "안전한길": "안심", "밝은": "안심", "환한": "안심", "환한길": "안심", "안심되는": "안심", "무섭지않은": "안심",
+    "덜무서운": "안심", "가로등많은": "안심", "가로등": "안심", "밤길": "안심", "야간": "안심",
+    # 영어·중국어로 적은 길 종류 (띄어쓰기 없이, 소문자로 비교)
+    "safe": "안심", "safest": "안심", "safety": "안심", "bright": "안심", "brightest": "안심", "welllit": "안심", "lit": "안심",
+    "安全": "안심", "明亮": "안심", "亮": "안심",
+    "fast": "빠른길", "fastest": "빠른길", "quick": "빠른길", "quickest": "빠른길", "short": "빠른길", "shortest": "빠른길", "最快": "빠른길", "最短": "빠른길",
+    "flat": "평지", "easy": "평지", "平坦": "평지", "hill": "언덕", "hilly": "언덕", "uphill": "언덕",
+    "cafe": "카페", "cafes": "카페", "coffee": "카페", "咖啡": "카페", "咖啡店": "카페",
+    "food": "음식점", "restaurant": "음식점", "restaurants": "음식점", "美食": "음식점", "餐厅": "음식점",
+    "sea": "바닷가", "seaside": "바닷가", "coast": "바닷가", "coastal": "바닷가", "beach": "바닷가", "ocean": "바닷가", "海边": "바닷가",
+    "new": "새로운길", "different": "새로운길", "sightseeing": "관광지", "tourist": "관광지", "景点": "관광지", "shopping": "옷가게",
     "옷가게": "옷가게", "옷": "옷가게", "의류": "옷가게", "쇼핑": "옷가게",
     "음식점": "음식점", "식당": "음식점", "맛집": "음식점",
     "카페": "카페",
@@ -1924,6 +2006,10 @@ def normalize_theme(purpose):
     p = _strip_theme_words(purpose)
     if p in THEME_ALIASES: return THEME_ALIASES[p]
     if p.endswith('길') and p[:-1] in THEME_ALIASES: return THEME_ALIASES[p[:-1]]
+    # [2026-11-26] 영어·중국어: 'Bright route', 'safe way', '安全的路' → 뒤에 붙은 '길'이라는 말을 떼고 소문자로
+    q = re.sub(r"(routes?|paths?|ways?|roads?|streets?|walks?|的路线|路线|的路|之路|路)$", "", p.lower())
+    q = re.sub(r"^(the|a)", "", q) if q not in THEME_ALIASES else q
+    if q and q in THEME_ALIASES: return THEME_ALIASES[q]
     return None
 
 def theme_choices_text():
@@ -2725,6 +2811,63 @@ def page_sources():
 def page_ads():
     return _static_page("ads.html")
 
+
+@app.get("/about")
+def page_about():
+    return _static_page("about.html")
+
+
+@app.post("/api/ad/click")
+async def ad_click(request: Request):
+    """광고 칸의 버튼(길 찾기·가게 정보)을 눌렀을 때 화면이 알려 줌. 가게 번호만 받음"""
+    ip = _client_ip(request.headers, request.client.host if request.client else "")
+    if _rate_over("ad:" + ip, limit=30):
+        return JSONResponse({"success": False, "error": "너무 많이 보냈어요."}, status_code=429)
+    try:
+        raw = await request.body()
+        pid = str((json.loads(raw.decode("utf-8")) if len(raw) <= 300 else {}).get("id") or "")
+    except Exception:
+        pid = ""
+    if not pid or pid not in {str(p.get("id")) for p in _load_partners()}:
+        return JSONResponse({"success": False, "error": "모르는 가게예요."}, status_code=400)
+    _ad_count(pid, "clicked")
+    return {"success": True}
+
+
+@app.get("/api/ads/stats")
+def ads_stats(days: int = Query(30), key: str = Query(None)):
+    """광고가 며칠 동안 몇 번 보이고 눌렸는지 (가게별·날짜별 숫자만)"""
+    if ADS_STATS_KEY and not secrets.compare_digest(str(key or ""), ADS_STATS_KEY):
+        return JSONResponse({"success": False, "error": "열쇠(key)가 맞지 않아요."}, status_code=403)
+    days = int(max(1, min(365, days or 30)))
+    from datetime import timezone, timedelta
+    since = (datetime.now(timezone(timedelta(hours=9))) - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    rows, stored = None, "memory"
+    if SUPABASE_URL and SUPABASE_KEY:
+        try:
+            r = _HTTP.get(f"{SUPABASE_URL}/rest/v1/{AD_STATS_TABLE}", timeout=4, headers=_ad_db_headers(),
+                          params={"select": "day,partner_id,shown,clicked", "day": f"gte.{since}", "limit": "20000"})
+            js = r.json() if r.status_code == 200 else None
+            if isinstance(js, list): rows, stored = js, "db"
+        except Exception:
+            rows = None
+    with _AD_LOCK:
+        mem = [{"day": d, "partner_id": pid, "shown": v[0], "clicked": v[1]} for (d, pid), v in (_AD_PENDING if rows is not None else _AD_MEM).items()]
+        mem_since = _AD_STATE["since"]
+    names = {str(p.get("id")): p.get("name") for p in _load_partners()}
+    tot, by_day = {}, {}
+    for row in (rows or []) + mem:
+        if str(row.get("day")) < since: continue
+        pid = str(row.get("partner_id")); sh, ck = int(row.get("shown") or 0), int(row.get("clicked") or 0)
+        t = tot.setdefault(pid, [0, 0]); t[0] += sh; t[1] += ck
+        b = by_day.setdefault((str(row.get("day")), pid), [0, 0]); b[0] += sh; b[1] += ck
+    return {"success": True, "stored": stored, "days": days, "from": since,
+            "partners": [{"id": pid, "name": names.get(pid), "shown": v[0], "clicked": v[1],
+                          "click_pct": round(v[1] / v[0] * 100, 1) if v[0] else None} for pid, v in sorted(tot.items())],
+            "by_day": [{"day": d, "id": pid, "shown": v[0], "clicked": v[1]} for (d, pid), v in sorted(by_day.items())],
+            "note": ("날짜·가게별 숫자만 세요. 누가 봤는지는 적지 않아요." +
+                     ("" if stored == "db" else f" 지금은 서버 메모리에만 세고 있어서({mem_since or '아직 없음'}부터), 서버가 다시 켜지면 0부터 다시 세요."))}
+
 @app.get("/privacy")
 def page_privacy():
     return _static_page("privacy.html")
@@ -3349,7 +3492,22 @@ def tmap_poi_hours(name, lat, lng):
         val_hit = any(t in v for t in ("영업", "운영시간", "휴무", "휴일")) or time_pat.search(v)
         if key_hit or val_hit:
             found.append(v.strip()[:120])
-    return (" / ".join(dict.fromkeys(found)) or None), sorted(info.keys())
+    return (_clean_hours(" / ".join(dict.fromkeys(found))) or None), sorted(info.keys())
+
+
+def _clean_hours(text):
+    """[2026-11-26] 티맵이 주는 글자를 그대로 내보내서 '[영업시간]매일 06:00~22:00;[좌석수]40;'처럼 보였음 → 영업시간·쉬는 날만 골라 줌"""
+    t = str(text or "").strip()
+    if not t: return ""
+    if "[" in t and "]" in t:
+        keep = []
+        for tag, val in re.findall(r"\[([^\]]+)\]([^\[]*)", t):
+            val = val.strip(" ;/")
+            if val and any(w in tag for w in ("영업", "운영", "휴무", "휴일", "쉬는", "브레이크")):
+                keep.append(val if "영업" in tag or "운영" in tag else f"{tag} {val}")
+        if keep: return " · ".join(dict.fromkeys(keep))[:120]
+        t = re.sub(r"\[[^\]]+\][^\[]*", lambda m: m.group(0) if re.search(r"\d{1,2}:\d{2}", m.group(0)) else "", t)
+    return re.sub(r"\s*;\s*", " · ", t).strip(" ·/;")[:120]
 
 def _prepare_custom_theme(theme, lat, lng):
     """'그 외' 장소의 검색 출처 결정: 공공데이터 파일 → 카카오 → 티맵. 반환 (출처, 근처 장소들, 기록, 오류)"""
@@ -3675,7 +3833,34 @@ def _name_match_score(query, name):
     if n.startswith(q[:max(2, len(q) - 2)]): return 1
     return 0
 
-def _resolve_stops(via_xy, via_name, stops, near):
+STOP_KIND_WORDS = {"편의점": "CS2", "약국": "PM9", "카페": "CE7", "커피": "CE7", "커피숍": "CE7", "은행": "BK9", "마트": "MT1", "병원": "HP8",
+                   "주유소": "OL7", "便利店": "CS2", "药店": "PM9", "咖啡店": "CE7", "convenience store": "CS2", "pharmacy": "PM9", "cafe": "CE7"}
+
+
+def _stop_by_kind(word, S, E):
+    """[2026-11-26] '편의점 들렀다 가고 싶어' → 가는 길에서 가장 덜 돌아가는 편의점 한 곳.
+    예전엔 '편의점'을 가게 이름으로 검색해서 5km 떨어진 '목화휴게소편의점'이 잡히고 '너무 멀어요'라고 나왔음"""
+    key = re.sub(r"\s+", " ", str(word or "").strip().lower())
+    code = STOP_KIND_WORDS.get(key) or STOP_KIND_WORDS.get(key.replace(" ", ""))
+    ds = None if code else local_dataset_for(key)
+    if not code and not (ds and ds in LOCAL_POI): return None
+    rule = {"type": "category", "code": code} if code else {"type": "local", "dataset": ds}
+    span = haversine_distance(S[0], S[1], E[0], E[1])
+    r = int(max(400, min(1200, span / 2 + 300)))
+    pts = [S] if span < 60 else [S, ((S[0] + E[0]) / 2, (S[1] + E[1]) / 2), E]
+    got = _parallel([(lambda p=p: fetch_kakao_poi_worker(p[0], p[1], r, rule)) for p in pts])
+    best = None
+    for pois, _over, ok in got:
+        for q in (pois or []):
+            extra = haversine_distance(S[0], S[1], q["lat"], q["lng"]) + haversine_distance(q["lat"], q["lng"], E[0], E[1]) - span
+            if best is None or extra < best[0]: best = (extra, q)
+    if not best: return None
+    q = best[1]
+    return {"name": q.get("name") or word, "lat": q["lat"], "lng": q["lng"], "address": q.get("address"), "query": word, "exact": False,
+            "picked": "가는 길에서 가장 덜 돌아가는 곳"}
+
+
+def _resolve_stops(via_xy, via_name, stops, near, far=None):
     """들를 곳: 확인된 좌표(via_xy, '|'로 여러 개) 또는 이름(stops, ','로 여러 개)"""
     out = []
     if via_xy:
@@ -3687,9 +3872,12 @@ def _resolve_stops(via_xy, via_name, stops, near):
             else: out.append({"name": nm, "missing": True})     # [2026-11-02] 좌표가 틀렸거나 제주 밖이면 조용히 빼지 않고 알림
     elif stops:
         names = [x.strip() for x in str(stops).split(",") if x.strip()][:4]
-        found = _parallel([(lambda q=nm: search_place_candidates(q, limit=5)) for nm in names])
-        for nm, c in zip(names, found):
-            if c:
+        kinds = [_stop_by_kind(nm, near, far or near) for nm in names]
+        found = _parallel([(lambda q=nm, k=k: None if k else search_place_candidates(q, limit=5)) for nm, k in zip(names, kinds)])
+        for nm, c, k in zip(names, found, kinds):
+            if k:
+                out.append(k)
+            elif c:
                 # [수정 2026-10-15 #35] 이름이 정확히 맞는 곳을 먼저 고르고, 이름이 비슷한 곳끼리만 가까운 곳을 고름
                 #  (예: '제주중앙중학교' → 더 가까운 '제주중앙여자중학교'가 아니라 이름이 똑같은 곳)
                 #  (체인점처럼 이름이 다 같으면 출발지에서 가까운 지점)
@@ -4019,8 +4207,21 @@ def _xy(info):
     except Exception: return None
 
 
+def _bus_fare(kind):
+    """[2026-11-26] 버스 요금(어른). 중국어 하루 코스에만 있던 것을 버스 안내에도 넣음. 종류를 모르면 None"""
+    try:
+        import trip_zh
+        f = trip_zh.BUS_FARE.get(kind)
+        if not f: return None
+        lo, hi = f
+        return {"won_min": lo, "won_max": hi, "text": f"{lo:,}원" if lo == hi else f"{lo:,}~{hi:,}원",
+                "asof": trip_zh.BUS_FARE_ASOF, "basis": "어른 요금. 급행·공항리무진은 타는 거리에 따라 달라요"}
+    except Exception:
+        return None
+
+
 def _bus_option_brief(o):
-    return {"route_no": o["route"]["no"], "route_id": o["route"]["id"],
+    return {"route_no": o["route"]["no"], "route_id": o["route"]["id"], "fare": _bus_fare(o.get("kind")),
             # TAGO 종류 표시는 제주에서 틀려서 번호로 고침. 번호로도 모르면 비워 둠
             "route_type": (o["kind"] + "버스") if o.get("kind") else (None if "kind" in o else o["route"].get("type")),
             "direction": f"{o['route'].get('start')} → {o['route'].get('end')}",
@@ -4897,7 +5098,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
 
     S, E = (s_info['lat'], s_info['lng']), (e_info['lat'], e_info['lng'])
     _mark("장소 찾기")
-    stop_list = _resolve_stops(via_xy, via_name, stops, S)
+    stop_list = _resolve_stops(via_xy, via_name, stops, S, E)
     _mark("들를 곳 찾기")
     missing_stops = [p["name"] for p in stop_list if p.get("missing")]
     if missing_stops:

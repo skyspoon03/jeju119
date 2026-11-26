@@ -259,7 +259,7 @@
     }
     if (s.kind === 'halal' && !s.partner) h += '<p class="sub">这是按店名搜索到的餐厅，是否有清真认证请向店家确认。</p>';
     if (s.address) h += `<p class="sub ko">${esc(s.address)}</p>`;
-    h += `<div class="acts"><button type="button" data-show="${i}">🚕 给司机看</button>`
+    h += `<div class="acts"${s.partner && s.pid ? ` data-pid="${esc(s.pid)}"` : ''}><button type="button" data-show="${i}">🚕 给司机看</button>`
        + `<a target="_blank" rel="noopener" href="https://map.kakao.com/link/map/${encodeURIComponent(s.name)},${s.lat},${s.lng}">Kakao 地图</a>`
        + (s.phone ? `<a href="tel:${esc(s.phone)}">📞 ${esc(s.phone)}</a>` : '') + '</div></div></li>';
     return h;
@@ -316,6 +316,9 @@
 
   // 给司机看: 한국어 이름·주소를 크게
   $('tl').addEventListener('click', e => {
+    // [2026-11-26] 제휴 가게 칸의 버튼·링크를 누르면 '눌림' 1번 (가게 번호만 보냄)
+    const adBox = e.target.closest('[data-pid]');
+    if (adBox && e.target.closest('button,a')) { try { fetch('/api/ad/click', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: adBox.dataset.pid }), keepalive: true }).catch(() => {}); } catch (x) {} }
     const b = e.target.closest('[data-show]'); if (!b || !last) return;
     const s = last.stops[+b.dataset.show];
     $('showName').textContent = s.name;

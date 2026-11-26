@@ -1694,8 +1694,10 @@
         (intro ? `<span class="hours">${esc(intro)}</span>` : '') + (offer ? `<span class="offer">🎁 ${esc(offer)}</span>` : '') +
         `<span class="acts"><button type="button" class="go">${L('여기까지 길 찾기', '到这里的路线')}</button>` +
         (a.url ? `<button type="button" class="web">${L('가게 정보', '店铺信息')}</button>` : '') + `</span></span>`;
-      li.querySelector('.go').onclick = () => routeTo(a, c);
-      if (a.url) li.querySelector('.web').onclick = () => window.open(a.url, '_blank', 'noopener');
+      // [2026-11-26] 광고 칸의 버튼을 누르면 '눌림' 1번 (가게 번호만 보냄. 누가 눌렀는지는 보내지 않음)
+      const adClick = () => { try { fetch('/api/ad/click', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id }), keepalive: true }).catch(() => {}); } catch (e) {} };
+      li.querySelector('.go').onclick = () => { adClick(); routeTo(a, c); };
+      if (a.url) li.querySelector('.web').onclick = () => { adClick(); window.open(a.url, '_blank', 'noopener'); };
       list.appendChild(li);
       if (map && c) psLayer.add(pin(a.lat, a.lng, '★', css('--lamp'), `<b>${esc(a.name)}</b> <small>(${L('광고', '广告')})</small>` + (intro ? `<br>${esc(intro)}` : ''), 970, 'stop'));
     } else if (d.ad_slot) {
@@ -2077,6 +2079,7 @@
     const ttNote = tt && tt.weekday_only ? L('토·공휴일 운행 안 함', '周六、公休日停运') : '';
     return [o.off_hours && L('⚠️ 지금은 운행 시간(첫차~막차)이 아닐 수 있어요', '⚠️ 现在可能不在运营时间（首班~末班）'),
             ttTxt, ttNote, ZH ? '' : ttNote2, busDir(o), btype, L(`${o.n_stops}정거장`, `坐 ${o.n_stops} 站`) + ' · ' + rideTxt,
+            o.fare && L(`요금 ${o.fare.text} (어른, ${o.fare.asof} 기준)`, `票价 ${o.fare.text.replace(/원/g, '韩元')}（成人，${o.fare.asof}）`),
             fst && L(`첫차 ${fst}`, `首班 ${fst}`), lst && L(`막차 ${lst}`, `末班 ${lst}`) + (fromBook ? L(`(${asOf(st.schedule_as_of)} 시간표 기준)`, `（${asOf(st.schedule_as_of)}时刻表）`) : ''), ivTxt,
             o.wait_min == null ? '' : (tt && tt.next && tt.next.length)      // 시간표가 있으면 평균이 아니라 다음 버스까지
               ? L(`다음 버스까지 약 ${o.wait_min}분`, `离下一班约 ${o.wait_min} 分钟`)

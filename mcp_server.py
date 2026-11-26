@@ -402,6 +402,7 @@ def _bus_leg_line(label, l):
     return (f"🚍 {label} {l['route_no']}번 {_bus_kind(l)}버스 ({_dir_text(l)}) — '{l['board_stop']['name']}'{lm(l['board_stop'])}에서 타서 "
             f"{l['n_stops']}정류장 뒤 '{l['alight_stop']['name']}'{lm(l['alight_stop'])}에서 내리기 "
             f"(약 {l['ride_m']/1000:.1f}km, " + (f"약 {rng[0]}~{rng[1]}분" if rng else f"{l['ride_min']}분") + ")\n"
+            + (f"   💳 요금 {l['fare']['text']} (어른, {l['fare']['asof']} 기준)\n" if l.get("fare") else "")
             + ("   ⚠️ 지금은 이 버스가 다니는 시간(첫차~막차)이 아닐 수 있어요 (시간표 기준). 택시 등 다른 방법도 함께 알려 주세요\n" if l.get("off_hours") else "")
             + (_tt_line(l) or _leg_stats_line(l)))
 
