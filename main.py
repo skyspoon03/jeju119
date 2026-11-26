@@ -3849,11 +3849,23 @@ def _stop_by_kind(word, S, E):
     r = int(max(400, min(1200, span / 2 + 300)))
     pts = [S] if span < 60 else [S, ((S[0] + E[0]) / 2, (S[1] + E[1]) / 2), E]
     got = _parallel([(lambda p=p: fetch_kakao_poi_worker(p[0], p[1], r, rule)) for p in pts])
+    # [2026-11-26 밤] 실서버에서 '편의점'이 600m 돌아가는 곳으로 잡혔음: 직선에서 가까운 곳을 골랐는데 실제 길은 직선이 아니라서.
+    #  → 자체 엔진으로 가장 짧은 길을 먼저 그려 보고(바깥 서비스를 안 부름), 그 길에 가장 가까운 곳을 고름. 엔진이 못 그리면 예전처럼 직선 기준
+    line_tree = None
+    try:
+        if span >= 60 and road_engine.ENGINE.ready:
+            er = road_engine.ENGINE.route(S[0], S[1], E[0], E[1], beta=0.0)
+            if er:
+                line_tree = cKDTree(np.array([to_meters(a, b) for a, b in resample_polyline_at_intervals(er["coords"], interval_m=20.0)]))
+    except Exception:
+        line_tree = None
     best = None
     for pois, _over, ok in got:
         for q in (pois or []):
             extra = haversine_distance(S[0], S[1], q["lat"], q["lng"]) + haversine_distance(q["lat"], q["lng"], E[0], E[1]) - span
-            if best is None or extra < best[0]: best = (extra, q)
+            off = float(line_tree.query(to_meters(q["lat"], q["lng"]))[0]) if line_tree is not None else extra
+            key = (round(off / 25.0), extra)          # 길에서 25m 단위로 가까운 순, 같으면 덜 돌아가는 순
+            if best is None or key < best[0]: best = (key, q)
     if not best: return None
     q = best[1]
     return {"name": q.get("name") or word, "lat": q["lat"], "lng": q["lng"], "address": q.get("address"), "query": word, "exact": False,

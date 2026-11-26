@@ -35,6 +35,12 @@ def test_편의점_들렀다_가기는_가는_길에서_가까운_곳으로():
     extra = (main.haversine_distance(a[0], a[1], st["lat"], st["lng"]) + main.haversine_distance(st["lat"], st["lng"], b[0], b[1])
              - main.haversine_distance(a[0], a[1], b[0], b[1]))
     assert extra < 300 and st["name"].startswith("편의점"), (st["name"], extra)
+    # 자체 엔진이 그린 가장 짧은 길에서 60m 안에 있는 곳이어야 함 (길에서 먼 곳을 고르면 크게 돌아가게 됨)
+    import numpy as np
+    from scipy.spatial import cKDTree
+    er = road_engine.ENGINE.route(a[0], a[1], b[0], b[1], beta=0.0)
+    tree = cKDTree(np.array([main.to_meters(x, y) for x, y in main.resample_polyline_at_intervals(er["coords"], interval_m=20.0)]))
+    assert tree.query(main.to_meters(st["lat"], st["lng"]))[0] <= 60
     assert main._stop_by_kind("우진해장국", a, b) is None                # 가게 이름은 예전처럼 이름으로 찾음
 
 
