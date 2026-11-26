@@ -1,0 +1,30 @@
+# 제주 걷는 길 도로망(data/roads_jeju.npz)을 오픈스트리트맵에서 받아 저장소에 올림 (자체 길찾기 엔진용)
+#  - data/osm-roads 가지에 이 파일이나 tools/save_road_graph.py 가 올라오면 자동으로 한 번 돌고,
+#    Actions 탭 → "도로망 자료 저장" → Run workflow 로 다시 받을 수도 있음
+#  - 받은 자료는 같은 가지에 올림. 운영 서비스(main)는 건드리지 않음
+name: 도로망 자료 저장
+on:
+  workflow_dispatch:
+  push:
+    branches: ["data/osm-roads"]
+    paths: ["tools/save_road_graph.py", ".github/workflows/road-graph.yml"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests numpy
+      - run: python tools/save_road_graph.py
+      - name: 결과 올리기
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add -A data/roads_jeju.npz data/roads_jeju.meta.json data/roads_jeju.error.txt 2>/dev/null || true
+          git add -A data
+          git diff --cached --quiet || (git commit -m "도로망 자료 새로 받음 (OpenStreetMap)" && git push)
