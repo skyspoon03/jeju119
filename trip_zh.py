@@ -2,7 +2,7 @@
 """[2026-11-23] 중국어권 관광객용 '하루 동선' — 새 페이지 /zh 와 새 주소 /api/trip
 [2026-11-27] 한국어 페이지 /trip 추가 (같은 계산, lang=ko)
 [2026-11-27] 누가 많이 가는 곳인가: 한국어 페이지는 내국인이, 중국어 페이지는 외국인이 많이 가는 관광지·동네를 먼저 추천 (prefer=1, 끌 수 있음)
-  - 관광지: 2024년 입장객 통계에서 그 관광객(내국인/외국인) 입장객 상위 10곳은 2.5배 멀어도 먼저 (거리 x 0.4)
+  - 관광지: 2024년 입장객 통계에서 그 관광객(내국인/외국인) 입장객 상위 10곳은 2.5배 멀어도 먼저 (거리 x 0.4). 단 반나절 3km·하루 6km 안에 있을 때만
   - 동네: 12개월 이동통신 자료에서 그 관광객 방문 상위 10개 동네에 있는 곳은 조금 먼저 (거리 x 0.8)
   - '붐비는 곳 피하기'를 켜면 이 우선 추천은 하지 않음 (서로 반대라서). 표시는 그대로 보여 줌
   - 자료가 나라별 가게 단위로는 없어서 관광지·동네까지만. '외국인'은 모든 나라 합계 (그중 중국이 약 65%)
@@ -35,6 +35,8 @@ TAXI_SLACK = 1.15                    # 막힐 때 시간 요금이 붙는 것을
 
 POP_SIGHT_FACTOR = 0.4               # 그 관광객 입장객 상위 관광지: 거리 x 0.4 (= 2.5배 멀어도 먼저)
 POP_DONG_FACTOR = 0.8                # 그 관광객 방문 상위 동네에 있는 곳: 거리 x 0.8
+POP_MAX_M = {"half": 3000, "day": 6000}   # 이 직선 거리 안에 있을 때만 먼저 추천 (입장객을 세는 곳만 통계가 있어서, 멀리 있는 통계 있는 곳이
+                                     #  가까운 유명한 무료 명소(용두암 등)를 밀어내지 않게 — 연동 숙소 반나절 코스가 용두암 대신 5km 떨어진 목관아로 갔음)
 KO2ZH_MORE = {}                      # audience.json 의 관광지 중국어 이름 (register 에서 채움)
 
 WALK_LEG_M = 1200                    # 직선 이 거리까지는 걸어가는 구간으로 봄
@@ -143,7 +145,7 @@ def register(app, M):
         if _s.get("zh"): KO2ZH_MORE[_s["name"]] = _s["zh"]
     ALL_SIGHTS = list(M.ATTRACTION_SPOTS) + [x for x in AUD["extra_spots"] if not any(x[0] == a[0] for a in M.ATTRACTION_SPOTS)]
 
-    def who_of(c, ko, prefer):
+    def who_of(c, ko, prefer, max_m=6000):
         """후보 한 곳에 '누가 많이 가는 곳인가'를 붙임. adm=입장객 통계, fdong=동네의 외국인 방문 순위, popular·dong_pop=먼저 추천할지"""
         top_s = (AUD["sights_meta"].get("top_n") or 10); top_d = (AUD["dongs_meta"].get("top_n") or 10)
         st = AUD["sights"].get(c["name"]) if c["kind"] == "sight" else None
@@ -160,7 +162,7 @@ def register(app, M):
             c["fdong"] = {"dong": dn, "rank": ds["rank_foreign"], "of": AUD["dongs_meta"].get("n"), "top": ds["rank_foreign"] <= top_d,
                           "china_card_rank": AUD["china_dong_rank"].get(dn)}
             c["dong_pop"] = bool(prefer and (ds["rank_domestic"] if ko else ds["rank_foreign"]) <= top_d)
-        c["popular"] = bool(prefer and c.get("popular_with"))
+        c["popular"] = bool(prefer and c.get("popular_with") and c.get("d0", 0) <= max_m)
 
     def zh_kinds(kinds):
         out = []
@@ -290,7 +292,7 @@ def register(app, M):
             for lst in pools.values():
                 for c in lst:
                     c["crowd"] = crowd_of(c["lat"], c["lng"])
-                    who_of(c, ko, prefer_on)
+                    who_of(c, ko, prefer_on, POP_MAX_M["day" if day else "half"])
 
             # 제휴 가게 (숙소에서 3km 안, 기간이 남은 곳). '合作' 표시를 붙여 동선에 넣음
             partners = {"food": [], "cafe": []}
@@ -373,6 +375,10 @@ def register(app, M):
                 # [2026-11-26] 걸어가는 것보다 느리거나 지금 다니지 않는 버스는 보여 주지 않음 (5km 구간에 '버스 80~94분'이 나왔음)
                 if opts and (opts[0].get("off_hours") or opts[0]["cost"] >= road / 67.0):
                     opts = []
+                # [2026-11-27] 걷는 시간의 60%보다 오래 걸리는 버스도 추천하지 않고 '오래 걸린다'고만 알림 (4.8km 구간에 '버스 66분'이 나왔음: 차로 11분, 걸어서 72분)
+                if opts and opts[0]["cost"] > road / 67.0 * 0.6:
+                    leg["bus_slow_min"] = int(round(opts[0]["cost"]))
+                    opts = []
                 if opts:
                     o = opts[0]
                     fare = BUS_FARE.get(o.get("kind"))
@@ -395,7 +401,10 @@ def register(app, M):
                     "aud_basis": {"sight_year": AUD["sights_meta"].get("year"), "sight_top": AUD["sights_meta"].get("top_n"), "sights": AUD["sights_meta"].get("ranked"),
                                   "dong_top": AUD["dongs_meta"].get("top_n"), "dongs": AUD["dongs_meta"].get("n"),
                                   "months": [(AUD["dongs_meta"].get("months") or [None])[0], (AUD["dongs_meta"].get("months") or [None])[-1]],
-                                  "china_share_pct": AUD["dongs_meta"].get("china_share_pct")},
+                                  "china_share_pct": AUD["dongs_meta"].get("china_share_pct"),
+                                  "rentcar_pct": (AUD["survey_2025"].get("domestic_transport_pct") or {}).get("렌터카"),
+                                  "f_taxi_pct": (AUD["survey_2025"].get("foreign_transport_pct") or {}).get("택시"),
+                                  "f_bus_pct": (AUD["survey_2025"].get("foreign_transport_pct") or {}).get("버스")},
                     "night": night, "time": now.strftime("%H:%M"), "stops": stops, "legs": legs, "total_m": int(total_m),
                     "missing": sorted(set(missing)),
                     "fare_basis": {"bus_asof": BUS_FARE_ASOF, "taxi_asof": TAXI_ASOF, "taxi_base": TAXI_BASE, "taxi_base_m": TAXI_BASE_M,

@@ -281,19 +281,21 @@
        + (s.phone ? `<a href="tel:${esc(s.phone)}">📞 ${esc(s.phone)}</a>` : '') + '</div></div></li>';
     return h;
   }
+  function carHTML(l) { return ''; }      // [2026-11-27] 한국어 페이지에서만 '차로 N분'을 먼저 보여 줌 (내국인은 렌터카를 주로 써서) — tools/build_trip_ko.py
   function legHTML(l, night) {
     if (l.mode === 'walk') {
       return `<li class="leg walk"><div class="line"><span class="ic">🚶</span><div><b>步行约 <span class="num">${l.min}</span> 分钟</b>（约 ${km(l.dist_m)}）`
            + `<small><a href="${esc(l.map_url)}">${night ? '看路线（夜间优先走亮的路）' : '看步行路线'}</a></small></div></div></li>`;
     }
-    let h = '<li class="leg">';
+    let h = '<li class="leg">' + carHTML(l);
     if (l.bus) {
       const b = l.bus, fare = b.fare ? (b.fare[0] === b.fare[1] ? won(b.fare[0]) : won(b.fare[0]) + '~' + won(b.fare[1])) + ' 韩元' : '';
       h += `<div class="line"><span class="ic">🚌</span><div><b>公交 <span class="num ko">${esc(b.no)}</span> 路</b> · 约 <span class="num">${b.min}</span> 分钟（含步行和等车）`
          + (fare ? ` · <b class="num">${fare}</b>` : '')
          + `<small><span class="ko">${esc(b.board)}</span>${b.board_zh ? '（' + esc(b.board_zh) + '）' : ''} 上车 → <span class="ko">${esc(b.alight)}</span>${b.alight_zh ? '（' + esc(b.alight_zh) + '）' : ''} 下车</small></div></div>`;
     } else {
-      h += '<div class="line"><span class="ic">🚌</span><div>没有找到不用换乘的公交<small>可能需要换乘，请点下面的链接查看</small></div></div>';
+      h += l.bus_slow_min ? `<div class="line"><span class="ic">🚌</span><div>公交比较慢（约 <span class="num">${l.bus_slow_min}</span> 分钟，含步行和等车）<small>可以点下面的链接看其他线路</small></div></div>`
+         : '<div class="line"><span class="ic">🚌</span><div>没有找到不用换乘的公交<small>可能需要换乘，请点下面的链接查看</small></div></div>';
     }
     const t = l.taxi;
     h += `<div class="line"><span class="ic">🚕</span><div><b>出租车 大约 <span class="num">${won(t.low)}~${won(t.high)}</span> 韩元</b>`
@@ -320,6 +322,7 @@
     $('total').innerHTML = rides.length ? `如果乘车路段全部坐出租车：大约 <b class="num">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b> 韩元` : '全程都可以步行。';
     const fb = d.fare_basis;
     $('fine').innerHTML = [
+      (d.aud_basis.f_taxi_pct ? `2025 年的调查中，外国游客在济州主要乘坐出租车（${d.aud_basis.f_taxi_pct}%）和公交（${d.aud_basis.f_bus_pct}%），所以每段路都显示公交和出租车。` : ''),
       `公交票价：干线·支线 1,150 韩元（刷交通卡），急行 2,000~3,000 韩元，机场大巴 600 路 4,500~5,500 韩元（${esc(fb.bus_asof)} 标准）。`,
       `出租车费用是估算：起步价 ${won(fb.taxi_base)} 韩元（${fb.taxi_base_m / 1000} 公里），之后每 ${fb.taxi_step_m} 米 ${fb.taxi_step_won} 韩元（${esc(fb.taxi_asof)} 标准）。堵车时会更贵，请以计价器为准。`,
       '“游客多 / 较少”来自济州旅游大数据平台的街区月均游客数（移动通信数据），不是实时人流。',
@@ -328,7 +331,7 @@
       '“合作（广告）”是与本服务合作的店铺。合作不会影响路线的安全评分。',
       '地点和路线是每次即时查询的，本服务不保存您的位置和查询内容。',
       '路线、时间、票价和安全信息根据公开数据计算，仅供参考，不保证实际安全。请以现场情况为准；紧急情况请拨打 112（警察）或 119（急救·消防）。',
-    ].map(t => `<li>${t}</li>`).join('');
+    ].filter(Boolean).map(t => `<li>${t}</li>`).join('');
     $('fb').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', 'false'); b.disabled = false; }); $('fbDone').textContent = '';
     $('result').style.display = 'block';
     drawMap(d);

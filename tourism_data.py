@@ -164,12 +164,13 @@ def audience():
                 raw = json.load(fp)
             aud = {"sights": {s["name"]: s for s in raw.get("sights") or []}, "dongs": raw.get("dongs") or {},
                    "sights_meta": raw.get("sights_meta") or {}, "dongs_meta": raw.get("dongs_meta") or {},
-                   "china_card": raw.get("china_card") or {}, "sources": raw.get("sources") or {}}
+                   "china_card": raw.get("china_card") or {}, "sources": raw.get("sources") or {},
+                   "survey_2025": raw.get("survey_2025") or {}}
             aud["china_dong_rank"] = {a: r for a, r in (aud["china_card"].get("stable_top") or [])}
             aud["extra_spots"] = [(s["name"], s["lat"], s["lng"], None) for s in raw.get("sights") or [] if s.get("lat") is not None]
             print(f"✅ 관광객 구성 자료: 관광지 {len(aud['sights'])}곳, 동네 {len(aud['dongs'])}개")
         except Exception as e:
             print(f"⚠️ 관광객 구성 자료를 읽지 못함 (이 기능만 꺼짐): {e}")
-            aud = {"sights": {}, "dongs": {}, "sights_meta": {}, "dongs_meta": {}, "china_card": {}, "sources": {}, "china_dong_rank": {}, "extra_spots": []}
+            aud = {"sights": {}, "dongs": {}, "sights_meta": {}, "dongs_meta": {}, "china_card": {}, "sources": {}, "china_dong_rank": {}, "extra_spots": [], "survey_2025": {}}
         _AUD = aud
     return _AUD

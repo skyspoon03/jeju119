@@ -144,6 +144,8 @@ R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 �
      '<span class="ic">버스</span><div><b><span class="num">${esc(b.no)}</span>번 버스</b> · 약 <span class="num">${b.min}</span>분 (걷기·기다리는 시간 포함)`', 1),
     ("`<small><span class=\"ko\">${esc(b.board)}</span>${b.board_zh ? '（' + esc(b.board_zh) + '）' : ''} 上车 → <span class=\"ko\">${esc(b.alight)}</span>${b.alight_zh ? '（' + esc(b.alight_zh) + '）' : ''} 下车</small></div></div>`;",
      "`<small>${esc(b.board)}에서 타서 ${esc(b.alight)}에서 내려요</small></div></div>`;", 1),
+    ('`<div class="line"><span class="ic">🚌</span><div>公交比较慢（约 <span class="num">${l.bus_slow_min}</span> 分钟，含步行和等车）<small>可以点下面的链接看其他线路</small></div></div>`',
+     '`<div class="line"><span class="ic">버스</span><div>버스는 오래 걸려요 (약 <span class="num">${l.bus_slow_min}</span>분, 걷기·기다리는 시간 포함)<small>아래 링크에서 다른 노선을 볼 수 있어요</small></div></div>`', 1),
     ('<span class="ic">🚌</span><div>没有找到不用换乘的公交<small>可能需要换乘，请点下面的链接查看</small></div></div>',
      '<span class="ic">버스</span><div>갈아타지 않고 가는 버스를 못 찾았어요<small>갈아타야 할 수 있어요. 아래 링크에서 확인해 보세요</small></div></div>', 1),
     ('<span class="ic">🚕</span><div><b>出租车 大约 <span class="num">${won(t.low)}~${won(t.high)}</span> 韩元</b>`',
@@ -151,6 +153,9 @@ R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 �
     ("(t.min ? ` · 约 <span class=\"num\">${t.min}</span> 分钟` : '') + `（约 ${km(l.dist_m)}）`", "(t.min ? ` · 약 <span class=\"num\">${t.min}</span>분` : '') + ` (약 ${km(l.dist_m)})`", 1),
     ("'<small>已计入深夜加价 20%（23:00~04:00）</small>'", "'<small>심야 할증 20%를 넣은 금액이에요 (23:00~04:00)</small>'", 1),
     ('>查看公交路线和车站</a>', '>버스 노선과 정류장 보기</a>', 1),
+    ("function carHTML(l) { return ''; }", "function carHTML(l) { return l.taxi && l.taxi.min ? `<div class=\"line\"><span class=\"ic\">차</span><div><b>차로 약 <span class=\"num\">${l.taxi.min}</span>분</b> (약 ${km(l.dist_m)})</div></div>` : ''; }", 1),
+    ('(d.aud_basis.f_taxi_pct ? `2025 年的调查中，外国游客在济州主要乘坐出租车（${d.aud_basis.f_taxi_pct}%）和公交（${d.aud_basis.f_bus_pct}%），所以每段路都显示公交和出租车。` : \'\'),',
+     '(d.aud_basis.rentcar_pct ? `내국인 관광객은 렌터카를 가장 많이 써서(2025년 실태조사 ${d.aud_basis.rentcar_pct}%), 차로 가는 시간을 먼저 보여 줘요. 주차할 곳은 따로 확인해 주세요.` : \'\'),', 1),
     # ── 결과 요약·안내문 ──
     ('`从 <b><span class="ko">${esc(d.start.name)}</span></b> 出发并返回 · <b class="num">${n}</b> 个地方 · 全程约 <b class="num">${km(d.total_m)}</b>`',
      '`<b>${esc(d.start.name)}</b>에서 출발해 돌아오는 코스 · <b class="num">${n}</b>곳 · 모두 약 <b class="num">${km(d.total_m)}</b>`', 1),

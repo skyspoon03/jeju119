@@ -258,19 +258,21 @@
        + (s.phone ? `<a href="tel:${esc(s.phone)}">전화 ${esc(s.phone)}</a>` : '') + '</div></div></li>';
     return h;
   }
+  function carHTML(l) { return l.taxi && l.taxi.min ? `<div class="line"><span class="ic">차</span><div><b>차로 약 <span class="num">${l.taxi.min}</span>분</b> (약 ${km(l.dist_m)})</div></div>` : ''; }      // [2026-11-27] 한국어 페이지에서만 '차로 N분'을 먼저 보여 줌 (내국인은 렌터카를 주로 써서) — tools/build_trip_ko.py
   function legHTML(l, night) {
     if (l.mode === 'walk') {
       return `<li class="leg walk"><div class="line"><span class="ic">걷기</span><div><b>걸어서 약 <span class="num">${l.min}</span>분</b> (약 ${km(l.dist_m)})`
            + `<small><a href="${esc(l.map_url)}">${night ? '밝은 길로 가는 길 보기' : '걷는 길 보기'}</a></small></div></div></li>`;
     }
-    let h = '<li class="leg">';
+    let h = '<li class="leg">' + carHTML(l);
     if (l.bus) {
       const b = l.bus, fare = b.fare ? (b.fare[0] === b.fare[1] ? won(b.fare[0]) : won(b.fare[0]) + '~' + won(b.fare[1])) + '원' : '';
       h += `<div class="line"><span class="ic">버스</span><div><b><span class="num">${esc(b.no)}</span>번 버스</b> · 약 <span class="num">${b.min}</span>분 (걷기·기다리는 시간 포함)`
          + (fare ? ` · <b class="num">${fare}</b>` : '')
          + `<small>${esc(b.board)}에서 타서 ${esc(b.alight)}에서 내려요</small></div></div>`;
     } else {
-      h += '<div class="line"><span class="ic">버스</span><div>갈아타지 않고 가는 버스를 못 찾았어요<small>갈아타야 할 수 있어요. 아래 링크에서 확인해 보세요</small></div></div>';
+      h += l.bus_slow_min ? `<div class="line"><span class="ic">버스</span><div>버스는 오래 걸려요 (약 <span class="num">${l.bus_slow_min}</span>분, 걷기·기다리는 시간 포함)<small>아래 링크에서 다른 노선을 볼 수 있어요</small></div></div>`
+         : '<div class="line"><span class="ic">버스</span><div>갈아타지 않고 가는 버스를 못 찾았어요<small>갈아타야 할 수 있어요. 아래 링크에서 확인해 보세요</small></div></div>';
     }
     const t = l.taxi;
     h += `<div class="line"><span class="ic">택시</span><div><b>택시 대략 <span class="num">${won(t.low)}~${won(t.high)}</span>원</b>`
@@ -297,6 +299,7 @@
     $('total').innerHTML = rides.length ? `차를 타는 구간을 모두 택시로 가면 대략 <b class="num">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b>원` : '모두 걸어서 갈 수 있어요.';
     const fb = d.fare_basis;
     $('fine').innerHTML = [
+      (d.aud_basis.rentcar_pct ? `내국인 관광객은 렌터카를 가장 많이 써서(2025년 실태조사 ${d.aud_basis.rentcar_pct}%), 차로 가는 시간을 먼저 보여 줘요. 주차할 곳은 따로 확인해 주세요.` : ''),
       `버스 요금: 간선·지선 1,150원(교통카드), 급행 2,000~3,000원, 공항리무진 600번 4,500~5,500원 (${esc(fb.bus_asof)} 기준).`,
       `택시 요금은 어림값이에요: 기본 ${won(fb.taxi_base)}원(${fb.taxi_base_m / 1000}km), 이후 ${fb.taxi_step_m}m마다 ${fb.taxi_step_won}원 (${esc(fb.taxi_asof)} 기준). 길이 막히면 더 나와요. 실제 요금은 미터기를 따라요.`,
       '‘관광객이 많은 / 적은 동네’는 제주관광빅데이터플랫폼의 동네별 월평균 관광객 수(이동통신 자료)로 나눈 것이고, 지금 사람이 많은지를 보여 주는 것은 아니에요.',
@@ -305,7 +308,7 @@
       '‘광고’는 안심제주와 제휴한 가게예요. 제휴는 길의 안전 점수에 영향을 주지 않아요.',
       '장소와 길은 그때그때 찾아요. 내 위치와 찾은 내용은 저장하지 않아요.',
       '길·시간·요금·안전 정보는 공공데이터로 계산한 참고 정보이며 실제 안전을 보장하지 않아요. 현장 상황을 먼저 봐 주세요. 급할 때는 112(경찰), 119(구급·소방)에 전화하세요.',
-    ].map(t => `<li>${t}</li>`).join('');
+    ].filter(Boolean).map(t => `<li>${t}</li>`).join('');
     $('fb').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', 'false'); b.disabled = false; }); $('fbDone').textContent = '';
     $('result').style.display = 'block';
     drawMap(d);
