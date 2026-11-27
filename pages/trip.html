@@ -45,7 +45,8 @@
   .seg .chip { border-radius: 10px; min-height: 52px; line-height: 1.25; }
   .seg .chip small { display: block; font-size: 12px; font-weight: 400; opacity: .85; }
   .check { display: flex; align-items: center; gap: 10px; font-size: 14.5px; cursor: pointer; min-height: 40px; }
-  .check input { width: 20px; height: 20px; accent-color: var(--sea); }
+  .field > label.check { display: flex; font-size: 14.5px; font-weight: 400; color: var(--ink); margin-bottom: 0; }   /* [2026-11-27] 체크 칸과 글자가 어긋나던 것 */
+  .check input { flex: none; width: 20px; height: 20px; accent-color: var(--sea); }
   .go { width: 100%; height: 52px; margin-top: 18px; border: 0; border-radius: 999px; background: var(--ink); color: #fff; font-size: 16.5px; font-weight: 800; cursor: pointer; }
   .go:disabled { opacity: .6; cursor: default; }
   .hint { font-size: 12.5px; color: var(--faint); margin-top: 8px; }
@@ -269,10 +270,10 @@
       const b = l.bus, fare = b.fare ? (b.fare[0] === b.fare[1] ? won(b.fare[0]) : won(b.fare[0]) + '~' + won(b.fare[1])) + '원' : '';
       h += `<div class="line"><span class="ic">버스</span><div><b><span class="num">${esc(b.no)}</span>번 버스</b> · 약 <span class="num">${b.min}</span>분 (걷기·기다리는 시간 포함)`
          + (fare ? ` · <b class="num">${fare}</b>` : '')
+         + (b.slow ? `<small>이 버스는 오래 걸려요 (걸어서 가면 약 <span class="num">${b.walk_min}</span>분)</small>` : '')
          + `<small>${esc(b.board)}에서 타서 ${esc(b.alight)}에서 내려요</small></div></div>`;
     } else {
-      h += l.bus_slow_min ? `<div class="line"><span class="ic">버스</span><div>버스는 오래 걸려요 (약 <span class="num">${l.bus_slow_min}</span>분, 걷기·기다리는 시간 포함)<small>아래 링크에서 다른 노선을 볼 수 있어요</small></div></div>`
-         : '<div class="line"><span class="ic">버스</span><div>갈아타지 않고 가는 버스를 못 찾았어요<small>갈아타야 할 수 있어요. 아래 링크에서 확인해 보세요</small></div></div>';
+      h += '<div class="line"><span class="ic">버스</span><div>갈아타지 않고 가는 버스를 못 찾았어요<small>갈아타야 할 수 있어요. 아래 링크에서 확인해 보세요</small></div></div>';
     }
     const t = l.taxi;
     h += `<div class="line"><span class="ic">택시</span><div><b>택시 대략 <span class="num">${won(t.low)}~${won(t.high)}</span>원</b>`

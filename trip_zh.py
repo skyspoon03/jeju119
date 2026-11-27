@@ -375,10 +375,6 @@ def register(app, M):
                 # [2026-11-26] 걸어가는 것보다 느리거나 지금 다니지 않는 버스는 보여 주지 않음 (5km 구간에 '버스 80~94분'이 나왔음)
                 if opts and (opts[0].get("off_hours") or opts[0]["cost"] >= road / 67.0):
                     opts = []
-                # [2026-11-27] 걷는 시간의 60%보다 오래 걸리는 버스도 추천하지 않고 '오래 걸린다'고만 알림 (4.8km 구간에 '버스 66분'이 나왔음: 차로 11분, 걸어서 72분)
-                if opts and opts[0]["cost"] > road / 67.0 * 0.6:
-                    leg["bus_slow_min"] = int(round(opts[0]["cost"]))
-                    opts = []
                 if opts:
                     o = opts[0]
                     fare = BUS_FARE.get(o.get("kind"))
@@ -387,6 +383,10 @@ def register(app, M):
                                   "board": o["board"]["name"], "board_zh": bn.get("zh"), "alight": o["alight"]["name"], "alight_zh": an.get("zh"),
                                   "walk_m": int(o.get("walk1_m", 0) + o.get("walk2_m", 0)), "wait_min": o.get("wait_min"),
                                   "fare": (list(fare) if fare else None)}
+                    # [2026-11-27] 걷는 시간의 60%보다 오래 걸리는 버스는 숨기지 않고 '느리다'고 알려 줌 (4.8km 구간에 '버스 66분'이 나왔음: 차로 11분, 걸어서 72분.
+                    #  차가 없는 외국인은 그래도 버스를 탈 수 있으니 번호·정류장은 그대로 보여 주고, 걸어서 걸리는 시간을 옆에 적음)
+                    if o["cost"] > road / 67.0 * 0.6:
+                        leg["bus"]["slow"] = True; leg["bus"]["walk_min"] = int(round(road / 67.0))
                 legs.append(leg)
 
             for c in order:      # [2026-11-26] 제휴 가게가 코스에 들어갔으면 '보임' 1번 (가게 번호만 셈)
