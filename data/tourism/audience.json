@@ -761,6 +761,17 @@
    "불만족 사항 없음": 30.8,
    "page": 48
   },
+  "foreign_activity_pct": {
+   "자연경관 감상": 94.6,
+   "식도락(맛집 여행)": 85.7,
+   "쇼핑": 81.4,
+   "page": 38
+  },
+  "foreign_shopping_place_pct": {
+   "시내 상점가": 72.4,
+   "면세점": 71.9,
+   "page": 43
+  },
   "foreign_complaint_transit_by_year_pct": {
    "2023": 15.9,
    "2024": 19.2,

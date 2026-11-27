@@ -90,6 +90,12 @@
   .leg b { font-weight: 700; }
   .leg small { color: var(--sub); font-size: 12.5px; display: block; }
   .leg a { color: var(--sea-deep); font-size: 13px; }
+  .leg details.how { margin-top: 6px; font-size: 13px; }
+  .leg details.how summary { cursor: pointer; color: var(--sea-deep); }
+  .leg details.how ul { margin: 6px 0 2px 18px; color: var(--sub); }
+  .leg details.how li { margin: 3px 0; }
+  .leg .line.nr { margin-top: 8px; padding: 9px 10px; border-radius: 10px; background: var(--night); color: #fff; }
+  .leg .line.nr small, .leg .line.nr .ic { color: #D5DBE2; }
 
   .total { margin-top: 16px; font-size: 14px; }
   .total b { font-size: 16px; }
@@ -138,6 +144,7 @@
         <button type="button" class="chip" data-w="sea" aria-pressed="false">🌊 海边</button>
         <button type="button" class="chip" data-w="food" aria-pressed="true">🍚 美食</button>
         <button type="button" class="chip" data-w="cafe" aria-pressed="true">☕ 咖啡店</button>
+        <button type="button" class="chip" data-w="shop" aria-pressed="false">🛍 购物</button>
         <button type="button" class="chip" data-w="halal" aria-pressed="false">🥗 清真餐厅</button>
       </div>
     </div>
@@ -153,7 +160,7 @@
       <label class="check"><input type="checkbox" id="quiet"> 尽量避开游客多的地方</label>
     </div>
     <button class="go" id="go" type="submit">生成路线</button>
-    <p class="hint">不需要注册。您的位置只用于这一次计算，不会保存。 <a href="/trip">한국어</a></p>
+    <p class="hint">不需要注册。您的位置只用于这一次计算，不会保存。 <a href="/trip">한국어</a> · <a href="/en">English</a></p>
   </form>
 
   <div id="msg" role="status" aria-live="polite"></div>
@@ -186,7 +193,8 @@
   const won = n => Number(n).toLocaleString('en-US');
   const big = n => n >= 10000 ? (n / 10000).toFixed(1).replace(/\.0$/, '') + ' 万' : won(n);
   const km = m => m >= 1000 ? (m / 1000).toFixed(1) + ' 公里' : Math.round(m / 10) * 10 + ' 米';
-  const KIND = { sight: '景点', sea: '海边', food: '美食街', cafe: '咖啡街', halal: '清真餐厅' };
+  const KIND = { sight: '景点', sea: '海边', food: '美食街', cafe: '咖啡街', halal: '清真餐厅', shop: '购物' };
+  const SHOP = { market: '传统市场', street: '商业街', dutyfree: '免税店' };
   const ERR = { no_start: '请输入住宿或出发地点，或点“我的位置”。', start_not_found: '没有找到这个地点。请换一个名称，或输入韩文名称、地址。',
                 out_of_jeju: '这个地点不在济州。请输入济州岛内的地点。', nothing_near: '附近没有找到合适的地方。请多选几项，或选择“一天”。',
                 no_want: '请至少选择一项想做的事。', error: '计算路线时出了问题，请稍后再试。' };
@@ -263,6 +271,7 @@
     h += '<div class="tags">';
     if (s.partner) h += '<span class="tag ad">合作（广告）</span>';
     h += `<span class="tag">${esc(s.partner ? (s.kind === 'cafe' ? '咖啡店' : '餐厅') : KIND[s.kind] || '')}</span>`;
+    if (s.shop_type && SHOP[s.shop_type]) h += `<span class="tag">${SHOP[s.shop_type]}</span>`;
     if (s.menu_zh) h += '<span class="tag">有中文菜单</span>';
     if (s.halal) h += '<span class="tag">清真</span>';
     if (s.night_view) h += '<span class="tag">夜景</span>';
@@ -282,11 +291,28 @@
        + (s.phone ? `<a href="tel:${esc(s.phone)}">📞 ${esc(s.phone)}</a>` : '') + '</div></div></li>';
     return h;
   }
+  // [2026-11-27] 버스 타는 법: 2025 실태조사에서 외국인 불만 1위가 '대중교통 이용이 불편함'(21.4%). 코스에서 처음 나오는 버스 구간에만 붙임.
+  //  결제 수단은 2024-08(제로페이 QR: 알리페이·위챗페이)·2026-06(헤드라인제주) 보도로 확인한 것만 적음. 현금 승차는 확인하지 못해 적지 않음
+  let howShown = false;
+  function busHow() {
+    if (howShown) return ''; howShown = true;
+    return '<details class="how"><summary>第一次在济州坐公交？</summary><ul>'
+      + '<li>上车：从前门上车，刷交通卡（T-money，便利店可以买和充值）。也可以用支付宝或微信支付扫车内贴的二维码付车费。</li>'
+      + '<li>下车：快到站时按车内的下车铃，从后门下车。刷交通卡的话，下车时再刷一次，换乘可以优惠。</li>'
+      + '<li>站名：上面同时写了韩文和中文站名。不确定时，把韩文站名给司机看。</li>'
+      + '<li>付款方式可能有变化，请以车内的标示为准。</li></ul></details>';
+  }
+  function nightReturn(l) {
+    const r = l.night_return; if (!r) return '';
+    return `<div class="line nr"><span class="ic">🌙</span><div><b>晚上走回住处：走亮的路约 <span class="num">${r.min}</span> 分钟</b>（约 ${km(r.dist_m)}）`
+      + `<small>${r.dark_n ? `这条路上还有 <span class="num">${r.dark_n}</span> 段较暗（共约 ${km(r.dark_m)}）` : '这条路上没有较暗的路段'}`
+      + `${r.short_dark_m > r.dark_m ? `；最短的路有约 ${km(r.short_dark_m)} 较暗，所以推荐这条` : ''}。“较暗”指 200 米内路灯少于 5 盏，按公开的路灯数据计算（度假区等设施自己装的灯不在数据里），仅供参考。</small></div></div>`;
+  }
   function carHTML(l) { return ''; }      // [2026-11-27] 한국어 페이지에서만 '차로 N분'을 먼저 보여 줌 (내국인은 렌터카를 주로 써서) — tools/build_trip_ko.py
   function legHTML(l, night) {
     if (l.mode === 'walk') {
       return `<li class="leg walk"><div class="line"><span class="ic">🚶</span><div><b>步行约 <span class="num">${l.min}</span> 分钟</b>（约 ${km(l.dist_m)}）`
-           + `<small><a href="${esc(l.map_url)}">${night ? '看路线（夜间优先走亮的路）' : '看步行路线'}</a></small></div></div></li>`;
+           + `<small><a href="${esc(l.map_url)}">${(night || l.night_return) ? '看路线（夜间优先走亮的路）' : '看步行路线'}</a></small></div></div>` + nightReturn(l) + '</li>';
     }
     let h = '<li class="leg">' + carHTML(l);
     if (l.bus) {
@@ -294,7 +320,7 @@
       h += `<div class="line"><span class="ic">🚌</span><div><b>公交 <span class="num ko">${esc(b.no)}</span> 路</b> · 约 <span class="num">${b.min}</span> 分钟（含步行和等车）`
          + (fare ? ` · <b class="num">${fare}</b>` : '')
          + (b.slow ? `<small>这班公交比较慢（步行约 <span class="num">${b.walk_min}</span> 分钟）</small>` : '')
-         + `<small><span class="ko">${esc(b.board)}</span>${b.board_zh ? '（' + esc(b.board_zh) + '）' : ''} 上车 → <span class="ko">${esc(b.alight)}</span>${b.alight_zh ? '（' + esc(b.alight_zh) + '）' : ''} 下车</small></div></div>`;
+         + `<small><span class="ko">${esc(b.board)}</span>${b.board_zh ? '（' + esc(b.board_zh) + '）' : ''} 上车 → <span class="ko">${esc(b.alight)}</span>${b.alight_zh ? '（' + esc(b.alight_zh) + '）' : ''} 下车</small>` + busHow() + '</div></div>';
     } else {
       h += '<div class="line"><span class="ic">🚌</span><div>没有找到不用换乘的公交<small>可能需要换乘，请点下面的链接查看</small></div></div>';
     }
@@ -315,12 +341,19 @@
     if (d.quiet) notes += '<p class="note">已优先选择游客较少的街区。</p>';
     if (d.prefer_hit) notes += '<p class="note">已优先推荐外国游客常去的景点（可在上面取消）。</p>';
     $('notes').innerHTML = notes;
+    howShown = false;
     let h = `<li class="stop home"><div class="n">🏨</div><div class="body"><h3 class="ko">${esc(d.start.name)}</h3></div></li>`;
     d.stops.forEach((s, i) => { h += legHTML(d.legs[i], d.night) + stopHTML(s, i); });
     h += legHTML(d.legs[n], d.night) + `<li class="stop home"><div class="n">🏨</div><div class="body"><h3>回到出发地</h3></div></li>`;
     $('tl').innerHTML = h;
     const rides = d.legs.filter(l => l.mode === 'ride');
-    $('total').innerHTML = rides.length ? `如果乘车路段全部坐出租车：大约 <b class="num">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b> 韩元` : '全程都可以步行。';
+    // [2026-11-27] 버스로 다닐 때 / 택시로 다닐 때 차비를 나란히 (실태조사: 외국인 불만 3위가 '음식 가격', 주 교통수단이 택시·버스)
+    const busLegs = rides.filter(l => l.bus && l.bus.fare);
+    const bLo = busLegs.reduce((a, l) => a + l.bus.fare[0], 0), bHi = busLegs.reduce((a, l) => a + l.bus.fare[1], 0);
+    let cost = rides.length ? `如果乘车路段全部坐出租车：大约 <b class="num">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b> 韩元（一辆车）` : '全程都可以步行。';
+    if (rides.length && busLegs.length === rides.length) cost += `<br>全部坐公交：每人大约 <b class="num">${bLo === bHi ? won(bLo) : won(bLo) + '~' + won(bHi)}</b> 韩元`;
+    else if (rides.length && busLegs.length) cost += `<br><span class="num">${rides.length}</span> 段乘车路段中有 <span class="num">${busLegs.length}</span> 段有直达公交（每人大约 <span class="num">${bLo === bHi ? won(bLo) : won(bLo) + '~' + won(bHi)}</span> 韩元），其余路段需要换乘或坐出租车`;
+    $('total').innerHTML = cost;
     const fb = d.fare_basis;
     $('fine').innerHTML = [
       (d.aud_basis.f_taxi_pct ? `2025 年的调查中，外国游客在济州主要乘坐出租车（${d.aud_basis.f_taxi_pct}%）和公交（${d.aud_basis.f_bus_pct}%），所以每段路都显示公交和出租车。` : ''),

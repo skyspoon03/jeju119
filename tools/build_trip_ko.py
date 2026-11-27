@@ -60,6 +60,7 @@ R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 �
     ('aria-pressed="false">🌊 海边</button>', 'aria-pressed="false">바다</button>', 1),
     ('aria-pressed="true">🍚 美食</button>', 'aria-pressed="true">맛집 거리</button>', 1),
     ('aria-pressed="true">☕ 咖啡店</button>', 'aria-pressed="true">카페 거리</button>', 1),
+    ('aria-pressed="false">🛍 购物</button>', 'aria-pressed="false">쇼핑</button>', 1),
     ('        <button type="button" class="chip" data-w="halal" aria-pressed="false">🥗 清真餐厅</button>\n', '', 1),
     ('<span class="lab">时间</span>', '<span class="lab">시간</span>', 1),
     ('role="group" aria-label="时间"', 'role="group" aria-label="시간"', 1),
@@ -68,15 +69,23 @@ R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 �
     ('<input type="checkbox" id="quiet"> 尽量避开游客多的地方</label>', '<input type="checkbox" id="quiet"> 관광객이 많은 동네는 되도록 피하기</label>', 1),
     ('<input type="checkbox" id="prefer" checked> 优先推荐外国游客常去的地方</label>', '<input type="checkbox" id="prefer" checked> 내국인 관광객이 많이 찾는 곳 먼저</label>', 1),
     ('type="submit">生成路线</button>', 'type="submit">코스 짜기</button>', 1),
-    ('<p class="hint">不需要注册。您的位置只用于这一次计算，不会保存。 <a href="/trip">한국어</a></p>',
-     '<p class="hint">가입하지 않아도 돼요. 내 위치는 이번 계산에만 쓰고 저장하지 않아요. <a href="/zh">中文</a></p>', 1),
+    ('<p class="hint">不需要注册。您的位置只用于这一次计算，不会保存。 <a href="/trip">한국어</a> · <a href="/en">English</a></p>',
+     '<p class="hint">가입하지 않아도 돼요. 내 위치는 이번 계산에만 쓰고 저장하지 않아요. <a href="/zh">中文</a> · <a href="/en">English</a></p>', 1),
     ('<span>这条路线怎么样？</span>', '<span>이 코스 어땠나요?</span>', 1),
     ('aria-pressed="false">👍 不错</button>', 'aria-pressed="false">좋아요</button>', 1),
     ('aria-pressed="false">👎 不太好</button>', 'aria-pressed="false">별로예요</button>', 1),
     # ── 계산 부르기·알림 ──
     ("m >= 1000 ? (m / 1000).toFixed(1) + ' 公里' : Math.round(m / 10) * 10 + ' 米'", "m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m / 10) * 10 + 'm'", 1),
-    ("const KIND = { sight: '景点', sea: '海边', food: '美食街', cafe: '咖啡街', halal: '清真餐厅' };",
-     "const KIND = { sight: '볼거리', sea: '바다', food: '맛집 거리', cafe: '카페 거리', halal: '할랄 식당' };", 1),
+    ("const KIND = { sight: '景点', sea: '海边', food: '美食街', cafe: '咖啡街', halal: '清真餐厅', shop: '购物' };",
+     "const KIND = { sight: '볼거리', sea: '바다', food: '맛집 거리', cafe: '카페 거리', halal: '할랄 식당', shop: '쇼핑' };", 1),
+    ("const SHOP = { market: '传统市场', street: '商业街', dutyfree: '免税店' };", "const SHOP = { market: '전통시장', street: '상점가', dutyfree: '면세점' };", 1),
+    # 돌아가는 밝은 길
+    ('<span class="ic">🌙</span><div><b>晚上走回住处：走亮的路约 <span class="num">${r.min}</span> 分钟</b>（约 ${km(r.dist_m)}）`',
+     '<span class="ic">밤</span><div><b>밤에 걸어서 돌아올 때: 밝은 길로 약 <span class="num">${r.min}</span>분</b> (약 ${km(r.dist_m)})`', 1),
+    ("`<small>${r.dark_n ? `这条路上还有 <span class=\"num\">${r.dark_n}</span> 段较暗（共约 ${km(r.dark_m)}）` : '这条路上没有较暗的路段'}`",
+     "`<small>${r.dark_n ? `이 길에도 어두운 구간이 <span class=\"num\">${r.dark_n}</span>곳 있어요 (모두 약 ${km(r.dark_m)})` : '이 길에는 어두운 구간이 없어요'}`", 1),
+    ("`${r.short_dark_m > r.dark_m ? `；最短的路有约 ${km(r.short_dark_m)} 较暗，所以推荐这条` : ''}。“较暗”指 200 米内路灯少于 5 盏，按公开的路灯数据计算（度假区等设施自己装的灯不在数据里），仅供参考。</small></div></div>`;",
+     "`${r.short_dark_m > r.dark_m ? `. 가장 짧은 길은 약 ${km(r.short_dark_m)}가 어두워서 이 길을 추천해요` : ''}. ‘어두운 구간’은 200m 안에 가로등이 5개보다 적은 곳이고, 공공 가로등 자료로 계산한 참고 정보예요 (리조트·시설이 따로 단 조명은 자료에 없어요).</small></div></div>`;", 1),
     ("no_start: '请输入住宿或出发地点，或点“我的位置”。', start_not_found: '没有找到这个地点。请换一个名称，或输入韩文名称、地址。',",
      "no_start: '숙소나 출발하는 곳을 적거나 ‘내 위치’를 눌러 주세요.', start_not_found: '그 장소를 찾지 못했어요. 다른 이름이나 주소로 적어 보세요.',", 1),
     ("out_of_jeju: '这个地点不在济州。请输入济州岛内的地点。', nothing_near: '附近没有找到合适的地方。请多选几项，或选择“一天”。',",
@@ -138,12 +147,12 @@ R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 �
     # ── 가는 방법 ──
     ('<span class="ic">🚶</span><div><b>步行约 <span class="num">${l.min}</span> 分钟</b>（约 ${km(l.dist_m)}）`',
      '<span class="ic">걷기</span><div><b>걸어서 약 <span class="num">${l.min}</span>분</b> (약 ${km(l.dist_m)})`', 1),
-    ("${night ? '看路线（夜间优先走亮的路）' : '看步行路线'}", "${night ? '밝은 길로 가는 길 보기' : '걷는 길 보기'}", 1),
+    ("${(night || l.night_return) ? '看路线（夜间优先走亮的路）' : '看步行路线'}", "${(night || l.night_return) ? '밝은 길로 가는 길 보기' : '걷는 길 보기'}", 1),
     ("won(b.fare[0]) + '~' + won(b.fare[1])) + ' 韩元' : '';", "won(b.fare[0]) + '~' + won(b.fare[1])) + '원' : '';", 1),
     ('<span class="ic">🚌</span><div><b>公交 <span class="num ko">${esc(b.no)}</span> 路</b> · 约 <span class="num">${b.min}</span> 分钟（含步行和等车）`',
      '<span class="ic">버스</span><div><b><span class="num">${esc(b.no)}</span>번 버스</b> · 약 <span class="num">${b.min}</span>분 (걷기·기다리는 시간 포함)`', 1),
-    ("`<small><span class=\"ko\">${esc(b.board)}</span>${b.board_zh ? '（' + esc(b.board_zh) + '）' : ''} 上车 → <span class=\"ko\">${esc(b.alight)}</span>${b.alight_zh ? '（' + esc(b.alight_zh) + '）' : ''} 下车</small></div></div>`;",
-     "`<small>${esc(b.board)}에서 타서 ${esc(b.alight)}에서 내려요</small></div></div>`;", 1),
+    ("`<small><span class=\"ko\">${esc(b.board)}</span>${b.board_zh ? '（' + esc(b.board_zh) + '）' : ''} 上车 → <span class=\"ko\">${esc(b.alight)}</span>${b.alight_zh ? '（' + esc(b.alight_zh) + '）' : ''} 下车</small>` + busHow() + '</div></div>';",
+     "`<small>${esc(b.board)}에서 타서 ${esc(b.alight)}에서 내려요</small>` + busHow() + '</div></div>';", 1),
     ('`<small>这班公交比较慢（步行约 <span class="num">${b.walk_min}</span> 分钟）</small>`', '`<small>이 버스는 오래 걸려요 (걸어서 가면 약 <span class="num">${b.walk_min}</span>분)</small>`', 1),
     ('<span class="ic">🚌</span><div>没有找到不用换乘的公交<small>可能需要换乘，请点下面的链接查看</small></div></div>',
      '<span class="ic">버스</span><div>갈아타지 않고 가는 버스를 못 찾았어요<small>갈아타야 할 수 있어요. 아래 링크에서 확인해 보세요</small></div></div>', 1),
@@ -164,8 +173,11 @@ R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 �
     ('<div class="n">🏨</div>', '<div class="n">출발</div>', 2),
     ('<h3 class="ko">${esc(d.start.name)}</h3>', '<h3>${esc(d.start.name)}</h3>', 1),
     ('<h3>回到出发地</h3>', '<h3>출발한 곳으로 돌아와요</h3>', 1),
-    ("`如果乘车路段全部坐出租车：大约 <b class=\"num\">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b> 韩元` : '全程都可以步行。';",
-     "`차를 타는 구간을 모두 택시로 가면 대략 <b class=\"num\">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b>원` : '모두 걸어서 갈 수 있어요.';", 1),
+    ("`如果乘车路段全部坐出租车：大约 <b class=\"num\">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b> 韩元（一辆车）` : '全程都可以步行。';",
+     "`차를 타는 구간을 모두 택시로 가면 대략 <b class=\"num\">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b>원 (차 한 대)` : '모두 걸어서 갈 수 있어요.';", 1),
+    ("`<br>全部坐公交：每人大约 <b class=\"num\">${bLo === bHi ? won(bLo) : won(bLo) + '~' + won(bHi)}</b> 韩元`", "`<br>모두 버스로 가면 한 사람에 대략 <b class=\"num\">${bLo === bHi ? won(bLo) : won(bLo) + '~' + won(bHi)}</b>원`", 1),
+    ("`<br><span class=\"num\">${rides.length}</span> 段乘车路段中有 <span class=\"num\">${busLegs.length}</span> 段有直达公交（每人大约 <span class=\"num\">${bLo === bHi ? won(bLo) : won(bLo) + '~' + won(bHi)}</span> 韩元），其余路段需要换乘或坐出租车`",
+     "`<br>차를 타는 <span class=\"num\">${rides.length}</span>구간 중 <span class=\"num\">${busLegs.length}</span>구간은 한 번에 가는 버스가 있어요 (한 사람에 대략 <span class=\"num\">${bLo === bHi ? won(bLo) : won(bLo) + '~' + won(bHi)}</span>원). 나머지는 갈아타거나 택시를 타야 해요`", 1),
     ('`公交票价：干线·支线 1,150 韩元（刷交通卡），急行 2,000~3,000 韩元，机场大巴 600 路 4,500~5,500 韩元（${esc(fb.bus_asof)} 标准）。`',
      '`버스 요금: 간선·지선 1,150원(교통카드), 급행 2,000~3,000원, 공항리무진 600번 4,500~5,500원 (${esc(fb.bus_asof)} 기준).`', 1),
     ('`出租车费用是估算：起步价 ${won(fb.taxi_base)} 韩元（${fb.taxi_base_m / 1000} 公里），之后每 ${fb.taxi_step_m} 米 ${fb.taxi_step_won} 韩元（${esc(fb.taxi_asof)} 标准）。堵车时会更贵，请以计价器为准。`',
@@ -185,6 +197,7 @@ R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 �
 
 # 택시 기사에게 보여주는 창(중국어 이용자용)은 한국어 페이지에서 통째로 뺌
 CUTS = [
+    (r"    return '<details class=\"how\">.*?</details>';\n", "    return '';\n"),                 # 버스 타는 법(외국인용)
     (r"\n  #show \{.*?\n  #show button \{[^\n]*\n", "\n"),                                             # 창 모양(CSS)
     (r'<div id="show" role="dialog".*?</div>\n</div>\n\n', ""),                                        # 창(HTML)
     (r"    const b = e\.target\.closest\('\[data-show\]'\); if \(!b \|\| !last\) return;\n.*?\n  \}\);\n"
@@ -193,7 +206,8 @@ CUTS = [
 ]
 
 
-def build(src):
+def apply(src, R, CUTS, keep):
+    """zh.html 에 (찾을 글자 → 바꿀 글자) 목록과 뺄 부분을 적용. keep = 남아도 되는 중국어 글자"""
     out = src
     for old, new, n in R:
         got = out.count(old)
@@ -204,10 +218,14 @@ def build(src):
         out, k = re.subn(pat, new, out, count=1, flags=re.S)
         if k != 1:
             raise SystemExit(f"zh.html 에서 뺄 부분을 못 찾았어요: {pat[:80]}")
-    left = sorted(set(re.findall(r"[一-鿿]+", out)) - {"中文"})
+    left = sorted(set(re.findall("[\u4e00-\u9fff]+", out)) - set(keep))
     if left:
-        raise SystemExit("한국어 페이지에 중국어 글자가 남았어요: " + ", ".join(left[:20]))
+        raise SystemExit("바꾼 페이지에 중국어 글자가 남았어요: " + ", ".join(left[:20]))
     return out
+
+
+def build(src):
+    return apply(src, R, CUTS, {"中文"})
 
 
 if __name__ == "__main__":

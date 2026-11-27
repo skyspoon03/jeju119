@@ -148,3 +148,41 @@ def test_누가_많이_가는_곳인가(client):
     assert all(s["fdong"]["of"] == 43 for s in zh["stops"]) and zh["aud_basis"]["china_share_pct"] == saved["dongs_meta"]["china_share_pct"]
     sgp = client.get("/api/trip", params={"start": "서귀포", "start_xy": "33.2497,126.5640", "want": "sight", "pace": "half", "lang": "ko"}).json()
     assert {"정방폭포", "천지연폭포"} <= {s["name"] for s in sgp["stops"] if s.get("popular")}      # 내국인 입장객 1위·8위
+
+
+def test_영어_페이지_쇼핑_돌아가는_밝은_길_QR(client):
+    """[2026-11-27] 영어 하루 코스(/en), 쇼핑 고르기, 숙소로 돌아가는 밝은 길, 숙소용 QR 만들기(/qr)"""
+    import os, sys, re
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.join(root, "tools"))
+    import build_trip_en
+    zh = open(os.path.join(root, "pages", "zh.html"), encoding="utf-8").read()
+    saved = open(os.path.join(root, "pages", "en.html"), encoding="utf-8").read()
+    assert build_trip_en.build(zh) == saved, "zh.html 을 고쳤으면 python tools/build_trip_en.py 로 en.html 을 다시 만들어 주세요"
+    r = client.get("/en")
+    assert r.status_code == 200 and "Plan my route" in r.text and "lang: 'en'" in r.text and "Show to driver" in r.text
+    assert not (set(re.findall(r"[\u4e00-\u9fff]+", r.text)) - {"中文"})
+    for p in ("/zh", "/trip", "/en"):                                                   # 세 페이지 모두 쇼핑·버스로 다닐 때 비용·돌아가는 밝은 길이 있음
+        h = client.get(p).text
+        assert 'data-w="shop"' in h and "busLegs" in h and "night_return" in h, p
+    assert "First time on a Jeju bus?" in r.text and "details class" not in client.get("/trip").text.split("function busHow")[1].split("function nightReturn")[0]
+    q = client.get("/qr")
+    assert q.status_code == 200 and "qrcode" in q.text and "Kazuhiko Arase" in q.text and "{{" not in q.text and 'href="/qr"' in client.get("/ads").text
+    # 영어: 관광지 이름·외국인 기준 추천
+    en = client.get("/api/trip", params={"start": "City Hall", "start_xy": "33.4996,126.5312", "want": "sight", "pace": "day", "lang": "en"}).json()
+    assert en["success"] and en["lang"] == "en" and en["audience"] == "foreign"
+    mok = [s for s in en["stops"] if s["name"] == "제주목관아"]
+    assert mok and mok[0]["popular"] and mok[0]["name_en"].startswith("Jeju Mokgwana") and all("lang=zh" not in l["map_url"] for l in en["legs"])
+    # 돌아가는 밝은 길: 서귀포 시내 반나절(마지막 구간을 걸어서 돌아옴)
+    sg = client.get("/api/trip", params={"start": "서귀포", "start_xy": "33.2497,126.5640", "want": "sight", "pace": "half", "lang": "ko"}).json()
+    last = sg["legs"][-1]
+    assert last["mode"] == "walk" and "밝은+길" in last["map_url"].replace("%EB%B0%9D%EC%9D%80+%EA%B8%B8", "밝은+길")
+    nr = last.get("night_return")
+    assert nr and nr["min"] >= 1 and nr["dark_m"] <= nr["short_dark_m"] and nr["dist_m"] >= nr["short_dist_m"] * 0.99      # 밝은 길은 짧은 길보다 어둡지 않음
+    assert all("night_return" not in l for l in sg["legs"][:-1])                         # 마지막 구간에만
+    # 쇼핑: 고르면 계획에 한 자리 들어감 (시험 서버는 카카오가 없어 동문재래시장처럼 좌표가 내장된 곳만 나옴)
+    sh = client.get("/api/trip", params={"start": "제주시청", "start_xy": "33.4996,126.5312", "want": "sight,shop", "pace": "half", "lang": "zh"}).json()
+    assert sh["success"] and "shop" in sh["wants"]
+    shops = [s for s in sh["stops"] if s["kind"] == "shop"]
+    assert len(shops) <= 1 and all(s["shop_type"] in ("market", "street", "dutyfree") and s["name_zh"] for s in shops)
+    assert len({s["name"] for s in sh["stops"]}) == len(sh["stops"])                     # 같은 곳이 볼거리와 쇼핑으로 두 번 나오지 않음

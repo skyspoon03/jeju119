@@ -91,6 +91,12 @@
   .leg b { font-weight: 700; }
   .leg small { color: var(--sub); font-size: 12.5px; display: block; }
   .leg a { color: var(--sea-deep); font-size: 13px; }
+  .leg details.how { margin-top: 6px; font-size: 13px; }
+  .leg details.how summary { cursor: pointer; color: var(--sea-deep); }
+  .leg details.how ul { margin: 6px 0 2px 18px; color: var(--sub); }
+  .leg details.how li { margin: 3px 0; }
+  .leg .line.nr { margin-top: 8px; padding: 9px 10px; border-radius: 10px; background: var(--night); color: #fff; }
+  .leg .line.nr small, .leg .line.nr .ic { color: #D5DBE2; }
 
   .total { margin-top: 16px; font-size: 14px; }
   .total b { font-size: 16px; }
@@ -132,6 +138,7 @@
         <button type="button" class="chip" data-w="sea" aria-pressed="false">바다</button>
         <button type="button" class="chip" data-w="food" aria-pressed="true">맛집 거리</button>
         <button type="button" class="chip" data-w="cafe" aria-pressed="true">카페 거리</button>
+        <button type="button" class="chip" data-w="shop" aria-pressed="false">쇼핑</button>
       </div>
     </div>
     <div class="field">
@@ -146,7 +153,7 @@
       <label class="check"><input type="checkbox" id="quiet"> 관광객이 많은 동네는 되도록 피하기</label>
     </div>
     <button class="go" id="go" type="submit">코스 짜기</button>
-    <p class="hint">가입하지 않아도 돼요. 내 위치는 이번 계산에만 쓰고 저장하지 않아요. <a href="/zh">中文</a></p>
+    <p class="hint">가입하지 않아도 돼요. 내 위치는 이번 계산에만 쓰고 저장하지 않아요. <a href="/zh">中文</a> · <a href="/en">English</a></p>
   </form>
 
   <div id="msg" role="status" aria-live="polite"></div>
@@ -172,7 +179,8 @@
   const won = n => Number(n).toLocaleString('en-US');
   const big = n => n >= 10000 ? Math.round(n / 10000) + '만' : won(n);
   const km = m => m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m / 10) * 10 + 'm';
-  const KIND = { sight: '볼거리', sea: '바다', food: '맛집 거리', cafe: '카페 거리', halal: '할랄 식당' };
+  const KIND = { sight: '볼거리', sea: '바다', food: '맛집 거리', cafe: '카페 거리', halal: '할랄 식당', shop: '쇼핑' };
+  const SHOP = { market: '전통시장', street: '상점가', dutyfree: '면세점' };
   const ERR = { no_start: '숙소나 출발하는 곳을 적거나 ‘내 위치’를 눌러 주세요.', start_not_found: '그 장소를 찾지 못했어요. 다른 이름이나 주소로 적어 보세요.',
                 out_of_jeju: '제주 밖의 장소예요. 제주 안의 장소를 적어 주세요.', nothing_near: '근처에서 알맞은 곳을 찾지 못했어요. 하고 싶은 것을 더 고르거나 ‘하루’를 골라 보세요.',
                 no_want: '하고 싶은 것을 하나 이상 골라 주세요.', error: '코스를 짜다가 문제가 생겼어요. 잠시 뒤에 다시 해 주세요.' };
@@ -241,6 +249,7 @@
     h += '<div class="tags">';
     if (s.partner) h += '<span class="tag ad">광고 (제휴 가게)</span>';
     h += `<span class="tag">${esc(s.partner ? (s.kind === 'cafe' ? '카페' : '음식점') : KIND[s.kind] || '')}</span>`;
+    if (s.shop_type && SHOP[s.shop_type]) h += `<span class="tag">${SHOP[s.shop_type]}</span>`;
     if (s.halal) h += '<span class="tag">할랄</span>';
     if (s.night_view) h += '<span class="tag">야경</span>';
     h += crowdTag(s.crowd) + whoTags(s) + '</div>';
@@ -259,11 +268,24 @@
        + (s.phone ? `<a href="tel:${esc(s.phone)}">전화 ${esc(s.phone)}</a>` : '') + '</div></div></li>';
     return h;
   }
+  // [2026-11-27] 버스 타는 법: 2025 실태조사에서 외국인 불만 1위가 '대중교통 이용이 불편함'(21.4%). 코스에서 처음 나오는 버스 구간에만 붙임.
+  //  결제 수단은 2024-08(제로페이 QR: 알리페이·위챗페이)·2026-06(헤드라인제주) 보도로 확인한 것만 적음. 현금 승차는 확인하지 못해 적지 않음
+  let howShown = false;
+  function busHow() {
+    if (howShown) return ''; howShown = true;
+    return '';
+  }
+  function nightReturn(l) {
+    const r = l.night_return; if (!r) return '';
+    return `<div class="line nr"><span class="ic">밤</span><div><b>밤에 걸어서 돌아올 때: 밝은 길로 약 <span class="num">${r.min}</span>분</b> (약 ${km(r.dist_m)})`
+      + `<small>${r.dark_n ? `이 길에도 어두운 구간이 <span class="num">${r.dark_n}</span>곳 있어요 (모두 약 ${km(r.dark_m)})` : '이 길에는 어두운 구간이 없어요'}`
+      + `${r.short_dark_m > r.dark_m ? `. 가장 짧은 길은 약 ${km(r.short_dark_m)}가 어두워서 이 길을 추천해요` : ''}. ‘어두운 구간’은 200m 안에 가로등이 5개보다 적은 곳이고, 공공 가로등 자료로 계산한 참고 정보예요 (리조트·시설이 따로 단 조명은 자료에 없어요).</small></div></div>`;
+  }
   function carHTML(l) { return l.taxi && l.taxi.min ? `<div class="line"><span class="ic">차</span><div><b>차로 약 <span class="num">${l.taxi.min}</span>분</b> (약 ${km(l.dist_m)})</div></div>` : ''; }      // [2026-11-27] 한국어 페이지에서만 '차로 N분'을 먼저 보여 줌 (내국인은 렌터카를 주로 써서) — tools/build_trip_ko.py
   function legHTML(l, night) {
     if (l.mode === 'walk') {
       return `<li class="leg walk"><div class="line"><span class="ic">걷기</span><div><b>걸어서 약 <span class="num">${l.min}</span>분</b> (약 ${km(l.dist_m)})`
-           + `<small><a href="${esc(l.map_url)}">${night ? '밝은 길로 가는 길 보기' : '걷는 길 보기'}</a></small></div></div></li>`;
+           + `<small><a href="${esc(l.map_url)}">${(night || l.night_return) ? '밝은 길로 가는 길 보기' : '걷는 길 보기'}</a></small></div></div>` + nightReturn(l) + '</li>';
     }
     let h = '<li class="leg">' + carHTML(l);
     if (l.bus) {
@@ -271,7 +293,7 @@
       h += `<div class="line"><span class="ic">버스</span><div><b><span class="num">${esc(b.no)}</span>번 버스</b> · 약 <span class="num">${b.min}</span>분 (걷기·기다리는 시간 포함)`
          + (fare ? ` · <b class="num">${fare}</b>` : '')
          + (b.slow ? `<small>이 버스는 오래 걸려요 (걸어서 가면 약 <span class="num">${b.walk_min}</span>분)</small>` : '')
-         + `<small>${esc(b.board)}에서 타서 ${esc(b.alight)}에서 내려요</small></div></div>`;
+         + `<small>${esc(b.board)}에서 타서 ${esc(b.alight)}에서 내려요</small>` + busHow() + '</div></div>';
     } else {
       h += '<div class="line"><span class="ic">버스</span><div>갈아타지 않고 가는 버스를 못 찾았어요<small>갈아타야 할 수 있어요. 아래 링크에서 확인해 보세요</small></div></div>';
     }
@@ -292,12 +314,19 @@
     if (d.quiet) notes += '<p class="note">관광객이 적은 동네를 먼저 골랐어요.</p>';
     if (d.prefer_hit) notes += '<p class="note">내국인 관광객이 많이 찾는 관광지를 먼저 골랐어요. (위에서 끌 수 있어요)</p>';
     $('notes').innerHTML = notes;
+    howShown = false;
     let h = `<li class="stop home"><div class="n">출발</div><div class="body"><h3>${esc(d.start.name)}</h3></div></li>`;
     d.stops.forEach((s, i) => { h += legHTML(d.legs[i], d.night) + stopHTML(s, i); });
     h += legHTML(d.legs[n], d.night) + `<li class="stop home"><div class="n">출발</div><div class="body"><h3>출발한 곳으로 돌아와요</h3></div></li>`;
     $('tl').innerHTML = h;
     const rides = d.legs.filter(l => l.mode === 'ride');
-    $('total').innerHTML = rides.length ? `차를 타는 구간을 모두 택시로 가면 대략 <b class="num">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b>원` : '모두 걸어서 갈 수 있어요.';
+    // [2026-11-27] 버스로 다닐 때 / 택시로 다닐 때 차비를 나란히 (실태조사: 외국인 불만 3위가 '음식 가격', 주 교통수단이 택시·버스)
+    const busLegs = rides.filter(l => l.bus && l.bus.fare);
+    const bLo = busLegs.reduce((a, l) => a + l.bus.fare[0], 0), bHi = busLegs.reduce((a, l) => a + l.bus.fare[1], 0);
+    let cost = rides.length ? `차를 타는 구간을 모두 택시로 가면 대략 <b class="num">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b>원 (차 한 대)` : '모두 걸어서 갈 수 있어요.';
+    if (rides.length && busLegs.length === rides.length) cost += `<br>모두 버스로 가면 한 사람에 대략 <b class="num">${bLo === bHi ? won(bLo) : won(bLo) + '~' + won(bHi)}</b>원`;
+    else if (rides.length && busLegs.length) cost += `<br>차를 타는 <span class="num">${rides.length}</span>구간 중 <span class="num">${busLegs.length}</span>구간은 한 번에 가는 버스가 있어요 (한 사람에 대략 <span class="num">${bLo === bHi ? won(bLo) : won(bLo) + '~' + won(bHi)}</span>원). 나머지는 갈아타거나 택시를 타야 해요`;
+    $('total').innerHTML = cost;
     const fb = d.fare_basis;
     $('fine').innerHTML = [
       (d.aud_basis.rentcar_pct ? `내국인 관광객은 렌터카를 가장 많이 써서(2025년 실태조사 ${d.aud_basis.rentcar_pct}%), 차로 가는 시간을 먼저 보여 줘요. 주차할 곳은 따로 확인해 주세요.` : ''),
