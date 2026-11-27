@@ -95,3 +95,24 @@ def test_소개_페이지와_메뉴(client):
     assert 'href="/verify"' in client.get("/map").text
     assert "첫 제휴 가게를 기다리고" not in client.get("/ads").text
     assert "실험용" not in client.get("/sources").text
+
+
+def test_한국어_하루_코스_페이지(client):
+    """[2026-11-27] /trip 은 중국어 페이지(zh.html)에서 만든 한국어 페이지. 한쪽만 고치고 잊지 않게, 다시 만든 것과 저장된 파일이 같은지 봄"""
+    import os, sys, re
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.join(root, "tools"))
+    import build_trip_ko
+    zh = open(os.path.join(root, "pages", "zh.html"), encoding="utf-8").read()
+    saved = open(os.path.join(root, "pages", "trip.html"), encoding="utf-8").read()
+    assert build_trip_ko.build(zh) == saved, "zh.html 을 고쳤으면 python tools/build_trip_ko.py 로 trip.html 을 다시 만들어 주세요"
+    r = client.get("/trip")
+    assert r.status_code == 200 and "코스 짜기" in r.text and "lang: 'ko'" in r.text
+    assert not (set(re.findall(r"[\u4e00-\u9fff]+", r.text)) - {"中文"})          # 한국어 페이지에 중국어 글자가 남지 않음 (중국어 페이지 링크 글자만)
+    assert 'href="/trip"' in client.get("/zh").text and 'href="/zh"' in r.text and 'href="/trip"' in client.get("/map").text
+    ko = client.get("/api/trip", params={"start": "제주시청", "want": "sight,food,cafe", "pace": "half", "lang": "ko"}).json()
+    zhj = client.get("/api/trip", params={"start": "제주시청", "want": "sight,food,cafe", "pace": "half"}).json()
+    assert ko.get("success") == zhj.get("success")
+    if ko.get("success"):
+        assert [s["name"] for s in ko["stops"]] == [s["name"] for s in zhj["stops"]]      # 고르는 방법은 두 언어가 같음 (글자만 다름)
+        assert all("lang=zh" not in l["map_url"] for l in ko["legs"]) and all("lang=zh" in l["map_url"] for l in zhj["legs"])

@@ -110,7 +110,7 @@
 
   /* [수정 2026-10-15 #33] 처음 온 사람을 위한 소개 */
   .brand > div { flex: 1; }
-  .pageLinks { display: flex; gap: 14px; padding: 14px 22px 22px; font-size: 13px; }
+  .pageLinks { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 14px 22px 22px; font-size: 13px; }   /* [2026-11-27] 링크가 늘어 한 줄에 안 들어가면 다음 줄로 */
   .pageLinks a { color: var(--sub); text-decoration: none; }
   .pageLinks a:hover { color: var(--ink); text-decoration: underline; }
   #helpBtn, #langBtn { flex: none; border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 6px 12px;
@@ -746,7 +746,7 @@
         <ul class="others" id="bOthers"></ul>
       </div>
     </div>
-    <nav class="pageLinks" aria-label="안내 페이지" data-zh-aria-label="说明页面"><a href="/guide" target="_blank" data-zh="使用指南" data-zh-title="韩文页面">사용 안내</a><a href="/analysis" target="_blank" data-zh="数据分析" data-zh-title="韩文页面">데이터 분석</a><a href="/verify" target="_blank" data-zh="数据验证" data-zh-title="韩文页面">데이터 검증</a><a href="/sources" target="_blank" data-zh="数据来源" data-zh-title="韩文页面">데이터 출처</a><a href="/privacy" target="_blank" data-zh="隐私政策" data-zh-title="韩文页面">개인정보</a></nav>
+    <nav class="pageLinks" aria-label="안내 페이지" data-zh-aria-label="说明页面"><a href="/trip" target="_blank" data-zh="一日路线" data-zh-href="/zh">하루 코스</a><a href="/guide" target="_blank" data-zh="使用指南" data-zh-title="韩文页面">사용 안내</a><a href="/analysis" target="_blank" data-zh="数据分析" data-zh-title="韩文页面">데이터 분석</a><a href="/verify" target="_blank" data-zh="数据验证" data-zh-title="韩文页面">데이터 검증</a><a href="/sources" target="_blank" data-zh="数据来源" data-zh-title="韩文页面">데이터 출처</a><a href="/privacy" target="_blank" data-zh="隐私政策" data-zh-title="韩文页面">개인정보</a></nav>
   </div>
 </aside>
 
@@ -876,6 +876,7 @@
     if (!ZH) return;
     document.title = '安心济州 步行地图';
     document.querySelectorAll('[data-zh]').forEach(el => { el.innerHTML = el.dataset.zh; });
+    document.querySelectorAll('[data-zh-href]').forEach(el => { el.setAttribute('href', el.dataset.zhHref); });   // [2026-11-27] 중국어 화면에서는 중국어 페이지로
     ['placeholder', 'title', 'aria-label'].forEach(a => document.querySelectorAll(`[data-zh-${a}]`).forEach(el => el.setAttribute(a, el.getAttribute(`data-zh-${a}`))));
     const dl = document.createElement('datalist'); dl.id = 'zhPlaces';
     dl.innerHTML = Object.keys(ZH_PLACES).map(z => `<option value="${z}">`).join('');

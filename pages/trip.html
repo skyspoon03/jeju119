@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>안심제주 · 오늘 어디 갈까</title>
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<meta name="description" content="숙소를 적으면 근처 볼거리·맛집 거리·카페 거리를 이어서 하루 코스를 짜 주고, 걷기·버스·택시 대략 요금을 알려 드려요.">
+<!-- [2026-11-27] 한국어 '하루 코스' 페이지. pages/zh.html 에서 tools/build_trip_ko.py 로 만든 파일 — 여기를 직접 고치지 말고 zh.html 이나 그 스크립트를 고친 뒤 다시 만들 것 -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+  :root {
+    --ink: #191F28; --sub: #4E5968; --faint: #8B95A1; --line: #E5E8EB; --bg: #F2F4F6; --paper: #FFFFFF;
+    --sea: #2272EB; --sea-deep: #1B5BC0; --sea-soft: #E8F1FE;
+    --lamp: #EE7A1A; --lamp-soft: #FBE3C9; --night: #333D4B; --store: #2E8B57; --warn: #B4541A;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { font-family: 'Pretendard', -apple-system, 'Malgun Gothic', sans-serif; color: var(--ink);
+         background: var(--bg); -webkit-font-smoothing: antialiased; line-height: 1.55; }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--sea); outline-offset: 2px; }
+  .num { font-variant-numeric: tabular-nums; }
+  .ko { font-family: 'Pretendard', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 0 16px 48px; }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 16px 0 14px; }
+  header b { font-size: 18px; font-weight: 800; letter-spacing: .2px; }
+  header span { display: block; font-size: 12.5px; color: var(--sub); }
+  header a { margin-left: auto; flex: none; font-size: 13px; color: var(--sea-deep); text-decoration: none; border: 1px solid var(--line);
+             background: var(--paper); border-radius: 999px; padding: 6px 12px; }
+
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .field + .field { margin-top: 16px; }
+  .field > label, .field > .lab { display: block; font-size: 13px; font-weight: 700; color: var(--sub); margin-bottom: 8px; }
+  .row { display: flex; gap: 8px; }
+  input[type=text] { flex: 1; min-width: 0; height: 46px; border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; background: var(--paper); font-size: 16px; }
+  input[type=text]:focus { border-color: var(--sea); outline: none; box-shadow: 0 0 0 3px var(--sea-soft); }
+  .ghost { flex: none; height: 46px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); font-size: 14px; cursor: pointer; white-space: nowrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); font-size: 14.5px; cursor: pointer; }
+  .chip[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 700; }
+  .chips.small .chip { min-height: 34px; font-size: 13.5px; padding: 0 12px; color: var(--sub); }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .seg .chip { border-radius: 10px; min-height: 52px; line-height: 1.25; }
+  .seg .chip small { display: block; font-size: 12px; font-weight: 400; opacity: .85; }
+  .check { display: flex; align-items: center; gap: 10px; font-size: 14.5px; cursor: pointer; min-height: 40px; }
+  .check input { width: 20px; height: 20px; accent-color: var(--sea); }
+  .go { width: 100%; height: 52px; margin-top: 18px; border: 0; border-radius: 999px; background: var(--ink); color: #fff; font-size: 16.5px; font-weight: 800; cursor: pointer; }
+  .go:disabled { opacity: .6; cursor: default; }
+  .hint { font-size: 12.5px; color: var(--faint); margin-top: 8px; }
+  .hint a { color: var(--sea-deep); }
+
+  #msg { margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-size: 14.5px; display: none; }
+  #msg.loading { display: block; background: var(--sea-soft); color: var(--sea-deep); }
+  #msg.error { display: block; background: #FCEBE4; color: var(--warn); }
+
+  #result { display: none; margin-top: 18px; }
+  .sum { font-size: 15px; }
+  .sum b { font-size: 17px; }
+  .note { margin-top: 8px; font-size: 13.5px; color: var(--sub); }
+  .note.night { color: #fff; background: var(--night); border-radius: 10px; padding: 9px 12px; }
+  #kmap { height: 260px; border-radius: 14px; border: 1px solid var(--line); margin-top: 14px; overflow: hidden; background: #E9EDEB; display: none; }
+  .pin { width: 26px; height: 26px; border-radius: 50%; background: var(--sea); color: #fff; font-size: 13px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .pin.home { background: var(--ink); }
+
+  ol.tl { list-style: none; margin-top: 16px; }
+  .stop { display: grid; grid-template-columns: 34px 1fr; gap: 10px; }
+  .stop .n { width: 34px; height: 34px; border-radius: 50%; background: var(--sea); color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+  .stop.home .n { background: var(--ink); font-size: 12px; }
+  .stop .body { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 13px 14px; min-width: 0; }
+  .stop.home .body { background: transparent; border: 0; padding: 5px 0; }
+  .stop h3 { font-size: 17px; font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; }
+  .stop .kname { font-size: 13px; color: var(--sub); margin-top: 1px; overflow-wrap: anywhere; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--bg); color: var(--sub); border: 1px solid var(--line); }
+  .tag.ad { background: var(--lamp-soft); border-color: transparent; color: #8A4307; font-weight: 700; }
+  .tag.quiet { background: #E4F3EA; border-color: transparent; color: #1E6B41; }
+  .tag.busy { background: #FCEBE4; border-color: transparent; color: var(--warn); }
+  .stop p { font-size: 14px; color: var(--ink); margin-top: 8px; overflow-wrap: anywhere; }
+  .stop p.sub { color: var(--sub); font-size: 13px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .acts a, .acts button { font-size: 13.5px; min-height: 36px; padding: 0 12px; display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--sea-deep); text-decoration: none; cursor: pointer; }
+  .leg { margin: 0 0 0 16px; padding: 10px 0 10px 27px; border-left: 2px dashed var(--line); font-size: 14px; }
+  .leg.walk { border-left-style: solid; border-left-color: var(--sea); }
+  .leg .line { display: flex; gap: 8px; align-items: baseline; }
+  .leg .line + .line { margin-top: 5px; }
+  .leg .ic { flex: none; width: 30px; font-size: 12px; font-weight: 700; color: var(--sub); }
+  .leg b { font-weight: 700; }
+  .leg small { color: var(--sub); font-size: 12.5px; display: block; }
+  .leg a { color: var(--sea-deep); font-size: 13px; }
+
+  .total { margin-top: 16px; font-size: 14px; }
+  .total b { font-size: 16px; }
+  .fb { margin-top: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14.5px; }
+  .fb button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); cursor: pointer; font-size: 14.5px; }
+  .fb button[aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .fine { margin-top: 18px; font-size: 12.5px; color: var(--faint); }
+  .fine li { margin: 3px 0 3px 16px; }
+
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#191F28"/><path d="M9 21c3-7 4-10 7-10s4 3 7 10" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="9" r="2.6" fill="#FFC83D"/></svg>
+    <div><b>안심제주</b><span>오늘 어디 갈까 · 숙소 근처 하루 코스</span></div>
+    <a href="/map">지도에서 길찾기</a>
+  </header>
+
+  <form class="card" id="f" autocomplete="off">
+    <div class="field">
+      <label for="start">숙소나 출발하는 곳</label>
+      <div class="row">
+        <input type="text" id="start" placeholder="호텔 이름, 주소, 관광지" enterkeyhint="go">
+        <button type="button" class="ghost" id="here">내 위치</button>
+      </div>
+      <div class="chips small" id="quick" style="margin-top:8px" aria-label="자주 쓰는 출발지">
+        <button type="button" class="chip" data-q="제주시청">제주시청</button>
+        <button type="button" class="chip" data-q="동문시장">동문시장</button>
+        <button type="button" class="chip" data-q="연동">연동</button>
+        <button type="button" class="chip" data-q="노형동">노형동</button>
+        <button type="button" class="chip" data-q="제주공항">제주공항</button>
+      </div>
+    </div>
+    <div class="field">
+      <span class="lab">하고 싶은 것 (여러 개 고를 수 있어요)</span>
+      <div class="chips" id="wants" role="group" aria-label="하고 싶은 것">
+        <button type="button" class="chip" data-w="sight" aria-pressed="true">볼거리</button>
+        <button type="button" class="chip" data-w="sea" aria-pressed="false">바다</button>
+        <button type="button" class="chip" data-w="food" aria-pressed="true">맛집 거리</button>
+        <button type="button" class="chip" data-w="cafe" aria-pressed="true">카페 거리</button>
+      </div>
+    </div>
+    <div class="field">
+      <span class="lab">시간</span>
+      <div class="seg" id="pace" role="group" aria-label="시간">
+        <button type="button" class="chip" data-p="half" aria-pressed="true">반나절<small>3곳</small></button>
+        <button type="button" class="chip" data-p="day" aria-pressed="false">하루<small>5곳</small></button>
+      </div>
+    </div>
+    <div class="field">
+      <label class="check"><input type="checkbox" id="quiet"> 관광객이 많은 동네는 되도록 피하기</label>
+    </div>
+    <button class="go" id="go" type="submit">코스 짜기</button>
+    <p class="hint">가입하지 않아도 돼요. 내 위치는 이번 계산에만 쓰고 저장하지 않아요. <a href="/zh">中文</a></p>
+  </form>
+
+  <div id="msg" role="status" aria-live="polite"></div>
+
+  <section id="result" aria-live="polite">
+    <div class="sum" id="sum"></div>
+    <div id="notes"></div>
+    <div id="kmap"></div>
+    <ol class="tl" id="tl"></ol>
+    <div class="total" id="total"></div>
+    <div class="fb" id="fb"><span>이 코스 어땠나요?</span>
+      <button type="button" data-r="up" aria-pressed="false">좋아요</button>
+      <button type="button" data-r="down" aria-pressed="false">별로예요</button>
+      <span id="fbDone" style="color:var(--sub);font-size:13px"></span></div>
+    <ul class="fine" id="fine"></ul>
+  </section>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const won = n => Number(n).toLocaleString('en-US');
+  const km = m => m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m / 10) * 10 + 'm';
+  const KIND = { sight: '볼거리', sea: '바다', food: '맛집 거리', cafe: '카페 거리', halal: '할랄 식당' };
+  const ERR = { no_start: '숙소나 출발하는 곳을 적거나 ‘내 위치’를 눌러 주세요.', start_not_found: '그 장소를 찾지 못했어요. 다른 이름이나 주소로 적어 보세요.',
+                out_of_jeju: '제주 밖의 장소예요. 제주 안의 장소를 적어 주세요.', nothing_near: '근처에서 알맞은 곳을 찾지 못했어요. 하고 싶은 것을 더 고르거나 ‘하루’를 골라 보세요.',
+                no_want: '하고 싶은 것을 하나 이상 골라 주세요.', error: '코스를 짜다가 문제가 생겼어요. 잠시 뒤에 다시 해 주세요.' };
+  let hereXY = null, last = null;
+
+  // 고르기 단추
+  $('wants').addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    const on = b.getAttribute('aria-pressed') !== 'true';
+    b.setAttribute('aria-pressed', on);
+  });
+  $('pace').addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    $('pace').querySelectorAll('.chip').forEach(x => x.setAttribute('aria-pressed', x === b));
+  });
+  $('quick').addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    $('start').value = b.dataset.q; hereXY = null;
+  });
+  $('start').addEventListener('input', () => { hereXY = null; });
+  $('here').addEventListener('click', () => {
+    if (!navigator.geolocation) return msg('error', '이 브라우저에서는 위치를 알 수 없어요. 장소를 직접 적어 주세요.');
+    msg('loading', '내 위치를 찾고 있어요…');
+    navigator.geolocation.getCurrentPosition(p => {
+      hereXY = p.coords.latitude.toFixed(6) + ',' + p.coords.longitude.toFixed(6);
+      $('start').value = '내 위치'; msg();
+    }, () => msg('error', '위치를 알 수 없었어요. 위치 권한을 허용하거나 장소를 직접 적어 주세요.'), { enableHighAccuracy: true, timeout: 10000 });
+  });
+
+  function msg(kind, text) { const m = $('msg'); m.className = kind || ''; m.textContent = text || ''; }
+
+  $('f').addEventListener('submit', async e => {
+    e.preventDefault();
+    const wants = [...$('wants').querySelectorAll('[aria-pressed=true]')].map(b => b.dataset.w);
+    const start = $('start').value.trim();
+    if (!wants.length) return msg('error', ERR.no_want);
+    if (!start && !hereXY) return msg('error', ERR.no_start);
+    const q = new URLSearchParams({ start, want: wants.join(','), pace: $('pace').querySelector('[aria-pressed=true]').dataset.p, quiet: $('quiet').checked ? '1' : '0', lang: 'ko' });
+    if (hereXY) q.set('start_xy', hereXY);
+    $('go').disabled = true; $('result').style.display = 'none'; msg('loading', '코스를 짜고 있어요… (몇 초 걸려요)');
+    try {
+      const d = await (await fetch('/api/trip?' + q.toString())).json();
+      if (!d.success) { msg('error', ERR[d.code] || ERR.error); return; }
+      msg(); last = d; render(d);
+    } catch (err) { msg('error', ERR.error); }
+    finally { $('go').disabled = false; }
+  });
+
+  function crowdTag(c) {
+    if (!c) return '';
+    const t = { quiet: ['quiet', '관광객이 적은 동네'], normal: ['', '관광객 보통'], busy: ['busy', '관광객이 많은 동네'] }[c.level]; if (!t) return '';
+    return `<span class="tag ${t[0]}" title="관광객 수 ${c.rank}위 (${c.of}개 동네 중)">${t[1]}</span>`;
+  }
+  function stopHTML(s, i) {
+    const street = (s.kind === 'food' || s.kind === 'cafe') && !s.partner;      // 가게 한 곳이 아니라 '가게가 모인 거리'
+    const head = street ? esc(KIND[s.kind]) : esc(s.name);
+    let h = `<li class="stop"><div class="n num">${i + 1}</div><div class="body"><h3>${head}</h3>`;
+    if (street) h += `<div class="kname">${esc(s.name)}</div>`;
+    h += '<div class="tags">';
+    if (s.partner) h += '<span class="tag ad">광고 (제휴 가게)</span>';
+    h += `<span class="tag">${esc(s.partner ? (s.kind === 'cafe' ? '카페' : '음식점') : KIND[s.kind] || '')}</span>`;
+    if (s.halal) h += '<span class="tag">할랄</span>';
+    if (s.night_view) h += '<span class="tag">야경</span>';
+    h += crowdTag(s.crowd) + '</div>';
+    if (s.partner && s.intro) h += `<p>${esc(s.intro)}</p>`;
+    if (s.partner && s.offer) h += `<p>혜택: ${esc(s.offer)}</p>`;
+    if ((s.kind === 'food' || s.kind === 'cafe') && !s.partner) {
+      h += `<p>200m 안에 ${s.kind === 'cafe' ? '카페가' : '음식점이'} <b class="num">${esc(s.count)}</b>곳 모여 있어요` + (s.kinds && s.kinds.length ? ` (${esc(s.kinds.join(', '))})` : '') + '</p>';
+      if (s.examples && s.examples.length) h += `<p class="sub">예: ${esc(s.examples.slice(0, 3).join(', '))}</p>`;
+      h += '<p class="sub">별점으로 고른 게 아니라 가게가 모여 있는 정도로 골랐어요. 가서 마음에 드는 곳을 골라 보세요.</p>';
+    }
+    if (s.kind === 'halal' && !s.partner) h += '<p class="sub">가게 이름으로 찾은 식당이에요. 할랄 인증 여부는 가게에 확인해 주세요.</p>';
+    if (s.address) h += `<p class="sub">${esc(s.address)}</p>`;
+    h += `<div class="acts"${s.partner && s.pid ? ` data-pid="${esc(s.pid)}"` : ''}>`
+       + `<a target="_blank" rel="noopener" href="https://map.kakao.com/link/map/${encodeURIComponent(s.name)},${s.lat},${s.lng}">카카오맵에서 보기</a>`
+       + (s.phone ? `<a href="tel:${esc(s.phone)}">전화 ${esc(s.phone)}</a>` : '') + '</div></div></li>';
+    return h;
+  }
+  function legHTML(l, night) {
+    if (l.mode === 'walk') {
+      return `<li class="leg walk"><div class="line"><span class="ic">걷기</span><div><b>걸어서 약 <span class="num">${l.min}</span>분</b> (약 ${km(l.dist_m)})`
+           + `<small><a href="${esc(l.map_url)}">${night ? '밝은 길로 가는 길 보기' : '걷는 길 보기'}</a></small></div></div></li>`;
+    }
+    let h = '<li class="leg">';
+    if (l.bus) {
+      const b = l.bus, fare = b.fare ? (b.fare[0] === b.fare[1] ? won(b.fare[0]) : won(b.fare[0]) + '~' + won(b.fare[1])) + '원' : '';
+      h += `<div class="line"><span class="ic">버스</span><div><b><span class="num">${esc(b.no)}</span>번 버스</b> · 약 <span class="num">${b.min}</span>분 (걷기·기다리는 시간 포함)`
+         + (fare ? ` · <b class="num">${fare}</b>` : '')
+         + `<small>${esc(b.board)}에서 타서 ${esc(b.alight)}에서 내려요</small></div></div>`;
+    } else {
+      h += '<div class="line"><span class="ic">버스</span><div>갈아타지 않고 가는 버스를 못 찾았어요<small>갈아타야 할 수 있어요. 아래 링크에서 확인해 보세요</small></div></div>';
+    }
+    const t = l.taxi;
+    h += `<div class="line"><span class="ic">택시</span><div><b>택시 대략 <span class="num">${won(t.low)}~${won(t.high)}</span>원</b>`
+       + (t.min ? ` · 약 <span class="num">${t.min}</span>분` : '') + ` (약 ${km(l.dist_m)})`
+       + (t.night ? '<small>심야 할증 20%를 넣은 금액이에요 (23:00~04:00)</small>' : '') + '</div></div>';
+    h += `<div class="line"><span class="ic"></span><div><a href="${esc(l.map_url)}">버스 노선과 정류장 보기</a></div></div></li>`;
+    return h;
+  }
+
+  function render(d) {
+    const n = d.stops.length;
+    $('sum').innerHTML = `<b>${esc(d.start.name)}</b>에서 출발해 돌아오는 코스 · <b class="num">${n}</b>곳 · 모두 약 <b class="num">${km(d.total_m)}</b>`;
+    let notes = '';
+    if (d.night) notes += `<p class="note night">지금은 밤이에요 (${esc(d.time)}). 걷는 구간 링크는 가로등이 많은 길을 먼저 추천해요.</p>`;
+    if (d.missing && d.missing.length) notes += `<p class="note">근처에서 충분히 찾지 못했어요: ${esc(d.missing.map(k => KIND[k] || k).join(', '))}</p>`;
+    if (d.quiet) notes += '<p class="note">관광객이 적은 동네를 먼저 골랐어요.</p>';
+    $('notes').innerHTML = notes;
+    let h = `<li class="stop home"><div class="n">출발</div><div class="body"><h3>${esc(d.start.name)}</h3></div></li>`;
+    d.stops.forEach((s, i) => { h += legHTML(d.legs[i], d.night) + stopHTML(s, i); });
+    h += legHTML(d.legs[n], d.night) + `<li class="stop home"><div class="n">출발</div><div class="body"><h3>출발한 곳으로 돌아와요</h3></div></li>`;
+    $('tl').innerHTML = h;
+    const rides = d.legs.filter(l => l.mode === 'ride');
+    $('total').innerHTML = rides.length ? `차를 타는 구간을 모두 택시로 가면 대략 <b class="num">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b>원` : '모두 걸어서 갈 수 있어요.';
+    const fb = d.fare_basis;
+    $('fine').innerHTML = [
+      `버스 요금: 간선·지선 1,150원(교통카드), 급행 2,000~3,000원, 공항리무진 600번 4,500~5,500원 (${esc(fb.bus_asof)} 기준).`,
+      `택시 요금은 어림값이에요: 기본 ${won(fb.taxi_base)}원(${fb.taxi_base_m / 1000}km), 이후 ${fb.taxi_step_m}m마다 ${fb.taxi_step_won}원 (${esc(fb.taxi_asof)} 기준). 길이 막히면 더 나와요. 실제 요금은 미터기를 따라요.`,
+      '‘관광객이 많은 / 적은 동네’는 제주관광빅데이터플랫폼의 동네별 월평균 관광객 수(이동통신 자료)로 나눈 것이고, 지금 사람이 많은지를 보여 주는 것은 아니에요.',
+      '‘광고’는 안심제주와 제휴한 가게예요. 제휴는 길의 안전 점수에 영향을 주지 않아요.',
+      '장소와 길은 그때그때 찾아요. 내 위치와 찾은 내용은 저장하지 않아요.',
+      '길·시간·요금·안전 정보는 공공데이터로 계산한 참고 정보이며 실제 안전을 보장하지 않아요. 현장 상황을 먼저 봐 주세요. 급할 때는 112(경찰), 119(구급·소방)에 전화하세요.',
+    ].map(t => `<li>${t}</li>`).join('');
+    $('fb').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', 'false'); b.disabled = false; }); $('fbDone').textContent = '';
+    $('result').style.display = 'block';
+    drawMap(d);
+    $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  $('tl').addEventListener('click', e => {
+    // [2026-11-26] 제휴 가게 칸의 버튼·링크를 누르면 '눌림' 1번 (가게 번호만 보냄)
+    const adBox = e.target.closest('[data-pid]');
+    if (adBox && e.target.closest('button,a')) { try { fetch('/api/ad/click', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: adBox.dataset.pid }), keepalive: true }).catch(() => {}); } catch (x) {} }
+  });
+
+  // 평가: 좋아요/별로예요만 보냄 (위치·동선은 보내지 않음)
+  $('fb').addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b || !last) return;
+    $('fb').querySelectorAll('button').forEach(x => { x.setAttribute('aria-pressed', x === b); x.disabled = true; });
+    try {
+      await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating: b.dataset.r, reasons: [], mode: 'trip', lang: 'ko', themes: (last.wants || []).join('+') + ' ' + last.pace }) });
+      $('fbDone').textContent = '평가해 주셔서 고마워요!';
+    } catch (err) { $('fbDone').textContent = ''; }
+  });
+
+  // 지도 (카카오 지도). 못 띄우면 지도 없이 목록만 보여 줌
+  let sdk = null, map = null, drawn = [];
+  function loadSdk() {
+    if (sdk) return sdk;
+    sdk = (async () => {
+      const key = (await (await fetch('/api/config')).json()).kakao_js_key;
+      if (!key) throw new Error('no key');
+      await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&appkey=' + encodeURIComponent(key); sc.onload = ok; sc.onerror = no; document.head.appendChild(sc); });
+      await new Promise(ok => kakao.maps.load(ok));
+    })();
+    return sdk;
+  }
+  async function drawMap(d) {
+    try {
+      await loadSdk();
+      $('kmap').style.display = 'block';
+      const LL = (p) => new kakao.maps.LatLng(p.lat, p.lng);
+      if (!map) map = new kakao.maps.Map($('kmap'), { center: LL(d.start), level: 5 });
+      drawn.forEach(o => o.setMap(null)); drawn = [];
+      const pts = [d.start, ...d.stops, d.start], bounds = new kakao.maps.LatLngBounds();
+      d.legs.forEach((l, i) => {
+        const line = new kakao.maps.Polyline({ path: [LL(pts[i]), LL(pts[i + 1])], strokeWeight: 4, strokeColor: l.mode === 'walk' ? '#2272EB' : '#8B95A1',
+                                               strokeOpacity: .9, strokeStyle: l.mode === 'walk' ? 'solid' : 'shortdash' });
+        line.setMap(map); drawn.push(line);
+      });
+      const pin = (p, label, cls) => { const el = document.createElement('div'); el.className = 'pin num ' + (cls || ''); el.textContent = label;
+        const o = new kakao.maps.CustomOverlay({ position: LL(p), content: el, yAnchor: .5, xAnchor: .5 }); o.setMap(map); drawn.push(o); bounds.extend(LL(p)); };
+      pin(d.start, '출', 'home'); d.stops.forEach((s, i) => pin(s, String(i + 1)));
+      map.relayout(); map.setBounds(bounds, 40, 40, 40, 40);
+    } catch (err) { $('kmap').style.display = 'none'; }
+  }
+
+  // 주소에 start 가 있으면 바로 계산 (숙소 QR 등에서 열 때)
+  const u = new URLSearchParams(location.search);
+  if (u.get('start')) { $('start').value = u.get('start'); if (u.get('start_xy')) hereXY = u.get('start_xy'); $('f').requestSubmit(); }
+})();
+</script>
+</body>
+</html>

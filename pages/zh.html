@@ -48,6 +48,7 @@
   .go { width: 100%; height: 52px; margin-top: 18px; border: 0; border-radius: 12px; background: var(--sea); color: #fff; font-size: 16.5px; font-weight: 800; cursor: pointer; }
   .go:disabled { opacity: .6; cursor: default; }
   .hint { font-size: 12.5px; color: var(--faint); margin-top: 8px; }
+  .hint a { color: var(--sea-deep); }
 
   #msg { margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-size: 14.5px; display: none; }
   #msg.loading { display: block; background: var(--sea-soft); color: var(--sea-deep); }
@@ -149,7 +150,7 @@
       <label class="check"><input type="checkbox" id="quiet"> 尽量避开游客多的地方</label>
     </div>
     <button class="go" id="go" type="submit">生成路线</button>
-    <p class="hint">不需要注册。您的位置只用于这一次计算，不会保存。</p>
+    <p class="hint">不需要注册。您的位置只用于这一次计算，不会保存。 <a href="/trip">한국어</a></p>
   </form>
 
   <div id="msg" role="status" aria-live="polite"></div>

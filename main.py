@@ -849,7 +849,7 @@ TAP_RATE_PER_MIN = int(os.environ.get("TAP_RATE_PER_MIN", "60") or 60)       # �
 MCP_RATE_PER_MIN = int(os.environ.get("MCP_RATE_PER_MIN", "240") or 240)     # AI 도구 주소 (/mcp). 카카오 등 여러 사람이 한 주소로 들어오므로 넉넉히
 API_MAX_BODY, MCP_MAX_BODY = 16 * 1024, 256 * 1024                           # 보내는 내용(몸통) 크기 한도
 RATE_FREE_PATHS = {"/api/status", "/api/bus/status"}                         # 서버가 살아 있는지 보는 주소는 세지 않음
-EMBED_OK_PATHS = {"/map", "/zh"}                                             # 숙소·가게 홈페이지에 넣을 수 있다고 안내한 화면 (다른 사이트 안에 넣기 허용)
+EMBED_OK_PATHS = {"/map", "/zh", "/trip"}                                             # 숙소·가게 홈페이지에 넣을 수 있다고 안내한 화면 (다른 사이트 안에 넣기 허용)
 CSP_ALWAYS = "base-uri 'self'; object-src 'none'; form-action 'self'"
 # 아래는 '지켜보기만' 하는 규칙 (막지는 않고 브라우저 개발자 도구에 어긋난 것을 적어 줌). 카카오 지도가 쓰는 주소를 다 확인한 뒤에 막는 규칙으로 올릴 예정
 CSP_WATCH = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://dapi.kakao.com https://*.daumcdn.net https://cdn.jsdelivr.net; "

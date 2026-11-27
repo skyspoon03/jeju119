@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """[2026-11-23] 중국어권 관광객용 '하루 동선' — 새 페이지 /zh 와 새 주소 /api/trip
+[2026-11-27] 한국어 페이지 /trip 추가 (같은 계산, lang=ko)
 
 기존 지도(/map)·길 추천(/api/navigate)·카카오 PlayMCP 도구는 건드리지 않고, 이미 있는 기능을 불러다 씀.
  - 숙소(출발지) 근처의 볼거리·음식점 거리·카페 거리·바닷가를 골라, 숙소로 돌아오는 가장 짧은 순서로 이음
@@ -167,8 +168,10 @@ def register(app, M):
 
     @app.get("/api/trip")
     def trip(request: Request, start: str = Query(""), start_xy: str = Query(None), want: str = Query("sight,food,cafe"),
-             pace: str = Query("half"), quiet: int = Query(0)):
-        """숙소(출발지) 근처 하루·반나절 동선. 화면(/zh)이 중국어로 풀어서 보여 줌"""
+             pace: str = Query("half"), quiet: int = Query(0), lang: str = Query("zh")):
+        """숙소(출발지) 근처 하루·반나절 동선. 화면(/zh 중국어, /trip 한국어)이 풀어서 보여 줌.
+        [2026-11-27] lang=ko 이면 가게 종류·출발지 이름을 한국어로, 지도 링크도 한국어 지도로 줌 (고르는 방법은 두 언어가 같음)"""
+        ko = (str(lang or "").strip().lower() == "ko")
         M._new_kcache()
         M._req_state.rules = {}
         try:
@@ -177,7 +180,7 @@ def register(app, M):
                 return {"success": False, "code": "no_want"}
             sxy = M._parse_xy(start_xy) if start_xy else None
             if sxy:
-                home = {"name": (start or "").strip() or "出发地", "lat": sxy[0], "lng": sxy[1]}
+                home = {"name": (start or "").strip() or ("출발지" if ko else "出发地"), "lat": sxy[0], "lng": sxy[1]}
             else:
                 if not str(start or "").strip():
                     return {"success": False, "code": "no_start"}
@@ -205,7 +208,7 @@ def register(app, M):
             def streets(code, kind):
                 got, total = M._food_streets(lat, lng, 1200, code=code)
                 return [{"kind": kind, "name": s["name"], "lat": s["lat"], "lng": s["lng"], "d0": hav(lat, lng, s["lat"], s["lng"]),
-                         "count": s.get("count_200m"), "kinds": zh_kinds(s.get("kinds")), "examples": s.get("examples") or [],
+                         "count": s.get("count_200m"), "kinds": (list(s.get("kinds") or []) if ko else zh_kinds(s.get("kinds"))), "examples": s.get("examples") or [],
                          "landmark": s.get("landmark")} for s in got]
             def halals():
                 out = []
@@ -261,6 +264,7 @@ def register(app, M):
                 if not k: continue
                 partners[k].append({"kind": k, "partner": True, "pid": p.get("id"), "name": p["name"], "lat": float(p["lat"]), "lng": float(p["lng"]), "d0": d,
                                     "address": p.get("address"), "intro_zh": p.get("intro_zh") or None, "offer_zh": p.get("offer_zh") or None,
+                                    "intro": p.get("intro") or None, "offer": p.get("offer") or None,
                                     "phone": p.get("phone") or None, "url": p.get("url") or None,
                                     "menu_zh": bool(p.get("menu_zh")), "halal": bool(p.get("halal")),
                                     "crowd": crowd_of(float(p["lat"]), float(p["lng"]))})
@@ -307,6 +311,7 @@ def register(app, M):
             car_by = dict(zip(ride_idx, cars or []))
             base = (M.PUBLIC_BASE_URL or "")
             from urllib.parse import urlencode
+            lang_q = {} if ko else {"lang": "zh"}
             legs = []
             for i, (a, b) in enumerate(pairs):
                 d0 = straight[i]
@@ -314,14 +319,14 @@ def register(app, M):
                 if d0 <= WALK_LEG_M:
                     road = int(d0 * 1.25)
                     legs.append({"mode": "walk", "dist_m": road, "min": max(1, int(round(road / 67.0))),
-                                 "map_url": f"{base}/map?" + urlencode({"lang": "zh", **xy, "purpose": ("밝은 길" if night else "빠른 길")})})
+                                 "map_url": f"{base}/map?" + urlencode({**lang_q, **xy, "purpose": ("밝은 길" if night else "빠른 길")})})
                     continue
                 got_car = car_by.get(i)
                 road, sec = (got_car if got_car else (int(d0 * ROAD_FACTOR), None))
                 lo, hi, tnight = taxi_fare(road, hour)
                 leg = {"mode": "ride", "dist_m": int(road), "road_exact": bool(got_car),
                        "taxi": {"low": lo, "high": hi, "night": tnight, "min": (max(1, int(round(sec / 60.0))) if sec else None)},
-                       "map_url": f"{base}/map?" + urlencode({"lang": "zh", "mode": "bus", **xy})}
+                       "map_url": f"{base}/map?" + urlencode({**lang_q, "mode": "bus", **xy})}
                 try:
                     opts = bus.plan(a["lat"], a["lng"], b["lat"], b["lng"], max_options=1) if bus.BUS.get("ready") else []
                 except Exception:
@@ -341,7 +346,7 @@ def register(app, M):
 
             for c in order:      # [2026-11-26] 제휴 가게가 코스에 들어갔으면 '보임' 1번 (가게 번호만 셈)
                 if c.get("partner") and c.get("pid"): M._ad_count(c["pid"], "shown")
-            keep = ("kind", "name", "name_zh", "lat", "lng", "partner", "pid", "address", "intro_zh", "offer_zh", "phone", "url", "menu_zh", "halal",
+            keep = ("kind", "name", "name_zh", "lat", "lng", "partner", "pid", "address", "intro_zh", "offer_zh", "intro", "offer", "phone", "url", "menu_zh", "halal",
                     "count", "kinds", "examples", "landmark", "category", "night_view", "crowd", "meal")
             stops = [{k: c[k] for k in keep if c.get(k) not in (None, "", [])} for c in order]
             total_m = sum(l["dist_m"] for l in legs)
@@ -357,3 +362,8 @@ def register(app, M):
     @app.get("/zh")
     def page_zh():
         return M._static_page("zh.html")
+
+    @app.get("/trip")
+    def page_trip():
+        """[2026-11-27] 한국어 하루 코스. pages/trip.html 은 tools/build_trip_ko.py 가 zh.html 에서 만든 파일"""
+        return M._static_page("trip.html")

@@ -1,0 +1,196 @@
+# -*- coding: utf-8 -*-
+"""[2026-11-27] 한국어 '하루 코스' 페이지(pages/trip.html)를 중국어 페이지(pages/zh.html)에서 만든다.
+
+왜 이렇게 하나: 두 페이지는 계산(/api/trip)과 화면 뼈대가 같고 글자만 다르다. 파일을 손으로 두 벌 고치면
+한쪽만 고치고 잊기 쉬워서, 중국어 페이지를 고친 뒤 이 스크립트를 돌려 한국어 페이지를 다시 만든다.
+(tests/test_tourist.py 가 '다시 만든 것과 저장된 trip.html 이 같은지' 확인한다)
+
+쓰는 법:  python tools/build_trip_ko.py
+한국어 페이지에서 다른 점: 글자, 새 지도 화면과 같은 색(검정 단추·파란 길), 택시 기사에게 보여주기·할랄·중국어 메뉴 표시는 뺌.
+바꿀 글자를 zh.html 에서 못 찾으면(중국어 페이지가 바뀌었으면) 어디가 안 맞는지 알려 주고 멈춘다.
+"""
+import os
+import re
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 글자, 나오는 횟수)
+    # ── 머리 ──
+    ('<html lang="zh-CN">', '<html lang="ko">', 1),
+    ('<title>安心济州 · 今天去哪儿</title>', '<title>안심제주 · 오늘 어디 갈까</title>', 1),
+    ('content="输入住宿地点，为您安排附近的景点、美食和咖啡店，并告诉您步行、公交和出租车的大概费用。"',
+     'content="숙소를 적으면 근처 볼거리·맛집 거리·카페 거리를 이어서 하루 코스를 짜 주고, 걷기·버스·택시 대략 요금을 알려 드려요."', 1),
+    ("<!-- [2026-11-23] 중국어권 관광객용 '하루 동선' 페이지. 기존 지도(/map)와 따로 둔 새 페이지이고, 계산은 /api/trip 이 함 -->\n<style>",
+     "<!-- [2026-11-27] 한국어 '하루 코스' 페이지. pages/zh.html 에서 tools/build_trip_ko.py 로 만든 파일 — 여기를 직접 고치지 말고 zh.html 이나 그 스크립트를 고친 뒤 다시 만들 것 -->\n"
+     '<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">\n<style>', 1),
+    # ── 색·글꼴: 새 지도 화면(index.html)과 같게 ──
+    ('--ink: #23292E; --sub: #5B646B; --faint: #8A9399; --line: #E3E6E4; --bg: #F6F7F5; --paper: #FFFFFF;',
+     '--ink: #191F28; --sub: #4E5968; --faint: #8B95A1; --line: #E5E8EB; --bg: #F2F4F6; --paper: #FFFFFF;', 1),
+    ('--sea: #0E6E7E; --sea-deep: #0A5562; --sea-soft: #E3F1F2;', '--sea: #2272EB; --sea-deep: #1B5BC0; --sea-soft: #E8F1FE;', 1),
+    ('--lamp: #EE7A1A; --lamp-soft: #FBE3C9; --night: #2B3440;', '--lamp: #EE7A1A; --lamp-soft: #FBE3C9; --night: #333D4B;', 1),
+    ("body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Pretendard', -apple-system, sans-serif;",
+     "body { font-family: 'Pretendard', -apple-system, 'Malgun Gothic', sans-serif;", 1),
+    ('.chip[aria-pressed=true] { background: var(--sea); border-color: var(--sea); color: #fff; font-weight: 700; }',
+     '.chip[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 700; }', 1),
+    ('.go { width: 100%; height: 52px; margin-top: 18px; border: 0; border-radius: 12px; background: var(--sea);',
+     '.go { width: 100%; height: 52px; margin-top: 18px; border: 0; border-radius: 999px; background: var(--ink);', 1),
+    ('.pin.home { background: var(--lamp); }', '.pin.home { background: var(--ink); }', 1),
+    ('.stop.home .n { background: var(--lamp); font-size: 16px; }', '.stop.home .n { background: var(--ink); font-size: 12px; }', 1),
+    ('.leg .ic { flex: none; width: 22px; text-align: center; }',
+     '.leg .ic { flex: none; width: 30px; font-size: 12px; font-weight: 700; color: var(--sub); }', 1),
+    ('.fb button[aria-pressed=true] { background: var(--sea); color: #fff; border-color: var(--sea); }',
+     '.fb button[aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }', 1),
+    ('<circle cx="16" cy="16" r="15" fill="#0E6E7E"/>', '<circle cx="16" cy="16" r="15" fill="#191F28"/>', 1),
+    ('<circle cx="16" cy="9" r="2.6" fill="#F5B544"/>', '<circle cx="16" cy="9" r="2.6" fill="#FFC83D"/>', 1),
+    # ── 위쪽·입력 칸 ──
+    ('<div><b>安心济州</b><span>今天去哪儿 · 住宿附近的一日路线</span></div>', '<div><b>안심제주</b><span>오늘 어디 갈까 · 숙소 근처 하루 코스</span></div>', 1),
+    ('<a href="/map?lang=zh">地图找路</a>', '<a href="/map">지도에서 길찾기</a>', 1),
+    ('<label for="start">住宿或出发地点</label>', '<label for="start">숙소나 출발하는 곳</label>', 1),
+    ('placeholder="酒店名称、地址或景点（可输入韩文、英文）"', 'placeholder="호텔 이름, 주소, 관광지"', 1),
+    ('id="here">📍 我的位置</button>', 'id="here">내 위치</button>', 1),
+    ('aria-label="常用出发地"', 'aria-label="자주 쓰는 출발지"', 1),
+    ('data-q="济州市厅">济州市厅<', 'data-q="제주시청">제주시청<', 1),
+    ('data-q="东门市场">东门市场<', 'data-q="동문시장">동문시장<', 1),
+    ('data-q="莲洞">莲洞<', 'data-q="연동">연동<', 1),
+    ('data-q="老衡洞">老衡洞<', 'data-q="노형동">노형동<', 1),
+    ('data-q="济州机场">济州机场<', 'data-q="제주공항">제주공항<', 1),
+    ('<span class="lab">想做什么（可多选）</span>', '<span class="lab">하고 싶은 것 (여러 개 고를 수 있어요)</span>', 1),
+    ('aria-label="想做什么"', 'aria-label="하고 싶은 것"', 1),
+    ('aria-pressed="true">🏞 景点</button>', 'aria-pressed="true">볼거리</button>', 1),
+    ('aria-pressed="false">🌊 海边</button>', 'aria-pressed="false">바다</button>', 1),
+    ('aria-pressed="true">🍚 美食</button>', 'aria-pressed="true">맛집 거리</button>', 1),
+    ('aria-pressed="true">☕ 咖啡店</button>', 'aria-pressed="true">카페 거리</button>', 1),
+    ('        <button type="button" class="chip" data-w="halal" aria-pressed="false">🥗 清真餐厅</button>\n', '', 1),
+    ('<span class="lab">时间</span>', '<span class="lab">시간</span>', 1),
+    ('role="group" aria-label="时间"', 'role="group" aria-label="시간"', 1),
+    ('半天<small>3 个地方</small>', '반나절<small>3곳</small>', 1),
+    ('一天<small>5 个地方</small>', '하루<small>5곳</small>', 1),
+    ('<input type="checkbox" id="quiet"> 尽量避开游客多的地方</label>', '<input type="checkbox" id="quiet"> 관광객이 많은 동네는 되도록 피하기</label>', 1),
+    ('type="submit">生成路线</button>', 'type="submit">코스 짜기</button>', 1),
+    ('<p class="hint">不需要注册。您的位置只用于这一次计算，不会保存。 <a href="/trip">한국어</a></p>',
+     '<p class="hint">가입하지 않아도 돼요. 내 위치는 이번 계산에만 쓰고 저장하지 않아요. <a href="/zh">中文</a></p>', 1),
+    ('<span>这条路线怎么样？</span>', '<span>이 코스 어땠나요?</span>', 1),
+    ('aria-pressed="false">👍 不错</button>', 'aria-pressed="false">좋아요</button>', 1),
+    ('aria-pressed="false">👎 不太好</button>', 'aria-pressed="false">별로예요</button>', 1),
+    # ── 계산 부르기·알림 ──
+    ("m >= 1000 ? (m / 1000).toFixed(1) + ' 公里' : Math.round(m / 10) * 10 + ' 米'", "m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m / 10) * 10 + 'm'", 1),
+    ("const KIND = { sight: '景点', sea: '海边', food: '美食街', cafe: '咖啡街', halal: '清真餐厅' };",
+     "const KIND = { sight: '볼거리', sea: '바다', food: '맛집 거리', cafe: '카페 거리', halal: '할랄 식당' };", 1),
+    ("no_start: '请输入住宿或出发地点，或点“我的位置”。', start_not_found: '没有找到这个地点。请换一个名称，或输入韩文名称、地址。',",
+     "no_start: '숙소나 출발하는 곳을 적거나 ‘내 위치’를 눌러 주세요.', start_not_found: '그 장소를 찾지 못했어요. 다른 이름이나 주소로 적어 보세요.',", 1),
+    ("out_of_jeju: '这个地点不在济州。请输入济州岛内的地点。', nothing_near: '附近没有找到合适的地方。请多选几项，或选择“一天”。',",
+     "out_of_jeju: '제주 밖의 장소예요. 제주 안의 장소를 적어 주세요.', nothing_near: '근처에서 알맞은 곳을 찾지 못했어요. 하고 싶은 것을 더 고르거나 ‘하루’를 골라 보세요.',", 1),
+    ("no_want: '请至少选择一项想做的事。', error: '计算路线时出了问题，请稍后再试。' };",
+     "no_want: '하고 싶은 것을 하나 이상 골라 주세요.', error: '코스를 짜다가 문제가 생겼어요. 잠시 뒤에 다시 해 주세요.' };", 1),
+    ("    // 清真餐厅과 美食는 식사 자리 하나를 두고 겹치므로 하나만\n"
+     "    if (on && b.dataset.w === 'halal') $('wants').querySelector('[data-w=food]').setAttribute('aria-pressed', 'false');\n"
+     "    if (on && b.dataset.w === 'food') $('wants').querySelector('[data-w=halal]').setAttribute('aria-pressed', 'false');\n", '', 1),
+    ("msg('error', '这个浏览器不能获取位置，请直接输入地点。')", "msg('error', '이 브라우저에서는 위치를 알 수 없어요. 장소를 직접 적어 주세요.')", 1),
+    ("msg('loading', '正在获取我的位置…')", "msg('loading', '내 위치를 찾고 있어요…')", 1),
+    ("$('start').value = '我的位置'; msg();", "$('start').value = '내 위치'; msg();", 1),
+    ("msg('error', '无法获取位置。请允许位置权限，或直接输入地点。')", "msg('error', '위치를 알 수 없었어요. 위치 권한을 허용하거나 장소를 직접 적어 주세요.')", 1),
+    ("quiet: $('quiet').checked ? '1' : '0' });", "quiet: $('quiet').checked ? '1' : '0', lang: 'ko' });", 1),
+    ("msg('loading', '正在安排路线…（大约需要几秒钟）')", "msg('loading', '코스를 짜고 있어요… (몇 초 걸려요)')", 1),
+    # ── 들를 곳 ──
+    ("{ quiet: ['quiet', '游客较少的街区'], normal: ['', '游客一般'], busy: ['busy', '游客多的街区'] }",
+     "{ quiet: ['quiet', '관광객이 적은 동네'], normal: ['', '관광객 보통'], busy: ['busy', '관광객이 많은 동네'] }", 1),
+    ('title="游客数第 ${c.rank} 位（共 ${c.of} 个街区）"', 'title="관광객 수 ${c.rank}위 (${c.of}개 동네 중)"', 1),
+    ("const head = s.name_zh ? esc(s.name_zh) : street ? esc(KIND[s.kind]) : `<span class=\"ko\">${esc(s.name)}</span>`;",
+     "const head = street ? esc(KIND[s.kind]) : esc(s.name);", 1),
+    ("if (s.name_zh || street) h += `<div class=\"kname ko\">${esc(s.name)}</div>`;", "if (street) h += `<div class=\"kname\">${esc(s.name)}</div>`;", 1),
+    ("h += '<span class=\"tag ad\">合作（广告）</span>';", "h += '<span class=\"tag ad\">광고 (제휴 가게)</span>';", 1),
+    ("esc(s.partner ? (s.kind === 'cafe' ? '咖啡店' : '餐厅') : KIND[s.kind] || '')", "esc(s.partner ? (s.kind === 'cafe' ? '카페' : '음식점') : KIND[s.kind] || '')", 1),
+    ("    if (s.menu_zh) h += '<span class=\"tag\">有中文菜单</span>';\n", '', 1),
+    ("h += '<span class=\"tag\">清真</span>';", "h += '<span class=\"tag\">할랄</span>';", 1),
+    ("h += '<span class=\"tag\">夜景</span>';", "h += '<span class=\"tag\">야경</span>';", 1),
+    ("if (s.partner && s.intro_zh) h += `<p>${esc(s.intro_zh)}</p>`;", "if (s.partner && s.intro) h += `<p>${esc(s.intro)}</p>`;", 1),
+    ("if (s.partner && s.offer_zh) h += `<p>🎁 ${esc(s.offer_zh)}</p>`;", "if (s.partner && s.offer) h += `<p>혜택: ${esc(s.offer)}</p>`;", 1),
+    ("h += `<p>200 米内聚集了 <b class=\"num\">${esc(s.count)}</b> 家${s.kind === 'cafe' ? '咖啡店' : '餐厅'}` + (s.kinds && s.kinds.length ? `：${esc(s.kinds.join('、'))}` : '') + '</p>';",
+     "h += `<p>200m 안에 ${s.kind === 'cafe' ? '카페가' : '음식점이'} <b class=\"num\">${esc(s.count)}</b>곳 모여 있어요` + (s.kinds && s.kinds.length ? ` (${esc(s.kinds.join(', '))})` : '') + '</p>';", 1),
+    ("h += `<p class=\"sub\">例如：<span class=\"ko\">${esc(s.examples.slice(0, 3).join('、'))}</span></p>`;",
+     "h += `<p class=\"sub\">예: ${esc(s.examples.slice(0, 3).join(', '))}</p>`;", 1),
+    ("h += '<p class=\"sub\">不是按评分选的，而是按店铺聚集的程度选的。请到了以后自己挑一家。</p>';",
+     "h += '<p class=\"sub\">별점으로 고른 게 아니라 가게가 모여 있는 정도로 골랐어요. 가서 마음에 드는 곳을 골라 보세요.</p>';", 1),
+    ("h += '<p class=\"sub\">这是按店名搜索到的餐厅，是否有清真认证请向店家确认。</p>';",
+     "h += '<p class=\"sub\">가게 이름으로 찾은 식당이에요. 할랄 인증 여부는 가게에 확인해 주세요.</p>';", 1),
+    ("if (s.address) h += `<p class=\"sub ko\">${esc(s.address)}</p>`;", "if (s.address) h += `<p class=\"sub\">${esc(s.address)}</p>`;", 1),
+    ("` data-pid=\"${esc(s.pid)}\"` : ''}><button type=\"button\" data-show=\"${i}\">🚕 给司机看</button>`\n       + `<a target", "` data-pid=\"${esc(s.pid)}\"` : ''}>`\n       + `<a target", 1),
+    ('>Kakao 地图</a>`', '>카카오맵에서 보기</a>`', 1),
+    ("`<a href=\"tel:${esc(s.phone)}\">📞 ${esc(s.phone)}</a>`", "`<a href=\"tel:${esc(s.phone)}\">전화 ${esc(s.phone)}</a>`", 1),
+    # ── 가는 방법 ──
+    ('<span class="ic">🚶</span><div><b>步行约 <span class="num">${l.min}</span> 分钟</b>（约 ${km(l.dist_m)}）`',
+     '<span class="ic">걷기</span><div><b>걸어서 약 <span class="num">${l.min}</span>분</b> (약 ${km(l.dist_m)})`', 1),
+    ("${night ? '看路线（夜间优先走亮的路）' : '看步行路线'}", "${night ? '밝은 길로 가는 길 보기' : '걷는 길 보기'}", 1),
+    ("won(b.fare[0]) + '~' + won(b.fare[1])) + ' 韩元' : '';", "won(b.fare[0]) + '~' + won(b.fare[1])) + '원' : '';", 1),
+    ('<span class="ic">🚌</span><div><b>公交 <span class="num ko">${esc(b.no)}</span> 路</b> · 约 <span class="num">${b.min}</span> 分钟（含步行和等车）`',
+     '<span class="ic">버스</span><div><b><span class="num">${esc(b.no)}</span>번 버스</b> · 약 <span class="num">${b.min}</span>분 (걷기·기다리는 시간 포함)`', 1),
+    ("`<small><span class=\"ko\">${esc(b.board)}</span>${b.board_zh ? '（' + esc(b.board_zh) + '）' : ''} 上车 → <span class=\"ko\">${esc(b.alight)}</span>${b.alight_zh ? '（' + esc(b.alight_zh) + '）' : ''} 下车</small></div></div>`;",
+     "`<small>${esc(b.board)}에서 타서 ${esc(b.alight)}에서 내려요</small></div></div>`;", 1),
+    ('<span class="ic">🚌</span><div>没有找到不用换乘的公交<small>可能需要换乘，请点下面的链接查看</small></div></div>',
+     '<span class="ic">버스</span><div>갈아타지 않고 가는 버스를 못 찾았어요<small>갈아타야 할 수 있어요. 아래 링크에서 확인해 보세요</small></div></div>', 1),
+    ('<span class="ic">🚕</span><div><b>出租车 大约 <span class="num">${won(t.low)}~${won(t.high)}</span> 韩元</b>`',
+     '<span class="ic">택시</span><div><b>택시 대략 <span class="num">${won(t.low)}~${won(t.high)}</span>원</b>`', 1),
+    ("(t.min ? ` · 约 <span class=\"num\">${t.min}</span> 分钟` : '') + `（约 ${km(l.dist_m)}）`", "(t.min ? ` · 약 <span class=\"num\">${t.min}</span>분` : '') + ` (약 ${km(l.dist_m)})`", 1),
+    ("'<small>已计入深夜加价 20%（23:00~04:00）</small>'", "'<small>심야 할증 20%를 넣은 금액이에요 (23:00~04:00)</small>'", 1),
+    ('>查看公交路线和车站</a>', '>버스 노선과 정류장 보기</a>', 1),
+    # ── 결과 요약·안내문 ──
+    ('`从 <b><span class="ko">${esc(d.start.name)}</span></b> 出发并返回 · <b class="num">${n}</b> 个地方 · 全程约 <b class="num">${km(d.total_m)}</b>`',
+     '`<b>${esc(d.start.name)}</b>에서 출발해 돌아오는 코스 · <b class="num">${n}</b>곳 · 모두 약 <b class="num">${km(d.total_m)}</b>`', 1),
+    ('🌙 现在是晚上（${esc(d.time)}）。步行路段的链接会优先推荐路灯多的路。', '지금은 밤이에요 (${esc(d.time)}). 걷는 구간 링크는 가로등이 많은 길을 먼저 추천해요.', 1),
+    ("`<p class=\"note\">附近没有找到足够的：${esc(d.missing.map(k => KIND[k] || k).join('、'))}。</p>`", "`<p class=\"note\">근처에서 충분히 찾지 못했어요: ${esc(d.missing.map(k => KIND[k] || k).join(', '))}</p>`", 1),
+    ("'<p class=\"note\">已优先选择游客较少的街区。</p>'", "'<p class=\"note\">관광객이 적은 동네를 먼저 골랐어요.</p>'", 1),
+    ('<div class="n">🏨</div>', '<div class="n">출발</div>', 2),
+    ('<h3 class="ko">${esc(d.start.name)}</h3>', '<h3>${esc(d.start.name)}</h3>', 1),
+    ('<h3>回到出发地</h3>', '<h3>출발한 곳으로 돌아와요</h3>', 1),
+    ("`如果乘车路段全部坐出租车：大约 <b class=\"num\">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b> 韩元` : '全程都可以步行。';",
+     "`차를 타는 구간을 모두 택시로 가면 대략 <b class=\"num\">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b>원` : '모두 걸어서 갈 수 있어요.';", 1),
+    ('`公交票价：干线·支线 1,150 韩元（刷交通卡），急行 2,000~3,000 韩元，机场大巴 600 路 4,500~5,500 韩元（${esc(fb.bus_asof)} 标准）。`',
+     '`버스 요금: 간선·지선 1,150원(교통카드), 급행 2,000~3,000원, 공항리무진 600번 4,500~5,500원 (${esc(fb.bus_asof)} 기준).`', 1),
+    ('`出租车费用是估算：起步价 ${won(fb.taxi_base)} 韩元（${fb.taxi_base_m / 1000} 公里），之后每 ${fb.taxi_step_m} 米 ${fb.taxi_step_won} 韩元（${esc(fb.taxi_asof)} 标准）。堵车时会更贵，请以计价器为准。`',
+     '`택시 요금은 어림값이에요: 기본 ${won(fb.taxi_base)}원(${fb.taxi_base_m / 1000}km), 이후 ${fb.taxi_step_m}m마다 ${fb.taxi_step_won}원 (${esc(fb.taxi_asof)} 기준). 길이 막히면 더 나와요. 실제 요금은 미터기를 따라요.`', 1),
+    ("'“游客多 / 较少”来自济州旅游大数据平台的街区月均游客数（移动通信数据），不是实时人流。'",
+     "'‘관광객이 많은 / 적은 동네’는 제주관광빅데이터플랫폼의 동네별 월평균 관광객 수(이동통신 자료)로 나눈 것이고, 지금 사람이 많은지를 보여 주는 것은 아니에요.'", 1),
+    ("'“合作（广告）”是与本服务合作的店铺。合作不会影响路线的安全评分。'", "'‘광고’는 안심제주와 제휴한 가게예요. 제휴는 길의 안전 점수에 영향을 주지 않아요.'", 1),
+    ("'地点和路线是每次即时查询的，本服务不保存您的位置和查询内容。'", "'장소와 길은 그때그때 찾아요. 내 위치와 찾은 내용은 저장하지 않아요.'", 1),
+    ("'路线、时间、票价和安全信息根据公开数据计算，仅供参考，不保证实际安全。请以现场情况为准；紧急情况请拨打 112（警察）或 119（急救·消防）。'",
+     "'길·시간·요금·안전 정보는 공공데이터로 계산한 참고 정보이며 실제 안전을 보장하지 않아요. 현장 상황을 먼저 봐 주세요. 급할 때는 112(경찰), 119(구급·소방)에 전화하세요.'", 1),
+    # ── 평가·지도 ──
+    ("mode: 'trip', lang: 'zh',", "mode: 'trip', lang: 'ko',", 1),
+    ("$('fbDone').textContent = '谢谢您的评价！';", "$('fbDone').textContent = '평가해 주셔서 고마워요!';", 1),
+    ("strokeColor: l.mode === 'walk' ? '#0E6E7E' : '#8A9399'", "strokeColor: l.mode === 'walk' ? '#2272EB' : '#8B95A1'", 1),
+    ("pin(d.start, '住', 'home');", "pin(d.start, '출', 'home');", 1),
+]
+
+# 택시 기사에게 보여주는 창(중국어 이용자용)은 한국어 페이지에서 통째로 뺌
+CUTS = [
+    (r"\n  #show \{.*?\n  #show button \{[^\n]*\n", "\n"),                                             # 창 모양(CSS)
+    (r'<div id="show" role="dialog".*?</div>\n</div>\n\n', ""),                                        # 창(HTML)
+    (r"    const b = e\.target\.closest\('\[data-show\]'\); if \(!b \|\| !last\) return;\n.*?\n  \}\);\n"
+     r"  \$\('showClose'\)[^\n]*\n  \$\('show'\)[^\n]*\n  document\.addEventListener\('keydown'[^\n]*\n", "  });\n"),   # 창 여닫기(JS)
+    (r"  // 给司机看: 한국어 이름·주소를 크게\n", ""),
+]
+
+
+def build(src):
+    out = src
+    for old, new, n in R:
+        got = out.count(old)
+        if got != n:
+            raise SystemExit(f"zh.html 에서 이 글자가 {n}번 나와야 하는데 {got}번 나와요 (중국어 페이지가 바뀌었으면 이 스크립트도 고쳐 주세요):\n  {old[:120]}")
+        out = out.replace(old, new)
+    for pat, new in CUTS:
+        out, k = re.subn(pat, new, out, count=1, flags=re.S)
+        if k != 1:
+            raise SystemExit(f"zh.html 에서 뺄 부분을 못 찾았어요: {pat[:80]}")
+    left = sorted(set(re.findall(r"[一-鿿]+", out)) - {"中文"})
+    if left:
+        raise SystemExit("한국어 페이지에 중국어 글자가 남았어요: " + ", ".join(left[:20]))
+    return out
+
+
+if __name__ == "__main__":
+    with open(os.path.join(ROOT, "pages", "zh.html"), encoding="utf-8") as f:
+        src = f.read()
+    with open(os.path.join(ROOT, "pages", "trip.html"), "w", encoding="utf-8") as f:
+        f.write(build(src))
+    print("pages/trip.html 을 다시 만들었어요.")
