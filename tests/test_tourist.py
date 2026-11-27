@@ -87,7 +87,11 @@ def test_광고가_보이고_눌린_횟수를_센다(client):
 def test_소개_페이지와_메뉴(client):
     r = client.get("/about")
     assert r.status_code == 200 and "이용 안내" in r.text and "{{" not in r.text
-    for p in ("/guide", "/ads", "/sources", "/privacy", "/analysis"):
+    for p in ("/guide", "/ads", "/sources", "/privacy", "/analysis", "/verify"):
         assert 'href="/about"' in client.get(p).text, p
+        assert 'href="/verify"' in client.get(p).text, p              # 데이터 검증 탭이 모든 안내 페이지 메뉴에 있음
+    v = client.get("/verify").text
+    assert "{{" not in v and v.count('"la":') == 60 and "map.kakao.com/link/roadview/" in v   # 직접 본 60곳과 로드뷰 연결
+    assert 'href="/verify"' in client.get("/map").text
     assert "첫 제휴 가게를 기다리고" not in client.get("/ads").text
     assert "실험용" not in client.get("/sources").text

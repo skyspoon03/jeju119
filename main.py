@@ -2868,6 +2868,12 @@ def page_analysis():
         page = page.replace(a, b)
     return HTMLResponse(page)
 
+@app.get("/verify")
+def page_verify():
+    """[추가 2026-11-27] 데이터 검증 탭: 제주 도로 6,000구간 무작위 표본의 밝기 분포와, 그중 60곳을 로드뷰로 본 결과.
+    쓰는 것은 공공 가로등 자료와 OSM 도로(우리 계산)뿐이고, 카카오 로드뷰는 링크로만 연결함(사진·검색 결과 저장 안 함)."""
+    return _static_page("verify.html")
+
 @app.get("/sources")
 def page_sources():
     """[추가 2026-10-24] 데이터 출처 탭 (가로등·안전시설·높낮이·버스·관광 데이터)"""
