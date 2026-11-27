@@ -128,3 +128,23 @@ def test_접속_기록에_사용자가_넣은_말을_남기지_않는다():
     rec = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', ("1.2.3.4:0", "GET", "/api/navigate?start=우리집&start_xy=33.5,126.5", "1.1", 200), None)
     assert all(f.filter(rec) for f in lg.filters)
     assert "우리집" not in rec.getMessage() and "33.5" not in rec.getMessage() and "/api/navigate?" in rec.getMessage()
+
+
+def test_기능별_사용_횟수는_숫자만_세고_광고_숫자와_섞이지_않음(client):
+    """[2026-11-27] 쓰는 사람이 있는지 보여 줄 숫자. 날짜·기능·횟수만 세고(누가 썼는지는 없음), 광고 숫자 보고서에는 섞이지 않아야 함"""
+    import main
+    before = client.get("/api/usage", params={"key": main.ADS_STATS_KEY or ""}).json()
+    assert before["success"]
+    b0 = before["total"].get("화면 데이터 검증", 0)
+    assert client.get("/verify").status_code == 200 and client.get("/status").status_code == 200
+    client.get("/api/trip", params={"start": "제주시청", "start_xy": "33.4996,126.5312", "want": "sight", "pace": "half"})
+    after = client.get("/api/usage", params={"key": main.ADS_STATS_KEY or ""}).json()
+    assert after["total"].get("화면 데이터 검증", 0) == b0 + 1 and after["total"].get("하루코스", 0) >= 1
+    assert set(after["by_day"][-1]) - {"day"} <= set(after["total"])                       # 날짜와 기능 이름·횟수뿐
+    ads = client.get("/api/ads/stats", params={"key": main.ADS_STATS_KEY or ""}).json()
+    assert ads["success"] and not any(str(p["id"]).startswith("_use:") for p in ads["partners"]) and not any(str(d["id"]).startswith("_use:") for d in ads["by_day"])
+    if main.ADS_STATS_KEY:
+        assert client.get("/api/usage").status_code == 403
+    v = client.get("/verify").text
+    assert "기준을 바꿔도 결론이 같을까" in v and "가로등 100 : 안전시설 0" in v
+    assert "제주 도로 구간의" in client.get("/map").text and "darkNote" in client.get("/map").text

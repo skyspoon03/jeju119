@@ -55,7 +55,7 @@ def test_다른_주소들에_이상한_입력(client):
         _check(client.get("/api/trip", params={"start": s, "want": w, "pace": pc}), "/api/trip", (s, w, pc))
     for s, w in itertools.product(["제주시청", "", "없는곳"], ["바다", "카페", "", "아무거나", "x" * 200]):
         _check(client.get("/api/suggest", params={"start": s, "want": w}), "/api/suggest", (s, w))
-    for p in ["/api/status", "/api/config", "/api/landmarks", "/api/bus/status", "/", "/map", "/zh", "/trip", "/en", "/qr", "/guide", "/sources", "/privacy", "/verify", "/api/route/zzz"]:
+    for p in ["/api/status", "/api/config", "/api/landmarks", "/api/bus/status", "/", "/map", "/zh", "/trip", "/en", "/qr", "/status", "/guide", "/sources", "/privacy", "/verify", "/api/route/zzz"]:
         _check(client.get(p), p, None)
     for body in [{}, {"rating": "maybe"}, [], "str", {"rating": "zzz", "pad": "x" * 3000}]:
         assert client.post("/api/feedback", json=body).status_code == 400

@@ -2122,7 +2122,12 @@
     $('scTotal').textContent = L(`${Math.round(s.score ?? 0)}점`, `${Math.round(s.score ?? 0)} 分`);
     $('scLampTxt').textContent = L(`${s.lamp_score}점`, `${s.lamp_score} 分`);
     $('scFacTxt').textContent = L(`${s.facility_score}점`, `${s.facility_score} 分`);
-    $('cLamp').textContent = L(`1km에 ${Math.round(s.lamps_per_km)}개, 모두 ${s.lamp_count}개`, `每公里 ${Math.round(s.lamps_per_km)} 盏，共 ${s.lamp_count} 盏`);
+    // [2026-11-27] 점수만 보면 '46점 = 낙제'로 읽혀서, 가로등 수를 제주 도로 표본(무작위 200m 구간 6,000곳, 5% 간격 분포)과 견줘 보여 줌
+    const LPK_Q = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.4, 7.9, 10.0, 13.7, 17.0, 19.9, 23.4, 27.4, 32.0, 37.1, 44.1, 51.8, 61.2, 75.0, 140.5];
+    const lpkPct = v => { let k = 0; while (k < LPK_Q.length - 1 && LPK_Q[k + 1] <= v) k++;
+      if (k >= LPK_Q.length - 1) return 99; const a = LPK_Q[k], b = LPK_Q[k + 1]; return Math.max(1, Math.min(99, Math.round((k + (b > a ? (v - a) / (b - a) : 0)) * 5))); };
+    const pc = lpkPct(s.lamps_per_km || 0);
+    $('cLamp').textContent = L(`1km에 ${Math.round(s.lamps_per_km)}개, 모두 ${s.lamp_count}개 · 제주 도로 구간의 ${pc}%보다 가로등이 많아요`, `每公里 ${Math.round(s.lamps_per_km)} 盏，共 ${s.lamp_count} 盏 · 比济州 ${pc}% 的路段路灯多`);
     const facs = [[s.stores, L('편의점', '便利店'), L('곳', ' 家')], [s.police, L('파출소', '派出所'), L('곳', ' 处')], [s.safe_paths, L('안심귀갓길', '安心回家路'), L('곳', ' 处')]].filter(f => f[0] > 0);
     $('cFac').textContent = facs.length ? facs.map(f => `${f[1]} ${f[0]}${f[2]}`).join(L(', ', '，')) : L('길 가까이에는 없어요', '路边没有');
     $('scRule').textContent = L(`가로등 ${s.lamp_score}점(${s.lamp_max}점 만점) = 밝기 ${s.lamp_density_score} + 끊김 없음 ${s.lamp_continuity_score}. 안전시설 ${s.facility_score}점(${s.facility_max}점 만점).` + (s.rule ? ' 계산 방법: ' + s.rule : ''),
@@ -2132,6 +2137,9 @@
       : (dks.length === 1 && !isLoop && Math.abs(dks[0].end_m - d.route.distance_m) < 40) ? L(`도착 전 마지막 ${fmtM(dkM)}`, `到达前最后 ${fmtM(dkM)}`)
       : L(`${dks.length}곳, 모두 ${fmtM(dkM)}`, `${dks.length} 处，共 ${fmtM(dkM)}`);
     $('darkBlock').classList.toggle('none', !dks.length); if (!dks.length) $('darkBlock').open = false;
+    // [2026-11-27] 리조트·경기장처럼 시설이 따로 단 조명은 공공 가로등 자료에 없어서 실제보다 어둡게 나올 수 있음 (로드뷰 확인에서 종합경기장 옆길이 그랬음)
+    let dn = $('darkNote'); if (!dn) { dn = document.createElement('p'); dn.id = 'darkNote'; dn.className = 'sc-note'; $('darkList').after(dn); }
+    dn.textContent = dks.length ? L('리조트·경기장 같은 시설이 따로 단 조명은 자료에 없어서, 그런 곳은 실제보다 어둡게 나올 수 있어요.', '度假区、体育场等设施自己装的灯不在数据里，这些地方实际可能比显示的更亮。') : '';
     $('stepSum').textContent = L(`${(d.steps || []).length}단계`, `共 ${(d.steps || []).length} 步`);
 
     // 지도: 최단 경로(점선) → 추천 경로(바다색, 흰 테두리) → 어두운 구간(밤색)

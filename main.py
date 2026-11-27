@@ -910,6 +910,8 @@ class _Guard:
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
         if len(scope.get("query_string", b"")) > MAX_QUERY_BYTES:
             return await self._json(send, 414, {"success": False, "error": "입력이 너무 길어요. 장소 이름을 짧게 적어 주세요."})
+        if method == "GET" and path in USE_PATHS:                # [2026-11-27] 기능별 하루 사용 횟수 (횟수만)
+            _use_count(USE_PATHS[path])
         # /api/ 로 시작하는 우리 주소만 살핌 (/mcp 는 같은 주소에 GET 안내와 POST 본체가 따로 있어서 건드리면 안 됨)
         if path.startswith("/api/") and (method not in ("GET", "HEAD", "OPTIONS") or path == "/api/feedback"):
             allowed = self._allowed(path)
@@ -1589,6 +1591,20 @@ def _ad_count(pid, field):
         due = bool(SUPABASE_URL and SUPABASE_KEY) and now - _AD_STATE["flush_at"] > 60 and now > _AD_STATE["db_off_until"]
         if due: _AD_STATE["flush_at"] = now
     if due: threading.Thread(target=_ad_flush, daemon=True).start()
+
+
+# [2026-11-27] 기능별 하루 사용 횟수 — "쓰는 사람이 있는지" 보여 줄 숫자가 없었음.
+#  세는 것: 날짜 · 기능 이름 · 횟수뿐. 누가 썼는지(IP·위치·검색어)는 적지 않음. 광고 숫자와 같은 표(ad_stats)에 partner_id='_use:기능' 으로 적어
+#  표를 새로 만들지 않아도 됨. 검색 로봇이 연 것도 섞여 있으니 '사람 수'가 아니라 '요청 수'로 읽을 것.
+USE_PREFIX = "_use:"
+USE_PATHS = {"/api/navigate": "길찾기", "/api/trip": "하루코스", "/api/suggest": "들를 곳 추천", "/api/bus/arrivals": "버스 도착",
+             "/map": "화면 지도", "/zh": "화면 하루코스(중국어)", "/trip": "화면 하루코스(한국어)", "/en": "화면 하루코스(영어)",
+             "/qr": "화면 QR 만들기", "/verify": "화면 데이터 검증"}
+
+
+def _use_count(kind):
+    try: _ad_count(USE_PREFIX + str(kind)[:34], "shown")
+    except Exception: pass
 
 
 def _partner_for(center, kind_ko, radius_m):
@@ -2906,6 +2922,44 @@ async def ad_click(request: Request):
     return {"success": True}
 
 
+@app.get("/api/usage")
+def usage_stats(days: int = Query(14), key: str = Query(None)):
+    """[2026-11-27] 기능별로 며칠 동안 몇 번 쓰였는지 (날짜·기능·횟수만). 광고 숫자와 같은 열쇠로 봄"""
+    if ADS_STATS_KEY and not secrets.compare_digest(str(key or ""), ADS_STATS_KEY):
+        return JSONResponse({"success": False, "error": "열쇠(key)가 맞지 않아요."}, status_code=403)
+    days = int(max(1, min(365, days or 14)))
+    from datetime import timezone, timedelta
+    since = (datetime.now(timezone(timedelta(hours=9))) - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    rows, stored = None, "memory"
+    if SUPABASE_URL and SUPABASE_KEY:
+        try:
+            r = _HTTP.get(f"{SUPABASE_URL}/rest/v1/{AD_STATS_TABLE}", timeout=4, headers=_ad_db_headers(),
+                          params={"select": "day,partner_id,shown", "day": f"gte.{since}", "partner_id": f"like.{USE_PREFIX}*", "limit": "20000"})
+            js = r.json() if r.status_code == 200 else None
+            if isinstance(js, list): rows, stored = js, "db"
+        except Exception:
+            rows = None
+    with _AD_LOCK:
+        mem = [{"day": d, "partner_id": pid, "shown": v[0]} for (d, pid), v in (_AD_PENDING if rows is not None else _AD_MEM).items()]
+    tot, by_day = {}, {}
+    for row in (rows or []) + mem:
+        pid = str(row.get("partner_id"))
+        if not pid.startswith(USE_PREFIX) or str(row.get("day")) < since: continue
+        k, n = pid[len(USE_PREFIX):], int(row.get("shown") or 0)
+        tot[k] = tot.get(k, 0) + n
+        by_day.setdefault(str(row.get("day")), {})[k] = by_day.get(str(row.get("day")), {}).get(k, 0) + n
+    return {"success": True, "stored": stored, "days": days, "from": since, "total": dict(sorted(tot.items(), key=lambda kv: -kv[1])),
+            "by_day": [{"day": d, **v} for d, v in sorted(by_day.items())],
+            "note": "날짜·기능별 요청 횟수만 세요. 누가 썼는지는 적지 않아요. 검색 로봇이 연 것도 섞여 있어 '사람 수'가 아니에요."
+                    + ("" if stored == "db" else " 지금은 서버 메모리에만 있어 서버가 다시 켜지면 0부터 세요.")}
+
+
+@app.get("/status")
+def page_status():
+    """[2026-11-27] 발표·시연 전에 한눈에 보는 점검 화면 (서버·길찾기 계산·버스 자료가 준비됐는지)"""
+    return _static_page("status.html")
+
+
 @app.get("/api/ads/stats")
 def ads_stats(days: int = Query(30), key: str = Query(None)):
     """광고가 며칠 동안 몇 번 보이고 눌렸는지 (가게별·날짜별 숫자만)"""
@@ -2931,6 +2985,7 @@ def ads_stats(days: int = Query(30), key: str = Query(None)):
     for row in (rows or []) + mem:
         if str(row.get("day")) < since: continue
         pid = str(row.get("partner_id")); sh, ck = int(row.get("shown") or 0), int(row.get("clicked") or 0)
+        if pid.startswith(USE_PREFIX): continue                  # 기능 사용 횟수는 /api/usage 에서 따로 보여 줌
         t = tot.setdefault(pid, [0, 0]); t[0] += sh; t[1] += ck
         b = by_day.setdefault((str(row.get("day")), pid), [0, 0]); b[0] += sh; b[1] += ck
     return {"success": True, "stored": stored, "days": days, "from": since,
@@ -6333,7 +6388,9 @@ if MCP_HTTP:
                         j = json.loads(body.decode("utf-8", "replace") or "{}")
                         if isinstance(j, dict):
                             what = str(j.get("method") or "")[:40]
-                            if what == "tools/call": what += ":" + str((j.get("params") or {}).get("name") or "")[:40]
+                            if what == "tools/call":
+                                what += ":" + str((j.get("params") or {}).get("name") or "")[:40]
+                                _use_count("AI 도구 " + what.split(":", 1)[1][:24])      # [2026-11-27] 도구별 하루 호출 횟수
                     except Exception:
                         what = "?"
                     print(f"🔎 [MCP] {scope.get('method')} {scope.get('path')} {what} {chunks[0] if chunks else ''} 헤더={hdr}", flush=True)

@@ -1,0 +1,94 @@
+{
+ "pairs": 40,
+ "by": "자체 길찾기 엔진 (OSM 도로망). 카카오·티맵 경로가 아님",
+ "grid": [
+  {
+   "window_m": 100,
+   "min_lamps": 3,
+   "short_dark_m": 5561,
+   "bright_dark_m": 1062,
+   "cut_pct": 80.9,
+   "pairs_worse": 0,
+   "standard": false
+  },
+  {
+   "window_m": 100,
+   "min_lamps": 5,
+   "short_dark_m": 20304,
+   "bright_dark_m": 14568,
+   "cut_pct": 28.3,
+   "pairs_worse": 0,
+   "standard": false
+  },
+  {
+   "window_m": 100,
+   "min_lamps": 7,
+   "short_dark_m": 36899,
+   "bright_dark_m": 32143,
+   "cut_pct": 12.9,
+   "pairs_worse": 3,
+   "standard": false
+  },
+  {
+   "window_m": 200,
+   "min_lamps": 3,
+   "short_dark_m": 3133,
+   "bright_dark_m": 375,
+   "cut_pct": 88.0,
+   "pairs_worse": 0,
+   "standard": false
+  },
+  {
+   "window_m": 200,
+   "min_lamps": 5,
+   "short_dark_m": 6164,
+   "bright_dark_m": 1178,
+   "cut_pct": 80.9,
+   "pairs_worse": 0,
+   "standard": true
+  },
+  {
+   "window_m": 200,
+   "min_lamps": 7,
+   "short_dark_m": 13758,
+   "bright_dark_m": 8346,
+   "cut_pct": 39.3,
+   "pairs_worse": 0,
+   "standard": false
+  },
+  {
+   "window_m": 300,
+   "min_lamps": 3,
+   "short_dark_m": 1349,
+   "bright_dark_m": 0,
+   "cut_pct": 100.0,
+   "pairs_worse": 0,
+   "standard": false
+  },
+  {
+   "window_m": 300,
+   "min_lamps": 5,
+   "short_dark_m": 4339,
+   "bright_dark_m": 886,
+   "cut_pct": 79.6,
+   "pairs_worse": 0,
+   "standard": false
+  },
+  {
+   "window_m": 300,
+   "min_lamps": 7,
+   "short_dark_m": 5840,
+   "bright_dark_m": 886,
+   "cut_pct": 84.8,
+   "pairs_worse": 0,
+   "standard": false
+  }
+ ],
+ "dist_short_km": 85.7,
+ "dist_bright_km": 87.3,
+ "extra_min_avg": 0.6,
+ "extra_min_max": 6.6,
+ "changed": 11,
+ "lamps_per_km_short": 47.0,
+ "lamps_per_km_bright": 50.6
+}

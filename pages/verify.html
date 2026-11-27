@@ -75,6 +75,14 @@ section { display: flex; flex-direction: column; gap: 14px; }
 .item a:hover { border-color: var(--ink); }
 .empty { color: var(--sub); padding: 14px 0; }
 
+.sub3 { font-size: 15px; font-weight: 700; margin: 8px 0 0; }
+.tw { overflow-x: auto; background: var(--paper); border-radius: 16px; padding: 4px 14px; }
+table.st { border-collapse: collapse; width: 100%; min-width: 520px; font-size: 14px; font-variant-numeric: tabular-nums; }
+table.st th, table.st td { text-align: left; padding: 10px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+table.st thead th { border-top: 0; color: var(--sub); font-weight: 500; font-size: 13px; }
+table.st tbody th { font-weight: 500; }
+table.st td small { display: block; color: var(--sub); font-size: 12.5px; }
+table.st td.std, table.st tr.stdrow th, table.st tr.stdrow td { background: var(--ok-bg); }
 .limits { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 8px; max-width: 40em; }
 
 @media (max-width: 560px) {
@@ -142,6 +150,18 @@ section { display: flex; flex-direction: column; gap: 14px; }
   </section>
 
   <section>
+    <h2>기준을 바꿔도 결론이 같을까</h2>
+    <p class="note">‘어두운 구간’과 ‘안전 점수’는 우리가 정한 기준이에요. 기준을 조금 바꿨을 때 결과가 뒤집힌다면 믿기 어려워요. 그래서 길은 그대로 두고 기준만 바꿔서 다시 쟀어요.</p>
+    <h3 class="sub3">① 어두운 구간의 기준을 9가지로 바꿔 봄</h3>
+    <div class="tw"><table class="st"><thead><tr><th></th><th scope="col">100m마다</th><th scope="col">200m마다</th><th scope="col">300m마다</th></tr></thead><tbody><tr><th scope="row">가로등 3개 미만</th><td><b>81%</b> 줄어듦<small>5,561 m → 1,062 m</small></td><td><b>88%</b> 줄어듦<small>3,133 m → 375 m</small></td><td><b>100%</b> 줄어듦<small>1,349 m → 0 m</small></td></tr><tr><th scope="row">가로등 5개 미만</th><td><b>28%</b> 줄어듦<small>20,304 m → 14,568 m</small></td><td class="std"><b>81%</b> 줄어듦<small>6,164 m → 1,178 m</small></td><td><b>80%</b> 줄어듦<small>4,339 m → 886 m</small></td></tr><tr><th scope="row">가로등 7개 미만</th><td><b>13%</b> 줄어듦<small>36,899 m → 32,143 m · 3쌍은 늘어남</small></td><td><b>39%</b> 줄어듦<small>13,758 m → 8,346 m</small></td><td><b>85%</b> 줄어듦<small>5,840 m → 886 m</small></td></tr></tbody></table></div>
+    <p class="note">제주시·서귀포시 40쌍의 가장 짧은 길과 밝은 길을 견준 값이에요. 색칠한 칸이 지금 서비스의 기준(200m 안에 가로등 5개 미만)이에요. 9가지 모두에서 밝은 길의 어두운 구간이 줄었지만, 줄어드는 정도는 13%에서 100%까지 기준에 따라 크게 달라요. 기준을 아주 까다롭게 잡으면(100m 안에 7개 미만) 조금만 줄고 3쌍은 오히려 늘어요.</p>
+    <p class="note">밝은 길은 한 쌍에 평균 0.6분, 가장 많이 돌아간 쌍은 6.6분 더 걸렸어요. 1km당 가로등 수는 47.0개에서 50.6개로 조금만 늘어요. 밝은 길은 길 전체를 훨씬 밝게 만드는 길이 아니라, 가로등이 끊기는 구간을 피해 가는 길이에요. 이 표는 자체 길찾기 엔진으로 잰 것이라 누구나 다시 돌려 볼 수 있어요.</p>
+    <h3 class="sub3">② 안전 점수의 배점을 8가지로 바꿔 봄</h3>
+    <div class="tw"><table class="st"><thead><tr><th scope="col">배점</th><th scope="col">평균 점수 (빠른 길 → 밝은 길)</th><th scope="col">밝은 길이 높음</th><th scope="col">같음</th><th scope="col">밝은 길이 낮음</th></tr></thead><tbody><tr class="stdrow"><th scope="row">지금 기준 (가로등 50 : 안전시설 50)</th><td>40.1 → <b>46.6</b></td><td>31쌍</td><td>9쌍</td><td>0쌍</td></tr><tr><th scope="row">가로등 70 : 안전시설 30</th><td>50.1 → <b>58.0</b></td><td>31쌍</td><td>9쌍</td><td>0쌍</td></tr><tr><th scope="row">가로등 100 : 안전시설 0</th><td>65.1 → <b>75.2</b></td><td>26쌍</td><td>8쌍</td><td>6쌍</td></tr><tr><th scope="row">가로등 30 : 안전시설 70</th><td>30.1 → <b>35.2</b></td><td>31쌍</td><td>9쌍</td><td>0쌍</td></tr><tr><th scope="row">밝기 만점 기준을 1km당 80개로 (지금 110개)</th><td>45.7 → <b>52.6</b></td><td>29쌍</td><td>9쌍</td><td>2쌍</td></tr><tr><th scope="row">밝기 만점 기준을 1km당 140개로</th><td>36.6 → <b>42.7</b></td><td>31쌍</td><td>9쌍</td><td>0쌍</td></tr><tr><th scope="row">어두운 구간 30%면 끊김 점수 0점 (지금 50%)</th><td>38.6 → <b>46.3</b></td><td>31쌍</td><td>9쌍</td><td>0쌍</td></tr><tr><th scope="row">어두운 구간 70%면 끊김 점수 0점</th><td>41.1 → <b>46.8</b></td><td>31쌍</td><td>9쌍</td><td>0쌍</td></tr></tbody></table></div>
+    <p class="note">2026-11-27, 카카오 도보 경로 기준(티맵이 멈춰 있던 날) 잰 40쌍의 점수를 배점만 바꿔 다시 계산했어요. 8가지 모두에서 밝은 길의 평균 점수가 더 높았어요. 안전시설 점수를 아예 빼면(가로등 100) 6쌍에서 밝은 길 점수가 더 낮아져요. 점수가 몇 점이냐는 배점에 따라 달라지지만, 어느 길이 더 높은지는 거의 바뀌지 않아요.</p>
+  </section>
+
+  <section>
     <h2>직접 본 60곳</h2>
     <div class="chips" id="chips" role="group" aria-label="목록 고르기">
       <button type="button" id="f-all" data-f="all" aria-pressed="true">전체 60</button>
@@ -162,6 +182,7 @@ section { display: flex; flex-direction: column; gap: 14px; }
       <li>무작위로 뽑으면 밭 사이 농로가 많이 나와요. 사람이 밤에 실제로 걷는 길과는 달라요. 실제 걷는 경로 위에서 따로 본 22곳에서는 19곳이 맞았고, 2곳이 애매했고, 1곳이 달랐어요. 다른 1곳은 종합경기장 옆길로, 시설이 단 조명이 공공 자료에 없어서 실제보다 어둡게 계산됐어요.</li>
       <li>60곳은 많은 수가 아니에요. 어두움 28곳에서 틀린 곳이 없었지만, 이 개수로는 틀리는 비율이 열에 하나보다 적을 것이라는 정도까지만 말할 수 있어요.</li>
       <li>중간은 눈으로 가르기 가장 어려운 구분이에요.</li>
+      <li>‘어두운 구간이 줄었다’는 우리가 정한 기준으로 우리 길찾기를 잰 것이에요. 밤에 실제로 걸어 본 사람이 더 안전하다고 느꼈는지는 아직 확인하지 못했어요.</li>
     </ul>
     <p class="note">가로등 자료: 공공데이터포털 제주시_가로등현황·서귀포시_가로등 보안등 현황. 도로: © OpenStreetMap 기여자(ODbL). 사진은 카카오맵 로드뷰로 연결만 하고 저장하지 않아요. 자세한 출처는 <a href="/sources">데이터 출처</a> 탭에 있어요.</p>
   </section>

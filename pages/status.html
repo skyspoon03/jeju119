@@ -1,0 +1,57 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>안심제주 점검 화면</title><meta name="robots" content="noindex">
+<!-- [2026-11-27] 발표·시연 전에 한눈에 보는 점검 화면. /api/status 와 /api/bus/status 를 읽어 쉬운 말로 보여 줌 -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+:root{--ink:#191F28;--sub:#4E5968;--line:#E5E8EB;--bg:#F2F4F6;--paper:#fff;--ok:#14804A;--okbg:#E4F4EB;--bad:#B4231F;--badbg:#FCE9E7;--wait:#8B95A1}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Pretendard,-apple-system,"Malgun Gothic",sans-serif}
+main{max-width:620px;margin:0 auto;padding:20px 16px 48px}h1{font-size:22px;margin:8px 0 4px}p{margin:0}.sub{color:var(--sub);font-size:14px}
+.list{background:var(--paper);border:1px solid var(--line);border-radius:14px;margin-top:16px;padding:2px 16px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:13px 0;border-top:1px solid var(--line)}.row:first-child{border-top:0}
+.row b{font-weight:600}.row small{grid-column:1/-1;color:var(--sub);font-size:13.5px}
+.pill{font-size:13px;font-weight:700;padding:2px 10px;border-radius:999px;background:var(--bg);color:var(--wait);white-space:nowrap;align-self:start}
+.pill.ok{background:var(--okbg);color:var(--ok)}.pill.bad{background:var(--badbg);color:var(--bad)}
+button{font:inherit;margin-top:14px;height:44px;padding:0 18px;border:0;border-radius:999px;background:var(--ink);color:#fff;font-weight:700;cursor:pointer}
+a{color:#1B5BC0}ul{padding-left:20px;margin:8px 0 0;color:var(--sub);font-size:14.5px}li{margin:4px 0}
+</style></head><body><main>
+<h1>안심제주 점검 화면</h1>
+<p class="sub">발표나 시연 10분 전에 열어 보세요. 모두 ‘준비됨’이면 시작해도 돼요. <span id="at"></span></p>
+<div class="list" id="list"></div>
+<button type="button" id="again">다시 확인</button>
+<div class="list" style="padding:14px 16px"><b>하나라도 ‘문제’면</b>
+<ul>
+<li>1~2분 기다렸다가 ‘다시 확인’을 눌러 보세요. 서버가 막 깨어났으면 길찾기 엔진과 버스 자료를 읽는 데 시간이 걸려요.</li>
+<li>‘걷는 길 계산(카카오)’이 문제여도 자체 길찾기 엔진이 준비됐으면 길안내는 돼요. 다만 결과가 조금 달라질 수 있어요.</li>
+<li>‘버스 자료’가 문제면 버스 안내와 하루 코스의 버스 줄만 빠져요.</li>
+<li>시연은 <a href="/map">지도</a> → <a href="/trip">하루 코스</a> → <a href="/verify">데이터 검증</a> 순서로 한 번씩 미리 눌러 두면 첫 화면이 빨리 떠요.</li>
+</ul></div>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const row = (name, state, text, label) => { const d = document.createElement('div'); d.className = 'row';
+    const b = document.createElement('b'); b.textContent = name; const p = document.createElement('span'); p.className = 'pill ' + (state === true ? 'ok' : state === false ? 'bad' : ''); p.textContent = label || (state === true ? '준비됨' : state === false ? '문제' : '확인 중');
+    const s = document.createElement('small'); s.textContent = text || ''; d.append(b, p, s); return d; };
+  const get = async u => { const c = new AbortController(); const t = setTimeout(() => c.abort(), 20000);
+    try { const r = await fetch(u, { signal: c.signal, cache: 'no-store' }); return await r.json(); } finally { clearTimeout(t); } };
+  async function run() {
+    const L = $('list'); L.textContent = ''; const slots = ['서버', '자체 길찾기 엔진', '걷는 길 계산 (카카오)', '티맵 오늘 쓴 횟수', '버스 자료', '높이 자료'].map(n => { const r = row(n, null, ''); L.appendChild(r); return r; });
+    const put = (i, name, state, text, label) => { const r = row(name, state, text, label); L.replaceChild(r, slots[i]); slots[i] = r; };
+    const t0 = performance.now();
+    try { const s = await get('/api/status'); put(0, '서버', s.status === 'ok', '응답까지 ' + ((performance.now() - t0) / 1000).toFixed(1) + '초' + ((performance.now() - t0) > 5000 ? ' (막 깨어난 것 같아요. 다음부터는 빨라요)' : ''));
+      put(5, '높이 자료', s.elevation ? true : null, s.elevation ? '오르막·내리막 계산을 할 수 있어요' : '오르막 정보 없이 안내해요 (다른 기능은 그대로 돼요)', s.elevation ? '' : '없음'); }
+    catch (e) { put(0, '서버', false, '응답이 없어요. 1분 뒤 다시 확인해 주세요'); put(5, '높이 자료', null, ''); }
+    try { const s = (await get('/api/status?check=engine')).road_engine || {}; put(1, '자체 길찾기 엔진', !!s.ready, s.ready ? ('도로 ' + Math.round(s.total_km || 0).toLocaleString('ko-KR') + 'km를 읽었어요 (' + (s.load_sec || '?') + '초 걸림)') : (s.error || '아직 도로 자료를 읽는 중이에요')); }
+    catch (e) { put(1, '자체 길찾기 엔진', false, '확인하지 못했어요'); }
+    try { const w = (await get('/api/status?check=walk')).walk_backup || {}; const ok = /정상|ok|성공/i.test(String(w.result || ''));
+      put(2, '걷는 길 계산 (카카오)', ok, String(w.result || '') + ' · 오늘 ' + (w.used_today ?? '?') + ' / ' + (w.limit ?? '?') + '번 씀');
+      const lim = w.tmap_limit ?? 0, used = w.tmap_used_today ?? 0;
+      put(3, '티맵 오늘 쓴 횟수', lim > 0 ? used < lim : null, lim > 0 ? ('오늘 ' + used + ' / ' + lim + '번 (티맵이 실제로 응답하는지는 지도에서 길을 한 번 찾아 확인해 주세요)') : '티맵을 쓰지 않게 꺼 둔 상태예요', lim > 0 ? (used < lim ? '여유 있음' : '한도 넘음') : '꺼짐'); }
+    catch (e) { put(2, '걷는 길 계산 (카카오)', false, '확인하지 못했어요'); put(3, '티맵 오늘 쓴 횟수', null, ''); }
+    try { const b = await get('/api/bus/status'); put(4, '버스 자료', !!b.ready, b.ready ? ('노선 ' + b.routes + '개, 정류장 ' + b.stops + '곳 · ' + (b.saved || '') + ' 자료') : (b.error || '아직 읽는 중이에요')); }
+    catch (e) { put(4, '버스 자료', false, '확인하지 못했어요'); }
+    $('at').textContent = new Date().toLocaleTimeString('ko-KR') + ' 확인';
+  }
+  $('again').addEventListener('click', run); run();
+})();
+</script></body></html>
