@@ -143,3 +143,33 @@ def fact(key):
     """실태조사·F&B 등 한 줄 근거 (예: fact('survey_2025'))"""
     _load()
     return STATS.get(key) or {}
+
+
+# ───────── [2026-11-27] 누가 많이 가는 곳인가 (하루 코스에서 한국인·외국인 추천을 다르게 할 때 씀) ─────────
+#  자료: data/tourism/audience.json (tools/build_audience_data.py 가 만듦. 출처는 그 파일의 sources 에 있음)
+#  '외국인'은 모든 나라를 합친 숫자다. 가게 하나하나를 나라별로 나눈 공개 자료는 없어서 관광지·동네 단위까지만 씀.
+_AUD = None
+
+
+def audience():
+    """{'sights': {이름: {...}}, 'dongs': {동네: {...}}, 'meta': {...}} — 자료를 못 읽으면 빈 것 (이 기능만 꺼짐)"""
+    global _AUD
+    if _AUD is not None:
+        return _AUD
+    with _LOCK:
+        if _AUD is not None:
+            return _AUD
+        try:
+            with open(os.path.join(_DIR, "audience.json"), encoding="utf-8") as fp:
+                raw = json.load(fp)
+            aud = {"sights": {s["name"]: s for s in raw.get("sights") or []}, "dongs": raw.get("dongs") or {},
+                   "sights_meta": raw.get("sights_meta") or {}, "dongs_meta": raw.get("dongs_meta") or {},
+                   "china_card": raw.get("china_card") or {}, "sources": raw.get("sources") or {}}
+            aud["china_dong_rank"] = {a: r for a, r in (aud["china_card"].get("stable_top") or [])}
+            aud["extra_spots"] = [(s["name"], s["lat"], s["lng"], None) for s in raw.get("sights") or [] if s.get("lat") is not None]
+            print(f"✅ 관광객 구성 자료: 관광지 {len(aud['sights'])}곳, 동네 {len(aud['dongs'])}개")
+        except Exception as e:
+            print(f"⚠️ 관광객 구성 자료를 읽지 못함 (이 기능만 꺼짐): {e}")
+            aud = {"sights": {}, "dongs": {}, "sights_meta": {}, "dongs_meta": {}, "china_card": {}, "sources": {}, "china_dong_rank": {}, "extra_spots": []}
+        _AUD = aud
+    return _AUD

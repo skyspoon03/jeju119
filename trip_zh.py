@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 """[2026-11-23] 중국어권 관광객용 '하루 동선' — 새 페이지 /zh 와 새 주소 /api/trip
 [2026-11-27] 한국어 페이지 /trip 추가 (같은 계산, lang=ko)
+[2026-11-27] 누가 많이 가는 곳인가: 한국어 페이지는 내국인이, 중국어 페이지는 외국인이 많이 가는 관광지·동네를 먼저 추천 (prefer=1, 끌 수 있음)
+  - 관광지: 2024년 입장객 통계에서 그 관광객(내국인/외국인) 입장객 상위 10곳은 2.5배 멀어도 먼저 (거리 x 0.4)
+  - 동네: 12개월 이동통신 자료에서 그 관광객 방문 상위 10개 동네에 있는 곳은 조금 먼저 (거리 x 0.8)
+  - '붐비는 곳 피하기'를 켜면 이 우선 추천은 하지 않음 (서로 반대라서). 표시는 그대로 보여 줌
+  - 자료가 나라별 가게 단위로는 없어서 관광지·동네까지만. '외국인'은 모든 나라 합계 (그중 중국이 약 65%)
 
 기존 지도(/map)·길 추천(/api/navigate)·카카오 PlayMCP 도구는 건드리지 않고, 이미 있는 기능을 불러다 씀.
  - 숙소(출발지) 근처의 볼거리·음식점 거리·카페 거리·바닷가를 골라, 숙소로 돌아오는 가장 짧은 순서로 이음
@@ -27,6 +32,10 @@ TAXI_NIGHT = (23, 4, 1.2)            # 23시~04시 20% 할증
 TAXI_LONG_M, TAXI_LONG_RATE = 20000, 1.2
 TAXI_ASOF = "2024-07"
 TAXI_SLACK = 1.15                    # 막힐 때 시간 요금이 붙는 것을 감안한 위쪽 범위 (정확한 시간 요금은 모름)
+
+POP_SIGHT_FACTOR = 0.4               # 그 관광객 입장객 상위 관광지: 거리 x 0.4 (= 2.5배 멀어도 먼저)
+POP_DONG_FACTOR = 0.8                # 그 관광객 방문 상위 동네에 있는 곳: 거리 x 0.8
+KO2ZH_MORE = {}                      # audience.json 의 관광지 중국어 이름 (register 에서 채움)
 
 WALK_LEG_M = 1200                    # 직선 이 거리까지는 걸어가는 구간으로 봄
 ROAD_FACTOR = 1.3                    # 직선 → 길 거리 어림 (카카오 길찾기를 못 받았을 때만)
@@ -129,6 +138,30 @@ def register(app, M):
         except Exception:
             return None
 
+    AUD = tourism_data.audience()
+    for _s in AUD["sights"].values():
+        if _s.get("zh"): KO2ZH_MORE[_s["name"]] = _s["zh"]
+    ALL_SIGHTS = list(M.ATTRACTION_SPOTS) + [x for x in AUD["extra_spots"] if not any(x[0] == a[0] for a in M.ATTRACTION_SPOTS)]
+
+    def who_of(c, ko, prefer):
+        """후보 한 곳에 '누가 많이 가는 곳인가'를 붙임. adm=입장객 통계, fdong=동네의 외국인 방문 순위, popular·dong_pop=먼저 추천할지"""
+        top_s = (AUD["sights_meta"].get("top_n") or 10); top_d = (AUD["dongs_meta"].get("top_n") or 10)
+        st = AUD["sights"].get(c["name"]) if c["kind"] == "sight" else None
+        if st:
+            tot = st["domestic"] + st["foreign"]
+            c["adm"] = {"year": AUD["sights_meta"].get("year"), "total": tot, "domestic": st["domestic"], "foreign": st["foreign"],
+                        "foreign_pct": round(st["foreign"] / tot * 100, 1) if tot else 0, "rank_domestic": st["rank_domestic"],
+                        "rank_foreign": st["rank_foreign"], "of": AUD["sights_meta"].get("ranked")}
+            if (st["rank_domestic"] if ko else st["rank_foreign"]) <= top_s:
+                c["popular_with"] = "domestic" if ko else "foreign"
+        dn = (c.get("crowd") or {}).get("dong") or tourism_data.region_of(c["lat"], c["lng"])
+        ds = AUD["dongs"].get(dn)
+        if ds:
+            c["fdong"] = {"dong": dn, "rank": ds["rank_foreign"], "of": AUD["dongs_meta"].get("n"), "top": ds["rank_foreign"] <= top_d,
+                          "china_card_rank": AUD["china_dong_rank"].get(dn)}
+            c["dong_pop"] = bool(prefer and (ds["rank_domestic"] if ko else ds["rank_foreign"]) <= top_d)
+        c["popular"] = bool(prefer and c.get("popular_with"))
+
     def zh_kinds(kinds):
         out = []
         for k in kinds or []:
@@ -142,6 +175,8 @@ def register(app, M):
             f = 1.0
             if quiet and c.get("crowd"):
                 f = {"busy": 1.6, "normal": 1.2}.get(c["crowd"]["level"], 1.0)
+            if c.get("popular"): f *= POP_SIGHT_FACTOR          # [2026-11-27] 그 관광객이 많이 가는 관광지 먼저
+            elif c.get("dong_pop"): f *= POP_DONG_FACTOR        #              그 관광객이 많이 가는 동네 조금 먼저
             return c["d0"] * f
         out = []
         if n <= 0: return out
@@ -168,10 +203,11 @@ def register(app, M):
 
     @app.get("/api/trip")
     def trip(request: Request, start: str = Query(""), start_xy: str = Query(None), want: str = Query("sight,food,cafe"),
-             pace: str = Query("half"), quiet: int = Query(0), lang: str = Query("zh")):
+             pace: str = Query("half"), quiet: int = Query(0), lang: str = Query("zh"), prefer: int = Query(1)):
         """숙소(출발지) 근처 하루·반나절 동선. 화면(/zh 중국어, /trip 한국어)이 풀어서 보여 줌.
         [2026-11-27] lang=ko 이면 가게 종류·출발지 이름을 한국어로, 지도 링크도 한국어 지도로 줌 (고르는 방법은 두 언어가 같음)"""
         ko = (str(lang or "").strip().lower() == "ko")
+        prefer_on = bool(prefer) and not bool(quiet)             # '붐비는 곳 피하기'와 '많이 가는 곳 먼저'는 서로 반대라 함께 쓰지 않음
         M._new_kcache()
         M._req_state.rules = {}
         try:
@@ -201,7 +237,7 @@ def register(app, M):
             # ── 후보 모으기 (한꺼번에) ──
             def sights():
                 return [{"kind": "sight", "name": nm, "lat": la, "lng": ln, "d0": d}
-                        for d, nm, la, ln, region in M._attr_near(lat, lng, R_sight)]
+                        for d, nm, la, ln, region in M._attr_near(lat, lng, R_sight, spots=ALL_SIGHTS)]
             def seas():
                 return [{"kind": "sea", "name": nm, "lat": la, "lng": ln, "d0": d, "night_view": bool(view)}
                         for d, nm, la, ln, region, view, sea in M._coast_near(lat, lng, R_sight * 1.5) if sea]
@@ -252,7 +288,9 @@ def register(app, M):
             for k in ("sight", "sea"):
                 if k in pools: pools[k] = [c for c in pools[k] if c["d0"] >= HOME_SKIP_M]
             for lst in pools.values():
-                for c in lst: c["crowd"] = crowd_of(c["lat"], c["lng"])
+                for c in lst:
+                    c["crowd"] = crowd_of(c["lat"], c["lng"])
+                    who_of(c, ko, prefer_on)
 
             # 제휴 가게 (숙소에서 3km 안, 기간이 남은 곳). '合作' 표시를 붙여 동선에 넣음
             partners = {"food": [], "cafe": []}
@@ -268,6 +306,7 @@ def register(app, M):
                                     "phone": p.get("phone") or None, "url": p.get("url") or None,
                                     "menu_zh": bool(p.get("menu_zh")), "halal": bool(p.get("halal")),
                                     "crowd": crowd_of(float(p["lat"]), float(p["lng"]))})
+                # [2026-11-27] 제휴 가게에는 '많이 가는 곳' 표시를 붙이지 않음 (광고가 추천처럼 보이면 안 되므로)
 
             # ── 무엇을 몇 곳 넣을지 ──
             view_kinds = [k for k in ("sight", "sea") if k in wants]
@@ -296,7 +335,7 @@ def register(app, M):
                 return {"success": False, "code": "nothing_near", "start": home, "missing": sorted(set(missing))}
             for c in chosen:
                 c["meal"] = c["kind"] in ("food", "halal")
-                c["name_zh"] = KO2ZH.get(c["name"])
+                c["name_zh"] = KO2ZH.get(c["name"]) or KO2ZH_MORE.get(c["name"])
             order = best_order(home, chosen)
 
             # ── 구간마다 가는 방법 ──
@@ -347,10 +386,16 @@ def register(app, M):
             for c in order:      # [2026-11-26] 제휴 가게가 코스에 들어갔으면 '보임' 1번 (가게 번호만 셈)
                 if c.get("partner") and c.get("pid"): M._ad_count(c["pid"], "shown")
             keep = ("kind", "name", "name_zh", "lat", "lng", "partner", "pid", "address", "intro_zh", "offer_zh", "intro", "offer", "phone", "url", "menu_zh", "halal",
-                    "count", "kinds", "examples", "landmark", "category", "night_view", "crowd", "meal")
+                    "count", "kinds", "examples", "landmark", "category", "night_view", "crowd", "meal", "adm", "fdong", "popular", "popular_with")
             stops = [{k: c[k] for k in keep if c.get(k) not in (None, "", [])} for c in order]
             total_m = sum(l["dist_m"] for l in legs)
             return {"success": True, "start": home, "pace": ("day" if day else "half"), "wants": sorted(wants), "quiet": bool(quiet),
+                    "prefer": prefer_on, "audience": ("domestic" if ko else "foreign"),
+                    "prefer_hit": bool(prefer_on and any(c.get("popular") for c in order)),      # 실제로 '많이 가는 곳'이 코스에 들어갔는지 (안내 문구를 보여 줄지)
+                    "aud_basis": {"sight_year": AUD["sights_meta"].get("year"), "sight_top": AUD["sights_meta"].get("top_n"), "sights": AUD["sights_meta"].get("ranked"),
+                                  "dong_top": AUD["dongs_meta"].get("top_n"), "dongs": AUD["dongs_meta"].get("n"),
+                                  "months": [(AUD["dongs_meta"].get("months") or [None])[0], (AUD["dongs_meta"].get("months") or [None])[-1]],
+                                  "china_share_pct": AUD["dongs_meta"].get("china_share_pct")},
                     "night": night, "time": now.strftime("%H:%M"), "stops": stops, "legs": legs, "total_m": int(total_m),
                     "missing": sorted(set(missing)),
                     "fare_basis": {"bus_asof": BUS_FARE_ASOF, "taxi_asof": TAXI_ASOF, "taxi_base": TAXI_BASE, "taxi_base_m": TAXI_BASE_M,

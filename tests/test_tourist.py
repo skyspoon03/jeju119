@@ -110,9 +110,41 @@ def test_한국어_하루_코스_페이지(client):
     assert r.status_code == 200 and "코스 짜기" in r.text and "lang: 'ko'" in r.text
     assert not (set(re.findall(r"[\u4e00-\u9fff]+", r.text)) - {"中文"})          # 한국어 페이지에 중국어 글자가 남지 않음 (중국어 페이지 링크 글자만)
     assert 'href="/trip"' in client.get("/zh").text and 'href="/zh"' in r.text and 'href="/trip"' in client.get("/map").text
-    ko = client.get("/api/trip", params={"start": "제주시청", "want": "sight,food,cafe", "pace": "half", "lang": "ko"}).json()
-    zhj = client.get("/api/trip", params={"start": "제주시청", "want": "sight,food,cafe", "pace": "half"}).json()
+    ko = client.get("/api/trip", params={"start": "제주시청", "want": "sight,food,cafe", "pace": "half", "lang": "ko", "prefer": 0}).json()
+    zhj = client.get("/api/trip", params={"start": "제주시청", "want": "sight,food,cafe", "pace": "half", "prefer": 0}).json()
     assert ko.get("success") == zhj.get("success")
     if ko.get("success"):
-        assert [s["name"] for s in ko["stops"]] == [s["name"] for s in zhj["stops"]]      # 고르는 방법은 두 언어가 같음 (글자만 다름)
+        assert [s["name"] for s in ko["stops"]] == [s["name"] for s in zhj["stops"]]      # '많이 가는 곳 먼저'를 끄면 두 언어가 같은 곳을 고름 (글자만 다름)
         assert all("lang=zh" not in l["map_url"] for l in ko["legs"]) and all("lang=zh" in l["map_url"] for l in zhj["legs"])
+
+
+def test_누가_많이_가는_곳인가(client):
+    """[2026-11-27] 한국어 페이지는 내국인, 중국어 페이지는 외국인이 많이 가는 관광지를 먼저 추천. 근거 숫자는 원본 파일에서 다시 계산해 맞는지 봄"""
+    import os, sys, json, csv
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.join(root, "tools"))
+    import build_audience_data
+    saved = json.load(open(os.path.join(root, "data", "tourism", "audience.json"), encoding="utf-8"))
+    assert build_audience_data.build() == saved, "원본 CSV 를 고쳤으면 python tools/build_audience_data.py 로 audience.json 을 다시 만들어 주세요"
+    rows = list(csv.DictReader(open(os.path.join(root, "data", "tourism", "sight_admissions_2024.csv"), encoding="utf-8-sig")))
+    f = {r["관광지"]: int(r["총계"]) for r in rows if r["내외국인"] == "외국인"}
+    assert max(f, key=f.get) == "성산일출봉" and f["제주목관아지"] == 57590                 # 원본 그대로
+    by = {x["name"]: x for x in saved["sights"]}
+    assert by["성산일출봉"]["rank_foreign"] == 1 and by["천지연폭포"]["rank_domestic"] == 1 and by["제주목관아"]["rank_foreign"] == 6
+    assert saved["dongs"]["연동"]["rank_foreign"] == 1 and saved["dongs"]["용담2동"]["rank_domestic"] == 1
+    assert 60 < saved["dongs_meta"]["china_share_pct"] < 70 and saved["china_card"]["stable_top"] == [["연동", 1], ["노형동", 2]]
+    assert all(x.get("lat") is None or (x["domestic"] + x["foreign"]) >= saved["sights_meta"]["min_new_stop"] for x in saved["sights"])
+    q = {"start": "제주시청", "start_xy": "33.4996,126.5312", "want": "sight", "pace": "day"}
+    zh = client.get("/api/trip", params=dict(q, lang="zh")).json()
+    ko = client.get("/api/trip", params=dict(q, lang="ko")).json()
+    off = client.get("/api/trip", params=dict(q, lang="zh", prefer=0)).json()
+    quiet = client.get("/api/trip", params=dict(q, lang="zh", quiet=1)).json()
+    assert zh["success"] and ko["success"] and off["success"] and quiet["success"]
+    mok = [s for s in zh["stops"] if s["name"] == "제주목관아"]
+    assert mok and mok[0]["popular"] and mok[0]["adm"]["foreign"] == 57590 and mok[0]["adm"]["foreign_pct"] == 42.9      # 외국인 입장객 6위 → 중국어 코스에 먼저
+    assert not any(s["name"] == "제주목관아" for s in ko["stops"]) and not any(s["name"] == "제주목관아" for s in off["stops"])   # 한국어 코스·끈 코스는 가까운 순
+    assert zh["prefer"] and zh["audience"] == "foreign" and ko["audience"] == "domestic" and not off["prefer"]
+    assert not quiet["prefer"] and not any(s.get("popular") for s in quiet["stops"])        # '붐비는 곳 피하기'를 켜면 먼저 추천하지 않음
+    assert all(s["fdong"]["of"] == 43 for s in zh["stops"]) and zh["aud_basis"]["china_share_pct"] == saved["dongs_meta"]["china_share_pct"]
+    sgp = client.get("/api/trip", params={"start": "서귀포", "start_xy": "33.2497,126.5640", "want": "sight", "pace": "half", "lang": "ko"}).json()
+    assert {"정방폭포", "천지연폭포"} <= {s["name"] for s in sgp["stops"] if s.get("popular")}      # 내국인 입장객 1위·8위

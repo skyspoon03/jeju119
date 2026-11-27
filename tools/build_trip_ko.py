@@ -66,6 +66,7 @@ R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 �
     ('半天<small>3 个地方</small>', '반나절<small>3곳</small>', 1),
     ('一天<small>5 个地方</small>', '하루<small>5곳</small>', 1),
     ('<input type="checkbox" id="quiet"> 尽量避开游客多的地方</label>', '<input type="checkbox" id="quiet"> 관광객이 많은 동네는 되도록 피하기</label>', 1),
+    ('<input type="checkbox" id="prefer" checked> 优先推荐外国游客常去的地方</label>', '<input type="checkbox" id="prefer" checked> 내국인 관광객이 많이 찾는 곳 먼저</label>', 1),
     ('type="submit">生成路线</button>', 'type="submit">코스 짜기</button>', 1),
     ('<p class="hint">不需要注册。您的位置只用于这一次计算，不会保存。 <a href="/trip">한국어</a></p>',
      '<p class="hint">가입하지 않아도 돼요. 내 위치는 이번 계산에만 쓰고 저장하지 않아요. <a href="/zh">中文</a></p>', 1),
@@ -89,7 +90,24 @@ R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 �
     ("msg('loading', '正在获取我的位置…')", "msg('loading', '내 위치를 찾고 있어요…')", 1),
     ("$('start').value = '我的位置'; msg();", "$('start').value = '내 위치'; msg();", 1),
     ("msg('error', '无法获取位置。请允许位置权限，或直接输入地点。')", "msg('error', '위치를 알 수 없었어요. 위치 권한을 허용하거나 장소를 직접 적어 주세요.')", 1),
-    ("quiet: $('quiet').checked ? '1' : '0' });", "quiet: $('quiet').checked ? '1' : '0', lang: 'ko' });", 1),
+    ("prefer: $('prefer').checked ? '1' : '0' });", "prefer: $('prefer').checked ? '1' : '0', lang: 'ko' });", 1),
+    ("const big = n => n >= 10000 ? (n / 10000).toFixed(1).replace(/\\.0$/, '') + ' 万' : won(n);", "const big = n => n >= 10000 ? Math.round(n / 10000) + '만' : won(n);", 1),
+    # ── 누가 많이 가는 곳인가: 한국어 페이지는 내국인 기준 ──
+    ("""    let t = '';
+    if (s.popular_with === 'foreign') t += '<span class="tag pop">外国游客常去</span>';
+    const f = s.fdong;
+    if (f && f.china_card_rank) t += `<span class="tag pop" title="2024年第1~3季度，中国发行的信用卡在济州消费第 ${f.china_card_rank} 多的街区（新韩卡数据）">中国游客刷卡消费第 ${f.china_card_rank} 位的街区</span>`;
+    else if (f && f.top) t += `<span class="tag" title="外国游客数第 ${f.rank} 位（共 ${f.of} 个街区）">外国游客多的街区</span>`;
+    return t;
+""", """    return s.popular_with === 'domestic' ? '<span class="tag pop">내국인이 많이 찾는 곳</span>' : '';
+""", 1),
+    ('`<p class="sub">${s.adm.year} 年入场 <span class="num">${big(s.adm.total)}</span> 人次，其中外国游客 <b class="num">${Math.round(s.adm.foreign_pct)}%</b></p>`;',
+     '`<p class="sub">${s.adm.year}년 입장객 <span class="num">${big(s.adm.total)}</span> 명 (외국인 <span class="num">${Math.round(s.adm.foreign_pct)}%</span>)</p>`;', 1),
+    ("""'<p class="note">已优先推荐外国游客常去的景点（可在上面取消）。</p>'""", """'<p class="note">내국인 관광객이 많이 찾는 관광지를 먼저 골랐어요. (위에서 끌 수 있어요)</p>'""", 1),
+    ('`“外国游客常去”是 ${d.aud_basis.sight_year} 年外国游客入场人数前 ${d.aud_basis.sight_top} 位的景点（济州特别自治道《主要观光地点入场客统计》，共 ${d.aud_basis.sights} 处）。“外国游客多的街区”是外国游客数前 ${d.aud_basis.dong_top} 位的街区（济州旅游大数据平台移动通信数据，${esc(d.aud_basis.months[0])}~${esc(d.aud_basis.months[1])} 月均，共 ${d.aud_basis.dongs} 个街区；小范围的外国游客数误差较大）。`,',
+     '`‘내국인이 많이 찾는 곳’은 ${d.aud_basis.sight_year}년 내국인 입장객이 많은 순으로 ${d.aud_basis.sight_top}위 안에 든 관광지예요 (제주특별자치도 「주요관광지점 입장객 통계」, 입장객을 세는 관광지 ${d.aud_basis.sights}곳 중). 입장객을 세지 않는 곳(해변·오름·시장 등)은 이 표시가 없어요.`,', 1),
+    ('`“外国游客”包括所有国家的游客，不只是中国游客（同一数据中，中国游客约占外国游客的 ${d.aud_basis.china_share_pct}%）。目前没有按国家区分每家店铺客人的公开数据，所以只区分到景点和街区。“中国游客刷卡消费”来自济州观光公社 2024 年第 1~3 季度的信用卡分析（新韩卡）。`,',
+     '`가게 하나하나를 내국인·외국인으로 나눈 공개 자료는 없어서, 관광지와 동네 단위까지만 나눠서 추천해요. 중국어 페이지는 같은 방법으로 외국인 관광객이 많이 가는 곳을 먼저 추천해요.`,', 1),
     ("msg('loading', '正在安排路线…（大约需要几秒钟）')", "msg('loading', '코스를 짜고 있어요… (몇 초 걸려요)')", 1),
     # ── 들를 곳 ──
     ("{ quiet: ['quiet', '游客较少的街区'], normal: ['', '游客一般'], busy: ['busy', '游客多的街区'] }",

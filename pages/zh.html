@@ -76,6 +76,7 @@
   .tag.ad { background: var(--lamp-soft); border-color: transparent; color: #8A4307; font-weight: 700; }
   .tag.quiet { background: #E4F3EA; border-color: transparent; color: #1E6B41; }
   .tag.busy { background: #FCEBE4; border-color: transparent; color: var(--warn); }
+  .tag.pop { background: var(--sea-soft); border-color: transparent; color: var(--sea-deep); font-weight: 700; }
   .stop p { font-size: 14px; color: var(--ink); margin-top: 8px; overflow-wrap: anywhere; }
   .stop p.sub { color: var(--sub); font-size: 13px; }
   .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
@@ -147,6 +148,7 @@
       </div>
     </div>
     <div class="field">
+      <label class="check"><input type="checkbox" id="prefer" checked> 优先推荐外国游客常去的地方</label>
       <label class="check"><input type="checkbox" id="quiet"> 尽量避开游客多的地方</label>
     </div>
     <button class="go" id="go" type="submit">生成路线</button>
@@ -181,6 +183,7 @@
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const won = n => Number(n).toLocaleString('en-US');
+  const big = n => n >= 10000 ? (n / 10000).toFixed(1).replace(/\.0$/, '') + ' 万' : won(n);
   const km = m => m >= 1000 ? (m / 1000).toFixed(1) + ' 公里' : Math.round(m / 10) * 10 + ' 米';
   const KIND = { sight: '景点', sea: '海边', food: '美食街', cafe: '咖啡街', halal: '清真餐厅' };
   const ERR = { no_start: '请输入住宿或出发地点，或点“我的位置”。', start_not_found: '没有找到这个地点。请换一个名称，或输入韩文名称、地址。',
@@ -201,6 +204,9 @@
     const b = e.target.closest('.chip'); if (!b) return;
     $('pace').querySelectorAll('.chip').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
+  // [2026-11-27] '많이 가는 곳 먼저'와 '붐비는 곳 피하기'는 서로 반대라 하나만 켜지게
+  $('quiet').addEventListener('change', () => { if ($('quiet').checked) $('prefer').checked = false; });
+  $('prefer').addEventListener('change', () => { if ($('prefer').checked) $('quiet').checked = false; });
   $('quick').addEventListener('click', e => {
     const b = e.target.closest('.chip'); if (!b) return;
     $('start').value = b.dataset.q; hereXY = null;
@@ -223,7 +229,7 @@
     const start = $('start').value.trim();
     if (!wants.length) return msg('error', ERR.no_want);
     if (!start && !hereXY) return msg('error', ERR.no_start);
-    const q = new URLSearchParams({ start, want: wants.join(','), pace: $('pace').querySelector('[aria-pressed=true]').dataset.p, quiet: $('quiet').checked ? '1' : '0' });
+    const q = new URLSearchParams({ start, want: wants.join(','), pace: $('pace').querySelector('[aria-pressed=true]').dataset.p, quiet: $('quiet').checked ? '1' : '0', prefer: $('prefer').checked ? '1' : '0' });
     if (hereXY) q.set('start_xy', hereXY);
     $('go').disabled = true; $('result').style.display = 'none'; msg('loading', '正在安排路线…（大约需要几秒钟）');
     try {
@@ -239,6 +245,15 @@
     const t = { quiet: ['quiet', '游客较少的街区'], normal: ['', '游客一般'], busy: ['busy', '游客多的街区'] }[c.level]; if (!t) return '';
     return `<span class="tag ${t[0]}" title="游客数第 ${c.rank} 位（共 ${c.of} 个街区）">${t[1]}</span>`;
   }
+  // [2026-11-27] 누가 많이 가는 곳인가 (관광지 입장객 통계·동네별 외국인 방문객·중국 카드 소비)
+  function whoTags(s) {
+    let t = '';
+    if (s.popular_with === 'foreign') t += '<span class="tag pop">外国游客常去</span>';
+    const f = s.fdong;
+    if (f && f.china_card_rank) t += `<span class="tag pop" title="2024年第1~3季度，中国发行的信用卡在济州消费第 ${f.china_card_rank} 多的街区（新韩卡数据）">中国游客刷卡消费第 ${f.china_card_rank} 位的街区</span>`;
+    else if (f && f.top) t += `<span class="tag" title="外国游客数第 ${f.rank} 位（共 ${f.of} 个街区）">外国游客多的街区</span>`;
+    return t;
+  }
   function stopHTML(s, i) {
     const street = (s.kind === 'food' || s.kind === 'cafe') && !s.partner;      // 가게 한 곳이 아니라 '가게가 모인 거리'
     const head = s.name_zh ? esc(s.name_zh) : street ? esc(KIND[s.kind]) : `<span class="ko">${esc(s.name)}</span>`;
@@ -250,7 +265,8 @@
     if (s.menu_zh) h += '<span class="tag">有中文菜单</span>';
     if (s.halal) h += '<span class="tag">清真</span>';
     if (s.night_view) h += '<span class="tag">夜景</span>';
-    h += crowdTag(s.crowd) + '</div>';
+    h += crowdTag(s.crowd) + whoTags(s) + '</div>';
+    if (s.adm) h += `<p class="sub">${s.adm.year} 年入场 <span class="num">${big(s.adm.total)}</span> 人次，其中外国游客 <b class="num">${Math.round(s.adm.foreign_pct)}%</b></p>`;
     if (s.partner && s.intro_zh) h += `<p>${esc(s.intro_zh)}</p>`;
     if (s.partner && s.offer_zh) h += `<p>🎁 ${esc(s.offer_zh)}</p>`;
     if ((s.kind === 'food' || s.kind === 'cafe') && !s.partner) {
@@ -294,6 +310,7 @@
     if (d.night) notes += `<p class="note night">🌙 现在是晚上（${esc(d.time)}）。步行路段的链接会优先推荐路灯多的路。</p>`;
     if (d.missing && d.missing.length) notes += `<p class="note">附近没有找到足够的：${esc(d.missing.map(k => KIND[k] || k).join('、'))}。</p>`;
     if (d.quiet) notes += '<p class="note">已优先选择游客较少的街区。</p>';
+    if (d.prefer_hit) notes += '<p class="note">已优先推荐外国游客常去的景点（可在上面取消）。</p>';
     $('notes').innerHTML = notes;
     let h = `<li class="stop home"><div class="n">🏨</div><div class="body"><h3 class="ko">${esc(d.start.name)}</h3></div></li>`;
     d.stops.forEach((s, i) => { h += legHTML(d.legs[i], d.night) + stopHTML(s, i); });
@@ -306,6 +323,8 @@
       `公交票价：干线·支线 1,150 韩元（刷交通卡），急行 2,000~3,000 韩元，机场大巴 600 路 4,500~5,500 韩元（${esc(fb.bus_asof)} 标准）。`,
       `出租车费用是估算：起步价 ${won(fb.taxi_base)} 韩元（${fb.taxi_base_m / 1000} 公里），之后每 ${fb.taxi_step_m} 米 ${fb.taxi_step_won} 韩元（${esc(fb.taxi_asof)} 标准）。堵车时会更贵，请以计价器为准。`,
       '“游客多 / 较少”来自济州旅游大数据平台的街区月均游客数（移动通信数据），不是实时人流。',
+      `“外国游客常去”是 ${d.aud_basis.sight_year} 年外国游客入场人数前 ${d.aud_basis.sight_top} 位的景点（济州特别自治道《主要观光地点入场客统计》，共 ${d.aud_basis.sights} 处）。“外国游客多的街区”是外国游客数前 ${d.aud_basis.dong_top} 位的街区（济州旅游大数据平台移动通信数据，${esc(d.aud_basis.months[0])}~${esc(d.aud_basis.months[1])} 月均，共 ${d.aud_basis.dongs} 个街区；小范围的外国游客数误差较大）。`,
+      `“外国游客”包括所有国家的游客，不只是中国游客（同一数据中，中国游客约占外国游客的 ${d.aud_basis.china_share_pct}%）。目前没有按国家区分每家店铺客人的公开数据，所以只区分到景点和街区。“中国游客刷卡消费”来自济州观光公社 2024 年第 1~3 季度的信用卡分析（新韩卡）。`,
       '“合作（广告）”是与本服务合作的店铺。合作不会影响路线的安全评分。',
       '地点和路线是每次即时查询的，本服务不保存您的位置和查询内容。',
       '路线、时间、票价和安全信息根据公开数据计算，仅供参考，不保证实际安全。请以现场情况为准；紧急情况请拨打 112（警察）或 119（急救·消防）。',

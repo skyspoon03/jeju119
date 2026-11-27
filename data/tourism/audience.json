@@ -1,0 +1,739 @@
+{
+ "about": "하루 코스에서 '누가 많이 가는 곳인가'를 보여 주는 자료. tools/build_audience_data.py 가 만든 파일이라 직접 고치지 않음",
+ "sources": {
+  "sights": "제주특별자치도 「주요관광지점 입장객 통계」 2024년 (공공데이터포털, 이용허락범위 제한 없음)",
+  "dongs": "제주관광빅데이터플랫폼 「제주 관광객 방문 패턴 분석 보고서」 분석월 2025-09~2026-08, 이동통신(SKT) 행정동별 방문객·외국인 방문객 월평균. 2일 이상 머물면 중복 집계, 외국인은 좁은 지역일수록 오차가 큼",
+  "china_card": "제주관광공사 「제주방문 관광객: TOP15 지역 중심 카드소비 및 내비게이션 분석」 VOL.18(2024년 1분기 p8~9), VOL.20(2분기 p8~9), VOL.21(3분기 p11~12) — 신한카드, '외국인 관광객 카드소비 TOP15 국가 분석' 표의 중국 줄",
+  "coords": "관광지 좌표: © OpenStreetMap 기여자 (ODbL), 2026-11-27 확인"
+ },
+ "sights_meta": {
+  "year": 2024,
+  "ranked": 32,
+  "top_n": 10,
+  "min_new_stop": 100000,
+  "domestic_total": 8593283,
+  "foreign_total": 836371
+ },
+ "sights": [
+  {
+   "name": "성산일출봉",
+   "stat_name": "성산일출봉",
+   "domestic": 682052,
+   "foreign": 224136,
+   "rank_domestic": 5,
+   "rank_foreign": 1,
+   "lat": 33.45889,
+   "lng": 126.94082,
+   "zh": "城山日出峰",
+   "osm": "node 330006952"
+  },
+  {
+   "name": "중문대포해안주상절리대",
+   "stat_name": "중문대포해안주상절리대",
+   "domestic": 704402,
+   "foreign": 111808,
+   "rank_domestic": 4,
+   "rank_foreign": 2,
+   "lat": 33.23769,
+   "lng": 126.42596,
+   "zh": "中文大浦海岸柱状节理带",
+   "osm": "way 369452392 (방문객센터)"
+  },
+  {
+   "name": "천제연폭포",
+   "stat_name": "천제연폭포",
+   "domestic": 303331,
+   "foreign": 65563,
+   "rank_domestic": 12,
+   "rank_foreign": 5,
+   "lat": 33.25015,
+   "lng": 126.41654,
+   "zh": "天帝渊瀑布",
+   "osm": "node 3763564987"
+  },
+  {
+   "name": "제주해녀박물관",
+   "stat_name": "해녀 박물관",
+   "domestic": 114623,
+   "foreign": 33011,
+   "rank_domestic": 21,
+   "rank_foreign": 8,
+   "lat": 33.52209,
+   "lng": 126.86354,
+   "zh": "济州海女博物馆",
+   "osm": "node 368735470"
+  },
+  {
+   "name": "카멜리아힐",
+   "stat_name": "카멜리아힐",
+   "domestic": 743543,
+   "foreign": 30610,
+   "rank_domestic": 3,
+   "rank_foreign": 9,
+   "lat": 33.28963,
+   "lng": 126.36989,
+   "zh": "山茶花之丘",
+   "osm": "way 375165594"
+  },
+  {
+   "name": "제주돌문화공원",
+   "stat_name": "제주돌문화공원",
+   "domestic": 215632,
+   "foreign": 29323,
+   "rank_domestic": 13,
+   "rank_foreign": 10,
+   "lat": 33.4496,
+   "lng": 126.65879,
+   "zh": "济州石文化公园",
+   "osm": "way 375490037"
+  },
+  {
+   "name": "아쿠아플라넷 제주",
+   "stat_name": "한화아쿠아플라넷제주",
+   "domestic": 146276,
+   "foreign": 8460,
+   "rank_domestic": 15,
+   "rank_foreign": 13,
+   "lat": 33.4332,
+   "lng": 126.92744,
+   "zh": "济州韩华水族馆",
+   "osm": "way 274779702"
+  },
+  {
+   "name": "산방산",
+   "stat_name": "산방산",
+   "domestic": 372535,
+   "foreign": 6940,
+   "rank_domestic": 10,
+   "rank_foreign": 14,
+   "lat": 33.24156,
+   "lng": 126.31334,
+   "zh": "山房山",
+   "osm": "node 1658963947"
+  },
+  {
+   "name": "비자림",
+   "stat_name": "비자림",
+   "domestic": 472913,
+   "foreign": 3874,
+   "rank_domestic": 7,
+   "rank_foreign": 15,
+   "lat": 33.48307,
+   "lng": 126.80619,
+   "zh": "榧子林",
+   "osm": "way 370342656"
+  },
+  {
+   "name": "제주도립미술관",
+   "stat_name": "도립미술관",
+   "domestic": 115927,
+   "foreign": 1494,
+   "rank_domestic": 20,
+   "rank_foreign": 16,
+   "lat": 33.45268,
+   "lng": 126.4894,
+   "zh": "济州道立美术馆",
+   "osm": "node 2457564574"
+  },
+  {
+   "name": "제주도립 김창열미술관",
+   "stat_name": "제주도립 김창열미술관",
+   "domestic": 70168,
+   "foreign": 936,
+   "rank_domestic": 25,
+   "rank_foreign": 17,
+   "as_stop": false
+  },
+  {
+   "name": "서귀포자연휴양림",
+   "stat_name": "서귀포자연휴양림",
+   "domestic": 125936,
+   "foreign": 912,
+   "rank_domestic": 17,
+   "rank_foreign": 18,
+   "lat": 33.3131,
+   "lng": 126.4653,
+   "zh": "西归浦自然休养林",
+   "osm": "way 375163385"
+  },
+  {
+   "name": "제주현대미술관",
+   "stat_name": "제주현대미술관",
+   "domestic": 119382,
+   "foreign": 767,
+   "rank_domestic": 19,
+   "rank_foreign": 19,
+   "lat": 33.33966,
+   "lng": 126.26562,
+   "zh": "济州现代美术馆",
+   "osm": "node 368726197"
+  },
+  {
+   "name": "항파두리 항몽유적지",
+   "stat_name": "항몽 유적지",
+   "domestic": 68944,
+   "foreign": 747,
+   "rank_domestic": 26,
+   "rank_foreign": 20,
+   "as_stop": false
+  },
+  {
+   "name": "이중섭미술관",
+   "stat_name": "이중섭미술관",
+   "domestic": 94276,
+   "foreign": 617,
+   "rank_domestic": 22,
+   "rank_foreign": 21,
+   "as_stop": false
+  },
+  {
+   "name": "제주국제평화센터",
+   "stat_name": "제주국제평화센터",
+   "domestic": 26354,
+   "foreign": 542,
+   "rank_domestic": 30,
+   "rank_foreign": 22,
+   "as_stop": false
+  },
+  {
+   "name": "제주별빛누리공원",
+   "stat_name": "제주별빛누리공원",
+   "domestic": 37936,
+   "foreign": 494,
+   "rank_domestic": 29,
+   "rank_foreign": 23,
+   "as_stop": false
+  },
+  {
+   "name": "감귤박물관",
+   "stat_name": "감귤박물관",
+   "domestic": 72338,
+   "foreign": 451,
+   "rank_domestic": 24,
+   "rank_foreign": 24,
+   "as_stop": false
+  },
+  {
+   "name": "제주추사관",
+   "stat_name": "제주추사관",
+   "domestic": 47647,
+   "foreign": 299,
+   "rank_domestic": 28,
+   "rank_foreign": 25,
+   "as_stop": false
+  },
+  {
+   "name": "제주항일기념관",
+   "stat_name": "제주항일기념관",
+   "domestic": 65890,
+   "foreign": 237,
+   "rank_domestic": 27,
+   "rank_foreign": 26,
+   "as_stop": false
+  },
+  {
+   "name": "기당미술관",
+   "stat_name": "기당미술관",
+   "domestic": 13304,
+   "foreign": 31,
+   "rank_domestic": 32,
+   "rank_foreign": 28,
+   "as_stop": false
+  },
+  {
+   "name": "제주절물자연휴양림",
+   "stat_name": "절물자연휴양림",
+   "domestic": 418518,
+   "foreign": 0,
+   "rank_domestic": 9,
+   "rank_foreign": 29,
+   "lat": 33.43969,
+   "lng": 126.6299,
+   "zh": "寺泉自然休养林",
+   "osm": "node 10694705198 (휴양림 안 화장실)"
+  },
+  {
+   "name": "서복전시관",
+   "stat_name": "서복전시관",
+   "domestic": 120105,
+   "foreign": 0,
+   "rank_domestic": 18,
+   "rank_foreign": 32,
+   "lat": 33.24502,
+   "lng": 126.57044,
+   "zh": "徐福展示馆",
+   "osm": "node 11338571888 (버스정류장 '서복전시관')"
+  },
+  {
+   "name": "천지연폭포",
+   "stat_name": "천지연폭포",
+   "domestic": 839766,
+   "foreign": 50475,
+   "rank_domestic": 1,
+   "rank_foreign": 7
+  },
+  {
+   "name": "정방폭포",
+   "stat_name": "정방폭포",
+   "domestic": 460696,
+   "foreign": 72344,
+   "rank_domestic": 8,
+   "rank_foreign": 4
+  },
+  {
+   "name": "제주목관아",
+   "stat_name": "제주목관아지",
+   "domestic": 76563,
+   "foreign": 57590,
+   "rank_domestic": 23,
+   "rank_foreign": 6
+  },
+  {
+   "name": "제주민속자연사박물관",
+   "stat_name": "민속자연사박물관",
+   "domestic": 194466,
+   "foreign": 24377,
+   "rank_domestic": 14,
+   "rank_foreign": 11
+  },
+  {
+   "name": "국립제주박물관",
+   "stat_name": "국립제주박물관",
+   "domestic": 344398,
+   "foreign": 19834,
+   "rank_domestic": 11,
+   "rank_foreign": 12
+  }
+ ],
+ "dongs_meta": {
+  "months": [
+   "2025-09",
+   "2025-10",
+   "2025-11",
+   "2025-12",
+   "2026-01",
+   "2026-02",
+   "2026-03",
+   "2026-04",
+   "2026-05",
+   "2026-06",
+   "2026-07",
+   "2026-08"
+  ],
+  "n": 43,
+  "top_n": 10,
+  "china_share_pct": 64.6,
+  "china_share_min_pct": 54.0,
+  "china_share_max_pct": 77.5
+ },
+ "dongs": {
+  "연동": {
+   "domestic_avg": 596928,
+   "foreign_avg": 47925,
+   "rank_domestic": 5,
+   "rank_foreign": 1,
+   "foreign_share_pct": 7.4
+  },
+  "노형동": {
+   "domestic_avg": 508270,
+   "foreign_avg": 21698,
+   "rank_domestic": 10,
+   "rank_foreign": 2,
+   "foreign_share_pct": 4.1
+  },
+  "안덕면": {
+   "domestic_avg": 791911,
+   "foreign_avg": 15590,
+   "rank_domestic": 3,
+   "rank_foreign": 3,
+   "foreign_share_pct": 1.9
+  },
+  "예래동": {
+   "domestic_avg": 514938,
+   "foreign_avg": 14644,
+   "rank_domestic": 9,
+   "rank_foreign": 4,
+   "foreign_share_pct": 2.8
+  },
+  "애월읍": {
+   "domestic_avg": 939964,
+   "foreign_avg": 13273,
+   "rank_domestic": 2,
+   "rank_foreign": 5,
+   "foreign_share_pct": 1.4
+  },
+  "대정읍": {
+   "domestic_avg": 344018,
+   "foreign_avg": 11998,
+   "rank_domestic": 13,
+   "rank_foreign": 6,
+   "foreign_share_pct": 3.4
+  },
+  "중문동": {
+   "domestic_avg": 337603,
+   "foreign_avg": 9113,
+   "rank_domestic": 14,
+   "rank_foreign": 7,
+   "foreign_share_pct": 2.6
+  },
+  "한림읍": {
+   "domestic_avg": 545396,
+   "foreign_avg": 8432,
+   "rank_domestic": 7,
+   "rank_foreign": 8,
+   "foreign_share_pct": 1.5
+  },
+  "용담2동": {
+   "domestic_avg": 1650985,
+   "foreign_avg": 7219,
+   "rank_domestic": 1,
+   "rank_foreign": 9,
+   "foreign_share_pct": 0.4
+  },
+  "이도2동": {
+   "domestic_avg": 271658,
+   "foreign_avg": 6574,
+   "rank_domestic": 18,
+   "rank_foreign": 10,
+   "foreign_share_pct": 2.4
+  },
+  "조천읍": {
+   "domestic_avg": 692449,
+   "foreign_avg": 6380,
+   "rank_domestic": 4,
+   "rank_foreign": 11,
+   "foreign_share_pct": 0.9
+  },
+  "한경면": {
+   "domestic_avg": 261654,
+   "foreign_avg": 6327,
+   "rank_domestic": 19,
+   "rank_foreign": 12,
+   "foreign_share_pct": 2.4
+  },
+  "동홍동": {
+   "domestic_avg": 101834,
+   "foreign_avg": 5970,
+   "rank_domestic": 33,
+   "rank_foreign": 13,
+   "foreign_share_pct": 5.5
+  },
+  "도두동": {
+   "domestic_avg": 371595,
+   "foreign_avg": 5692,
+   "rank_domestic": 12,
+   "rank_foreign": 14,
+   "foreign_share_pct": 1.5
+  },
+  "삼도1동": {
+   "domestic_avg": 69610,
+   "foreign_avg": 5298,
+   "rank_domestic": 39,
+   "rank_foreign": 15,
+   "foreign_share_pct": 7.1
+  },
+  "오라동": {
+   "domestic_avg": 139225,
+   "foreign_avg": 4521,
+   "rank_domestic": 28,
+   "rank_foreign": 16,
+   "foreign_share_pct": 3.1
+  },
+  "성산읍": {
+   "domestic_avg": 528678,
+   "foreign_avg": 4458,
+   "rank_domestic": 8,
+   "rank_foreign": 17,
+   "foreign_share_pct": 0.8
+  },
+  "대천동": {
+   "domestic_avg": 278389,
+   "foreign_avg": 4062,
+   "rank_domestic": 17,
+   "rank_foreign": 18,
+   "foreign_share_pct": 1.4
+  },
+  "일도2동": {
+   "domestic_avg": 85608,
+   "foreign_avg": 3935,
+   "rank_domestic": 35,
+   "rank_foreign": 19,
+   "foreign_share_pct": 4.4
+  },
+  "표선면": {
+   "domestic_avg": 377437,
+   "foreign_avg": 3859,
+   "rank_domestic": 11,
+   "rank_foreign": 20,
+   "foreign_share_pct": 1.0
+  },
+  "구좌읍": {
+   "domestic_avg": 568703,
+   "foreign_avg": 3740,
+   "rank_domestic": 6,
+   "rank_foreign": 21,
+   "foreign_share_pct": 0.7
+  },
+  "대륜동": {
+   "domestic_avg": 315022,
+   "foreign_avg": 3728,
+   "rank_domestic": 16,
+   "rank_foreign": 22,
+   "foreign_share_pct": 1.2
+  },
+  "남원읍": {
+   "domestic_avg": 317251,
+   "foreign_avg": 3224,
+   "rank_domestic": 15,
+   "rank_foreign": 23,
+   "foreign_share_pct": 1.0
+  },
+  "삼도2동": {
+   "domestic_avg": 200272,
+   "foreign_avg": 3164,
+   "rank_domestic": 22,
+   "rank_foreign": 24,
+   "foreign_share_pct": 1.6
+  },
+  "아라동": {
+   "domestic_avg": 227082,
+   "foreign_avg": 3060,
+   "rank_domestic": 21,
+   "rank_foreign": 25,
+   "foreign_share_pct": 1.3
+  },
+  "건입동": {
+   "domestic_avg": 251380,
+   "foreign_avg": 2980,
+   "rank_domestic": 20,
+   "rank_foreign": 26,
+   "foreign_share_pct": 1.2
+  },
+  "송산동": {
+   "domestic_avg": 163750,
+   "foreign_avg": 2924,
+   "rank_domestic": 23,
+   "rank_foreign": 27,
+   "foreign_share_pct": 1.8
+  },
+  "정방동": {
+   "domestic_avg": 151384,
+   "foreign_avg": 2725,
+   "rank_domestic": 27,
+   "rank_foreign": 28,
+   "foreign_share_pct": 1.8
+  },
+  "화북동": {
+   "domestic_avg": 60895,
+   "foreign_avg": 2246,
+   "rank_domestic": 40,
+   "rank_foreign": 29,
+   "foreign_share_pct": 3.6
+  },
+  "천지동": {
+   "domestic_avg": 135011,
+   "foreign_avg": 2159,
+   "rank_domestic": 29,
+   "rank_foreign": 30,
+   "foreign_share_pct": 1.6
+  },
+  "이호동": {
+   "domestic_avg": 157742,
+   "foreign_avg": 2091,
+   "rank_domestic": 25,
+   "rank_foreign": 31,
+   "foreign_share_pct": 1.3
+  },
+  "용담1동": {
+   "domestic_avg": 36751,
+   "foreign_avg": 1886,
+   "rank_domestic": 42,
+   "rank_foreign": 32,
+   "foreign_share_pct": 4.9
+  },
+  "서홍동": {
+   "domestic_avg": 31250,
+   "foreign_avg": 1829,
+   "rank_domestic": 43,
+   "rank_foreign": 33,
+   "foreign_share_pct": 5.5
+  },
+  "이도1동": {
+   "domestic_avg": 85533,
+   "foreign_avg": 1767,
+   "rank_domestic": 36,
+   "rank_foreign": 34,
+   "foreign_share_pct": 2.0
+  },
+  "영천동": {
+   "domestic_avg": 122344,
+   "foreign_avg": 1672,
+   "rank_domestic": 31,
+   "rank_foreign": 35,
+   "foreign_share_pct": 1.3
+  },
+  "중앙동": {
+   "domestic_avg": 161102,
+   "foreign_avg": 1606,
+   "rank_domestic": 24,
+   "rank_foreign": 36,
+   "foreign_share_pct": 1.0
+  },
+  "외도동": {
+   "domestic_avg": 132026,
+   "foreign_avg": 1386,
+   "rank_domestic": 30,
+   "rank_foreign": 37,
+   "foreign_share_pct": 1.0
+  },
+  "봉개동": {
+   "domestic_avg": 120600,
+   "foreign_avg": 1268,
+   "rank_domestic": 32,
+   "rank_foreign": 38,
+   "foreign_share_pct": 1.0
+  },
+  "우도면": {
+   "domestic_avg": 89016,
+   "foreign_avg": 1209,
+   "rank_domestic": 34,
+   "rank_foreign": 39,
+   "foreign_share_pct": 1.3
+  },
+  "삼양동": {
+   "domestic_avg": 83035,
+   "foreign_avg": 1154,
+   "rank_domestic": 38,
+   "rank_foreign": 40,
+   "foreign_share_pct": 1.4
+  },
+  "일도1동": {
+   "domestic_avg": 157134,
+   "foreign_avg": 1087,
+   "rank_domestic": 26,
+   "rank_foreign": 41,
+   "foreign_share_pct": 0.7
+  },
+  "추자면": {
+   "domestic_avg": 83287,
+   "foreign_avg": 727,
+   "rank_domestic": 37,
+   "rank_foreign": 42,
+   "foreign_share_pct": 0.9
+  },
+  "효돈동": {
+   "domestic_avg": 57514,
+   "foreign_avg": 425,
+   "rank_domestic": 41,
+   "rank_foreign": 43,
+   "foreign_share_pct": 0.7
+  }
+ },
+ "china_card": {
+  "source": "제주관광공사 「제주방문 관광객: TOP15 지역 중심 카드소비 및 내비게이션 분석」 VOL.18(2024년 1분기 p8~9), VOL.20(2분기 p8~9), VOL.21(3분기 p11~12) — 신한카드, '외국인 관광객 카드소비 TOP15 국가 분석' 표의 중국 줄",
+  "top3_area_pct": {
+   "2024Q1": [
+    [
+     "연동",
+     34
+    ],
+    [
+     "노형동",
+     17
+    ],
+    [
+     "용담2동",
+     6
+    ]
+   ],
+   "2024Q2": [
+    [
+     "연동",
+     28
+    ],
+    [
+     "노형동",
+     16
+    ],
+    [
+     "예래동",
+     7
+    ]
+   ],
+   "2024Q3": [
+    [
+     "연동",
+     25.2
+    ],
+    [
+     "노형동",
+     16.4
+    ],
+    [
+     "예래동",
+     8.4
+    ]
+   ]
+  },
+  "top3_industry_pct": {
+   "2024Q1": [
+    [
+     "음식점업",
+     52
+    ],
+    [
+     "소매업",
+     35
+    ],
+    [
+     "숙박업",
+     10
+    ]
+   ],
+   "2024Q2": [
+    [
+     "음식점업",
+     51
+    ],
+    [
+     "소매업",
+     32
+    ],
+    [
+     "숙박업",
+     12
+    ]
+   ],
+   "2024Q3": [
+    [
+     "음식점업",
+     49.9
+    ],
+    [
+     "소매업",
+     28.3
+    ],
+    [
+     "숙박업",
+     16.5
+    ]
+   ]
+  },
+  "amount_mil_won": {
+   "2024Q1": 31857,
+   "2024Q2": 46164,
+   "2024Q3": 63583
+  },
+  "note": "카드 발급 나라 기준. 현금·간편결제는 빠져 있음. 세 분기 모두 1위 연동, 2위 노형동",
+  "stable_top": [
+   [
+    "연동",
+    1
+   ],
+   [
+    "노형동",
+    2
+   ]
+  ]
+ }
+}
