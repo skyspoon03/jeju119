@@ -300,11 +300,14 @@
       + '<li>Stop names: both the Korean and English names are shown above. If unsure, show the Korean name to the driver.</li>'
       + '<li>Payment options can change. Follow the signs inside the bus.</li></ul></details>';
   }
+  // [2026-11-28] 시설이 따로 단 조명은 가로등 자료에 없음 (밤 위성 밝기와 견줘 찾은 곳)
+  const FAC = { '탑동광장': 'Tapdong Plaza', '제주종합경기장': 'Jeju Stadium', '제주월드컵경기장': 'Jeju World Cup Stadium', '제주국제공항': 'Jeju International Airport', '제주항': 'Jeju Port' };
   function nightReturn(l) {
     const r = l.night_return; if (!r) return '';
     const md = r.dark_m >= r.dist_m * 0.5;      // [2026-11-28] 길의 절반 넘게 어두우면 '밝은 길'이라고 부르지 않고, 더 밝은 길이 없었다고 말함
     return `<div class="line nr"><span class="ic">Night</span><div><b>Walking back at night: about <span class="num">${r.min}</span> min${md ? '' : ' on the brighter route'}</b> (about ${km(r.dist_m)})`
       + `${md ? '<small><b>Most of this route is dark. No brighter route was found nearby.</b></small>' : ''}`
+      + `${r.facility ? `<small>Near ${esc(FAC[r.facility] || r.facility)}: lights installed by the facility itself are not in the public street-light data, so it may be brighter than calculated.</small>` : ''}`
       + `<small>${r.dark_n ? `This route still has <span class="num">${r.dark_n}</span> darker stretch(es), about ${km(r.dark_m)} in total` : 'No dark stretches on this route'}`
       + `${r.short_dark_m > r.dark_m ? `. The shortest way has about ${km(r.short_dark_m)} of dark road, so we suggest this one` : ''}. “Dark” means fewer than 5 street lights within 200 m, based on public street-light data (lights installed by resorts and other facilities are not in the data). For reference only.</small></div></div>`;
   }

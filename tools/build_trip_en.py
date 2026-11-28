@@ -130,6 +130,8 @@ EN = [
     (118, 'strokeColor', SAME),
     (119, 'pin(d.start', "pin(d.start, 'S', 'home');"),
     (120, "'<small><b>", "'<small><b>Most of this route is dark. No brighter route was found nearby.</b></small>'"),
+    (121, "`<small>${esc(FAC", "`<small>Near ${esc(FAC[r.facility] || r.facility)}: lights installed by the facility itself are not in the public street-light data, so it may be brighter than calculated.</small>`"),
+    (122, "const FAC = {", "const FAC = { '탑동광장': 'Tapdong Plaza', '제주종합경기장': 'Jeju Stadium', '제주월드컵경기장': 'Jeju World Cup Stadium', '제주국제공항': 'Jeju International Airport', '제주항': 'Jeju Port' };"),
 ]
 
 # 한국어 페이지에서는 통째로 뺀 부분(택시 기사에게 보여주기, 버스 타는 법)의 글자 — 영어 페이지에는 남기므로 따로 바꿈

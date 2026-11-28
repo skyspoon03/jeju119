@@ -275,11 +275,14 @@
     if (howShown) return ''; howShown = true;
     return '';
   }
+  // [2026-11-28] 시설이 따로 단 조명은 가로등 자료에 없음 (밤 위성 밝기와 견줘 찾은 곳)
+  const FAC = {};
   function nightReturn(l) {
     const r = l.night_return; if (!r) return '';
     const md = r.dark_m >= r.dist_m * 0.5;      // [2026-11-28] 길의 절반 넘게 어두우면 '밝은 길'이라고 부르지 않고, 더 밝은 길이 없었다고 말함
     return `<div class="line nr"><span class="ic">밤</span><div><b>밤에 걸어서 돌아올 때: ${md ? '' : '밝은 길로 '}약 <span class="num">${r.min}</span>분</b> (약 ${km(r.dist_m)})`
       + `${md ? '<small><b>이 길은 절반 넘게 어두워요. 주변에서 더 밝은 길을 찾지 못했어요.</b></small>' : ''}`
+      + `${r.facility ? `<small>${esc(r.facility)} 근처예요. 시설이 따로 단 조명은 가로등 자료에 없어서 실제로는 더 밝을 수 있어요.</small>` : ''}`
       + `<small>${r.dark_n ? `이 길에도 어두운 구간이 <span class="num">${r.dark_n}</span>곳 있어요 (모두 약 ${km(r.dark_m)})` : '이 길에는 어두운 구간이 없어요'}`
       + `${r.short_dark_m > r.dark_m ? `. 가장 짧은 길은 약 ${km(r.short_dark_m)}가 어두워서 이 길을 추천해요` : ''}. ‘어두운 구간’은 200m 안에 가로등이 5개보다 적은 곳이고, 공공 가로등 자료로 계산한 참고 정보예요 (리조트·시설이 따로 단 조명은 자료에 없어요).</small></div></div>`;
   }

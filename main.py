@@ -1380,14 +1380,49 @@ def _name_score(query, name):
 VILLAGE_PATTERN = re.compile(r"[가-힣]{1,5}(리|동|읍|면)$")     # 예초리, 하효동, 성산읍 같은 마을·동네 이름
 
 
+# [2026-11-28] 실제 사이트에서 사용자 100명 흉내를 내 보고 고친 것 (장소 이름 찾기)
+#  ① '숙소', '맛집', '酒店', 이모지처럼 어디인지 알 수 없는 말을 넣어도 아무 호텔·식당이 잡혀 길이 나왔음 → 못 찾은 것으로 돌려 다시 적게 함
+#  ② '오션스위츠 제주호텔'을 찾으면 호텔 안의 현금인출기(제주은행 365코너 …)가 호텔보다 먼저 잡혔음 → 은행·ATM을 찾는 게 아니면 뒤로
+#  ③ '라마다프라자 제주'처럼 이미 '제주'가 든 말 앞에 '제주'를 또 붙여 찾으면 카카오가 아무것도 안 줌 → 못 찾았을 때만 붙이지 않고 한 번 더
+_VAGUE_PLACE_WORDS = {"숙소", "호텔", "모텔", "펜션", "게스트하우스", "게하", "리조트", "에어비앤비", "맛집", "식당", "음식점", "밥집", "술집", "카페", "편의점",
+                      "마트", "집", "우리집", "여기", "근처", "주변", "hotel", "myhotel", "hostel", "motel", "guesthouse", "resort", "airbnb", "restaurant",
+                      "cafe", "home", "here", "酒店", "宾馆", "旅馆", "民宿", "饭店", "餐厅", "咖啡店", "便利店", "这里", "附近", "我的酒店"}
+
+def _too_vague(query):
+    """어디인지 알 수 없는 말인가: 글자가 하나도 없거나(이모지·기호뿐), '숙소'·'맛집'·'제주 호텔' 같은 종류 이름뿐"""
+    q = re.sub(r"[\s·,.\-_/'\"]+", "", str(query or "")).lower()
+    if not re.search(r"[0-9a-z가-힣\u4e00-\u9fff\u3040-\u30ff]", q): return True
+    core = re.sub(r"^(제주도|제주시|서귀포시|제주|서귀포|济州岛|济州|jejuisland|jejudo|jeju)", "", q)
+    return q in _VAGUE_PLACE_WORDS or (bool(core) and core in _VAGUE_PLACE_WORDS)
+
+def _not_found_msg(role, name):
+    """길찾기에서 출발지·도착지를 못 찾았을 때의 말. '숙소'·'맛집' 같은 종류 이름이면 무엇을 적어야 하는지 알려 줌"""
+    if _too_vague(name) and re.search(r"[0-9A-Za-z가-힣\u4e00-\u9fff]", str(name or "")):
+        return (f"{role} '{_short(name)}'만으로는 어디인지 알 수 없어요. 숙소나 가게의 이름(예: 롯데시티호텔 제주)을 적어 주세요. "
+                "종류로 찾으려면 지도 위 검색창에 '시청 주변 카페'처럼 적어 주세요.")
+    return f"{role} '{_short(name)}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."
+
+def _is_atm_doc(d):
+    return "ATM" in (d.get("category_name") or "") or bool(re.search(r"ATM|365코너|365자동화|현금인출", d.get("place_name") or "", re.I))
+
+def _kakao_keyword_docs(text):
+    res = _HTTP.get("https://dapi.kakao.com/v2/local/search/keyword.json", headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"},
+                    params={"query": text, "size": 15}, timeout=3).json()
+    return res.get('documents') or []
+
 def _kakao_keyword_lookup(query):
-    url = "https://dapi.kakao.com/v2/local/search/keyword.json"
+    if _too_vague(query): return None, None
     try:
-        res = _HTTP.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": f"제주 {query}", "size": 15}, timeout=3).json()
+        docs = _kakao_keyword_docs(f"제주 {query}")
+        jeju = [d for d in docs if is_in_jeju(float(d['y']), float(d['x']))]
+        if not jeju and "제주" in str(query):                    # ③
+            docs2 = _kakao_keyword_docs(str(query))
+            jeju = [d for d in docs2 if is_in_jeju(float(d['y']), float(d['x']))]
+            if not docs: docs = docs2
     except Exception:
         return None, None
-    docs = res.get('documents') or []
-    jeju = [d for d in docs if is_in_jeju(float(d['y']), float(d['x']))]
+    if jeju and not re.search(r"atm|은행|365|현금|银行", str(query), re.I):     # ②
+        jeju = [d for d in jeju if not _is_atm_doc(d)] or jeju
     if jeju:
         # [2026-11-02] 이름이 가장 잘 맞는 곳 (같은 점수면 카카오가 준 순서). 이름이 하나도 안 맞고
         #  마을 이름(○○리·○○동)이면, 그 마을 안 아무 관광지 대신 같은 이름 정류장이나 마을 주소로
@@ -1422,6 +1457,7 @@ def _ko_alias(query):
 def search_place_candidates(query: str, limit: int = 4):
     """[수정 2026-10-14 #17] 같은 이름의 다른 장소가 많아서, 후보를 여러 개 돌려줘 사용자에게 확인받을 수 있게 함"""
     out, seen = [], set()
+    if _too_vague(query): return []         # [2026-11-28] '숙소'·'맛집'·이모지처럼 어디인지 알 수 없는 말
     query = _ko_place_query(query)          # [2026-11-02] 중국어 관광지·정류장 이름
     query = _ko_alias(query)
     def add(name, address, category, lat, lng, kind=None, url=None):
@@ -1435,11 +1471,13 @@ def search_place_candidates(query: str, limit: int = 4):
         hit = _kakao_address_lookup(query)
         if hit: add(hit["name"], hit["name"], "주소", hit["lat"], hit["lng"])
     try:
-        url = "https://dapi.kakao.com/v2/local/search/keyword.json"
-        res = _HTTP.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"}, params={"query": f"제주 {query}", "size": 15}, timeout=3).json()
-        docs = res.get('documents') or []
+        docs = _kakao_keyword_docs(f"제주 {query}")
+        if not any(is_in_jeju(float(d['y']), float(d['x'])) for d in docs) and "제주" in str(query):
+            docs = _kakao_keyword_docs(str(query)) or docs       # [2026-11-28] '제주'가 이미 든 말은 붙이지 않고 한 번 더
         # [2026-11-02] 이름이 맞는 곳을 앞으로 (카카오가 준 순서는 같은 점수 안에서 유지)
         docs = sorted(docs, key=lambda d: -(_name_score(query, d.get('place_name')) >= 3))
+        if not re.search(r"atm|은행|365|현금|银行", str(query), re.I):
+            docs = sorted(docs, key=_is_atm_doc)                 # [2026-11-28] 호텔 안 현금인출기가 호텔보다 먼저 나오지 않게 (같은 자리는 먼저 나온 것만 남기므로)
         if docs and _name_score(query, docs[0].get('place_name')) == 0:
             stop = bus.stop_by_name(query)          # 마을 이름이 정류장 이름과 같으면 그 정류장을 첫 후보로
             if stop: add(stop["name"], "", "버스 정류장", stop["lat"], stop["lng"])
@@ -1751,10 +1789,12 @@ def place_search(request: Request, q: str = Query(""), near: str = Query(None), 
     key0 = next((k for k in sorted(SEARCH_KINDS, key=len, reverse=True) if k in what), None)
     if not key0 and (not near or (cxy and not n0)):
         # [2026-11-05] '서문시장'처럼 종류가 아니라 장소 이름이면 → 그 장소 자체를 찾음 (내 위치가 있으면 가까운 순)
-        cands = search_place_candidates(what, limit=8)
+        cands = search_place_candidates(what, limit=(15 if cxy else 8))
         out = [{"name": c["name"], "category": c.get("category") or None, "kind": c.get("kind"), "url": c.get("url"),
                 "address": c.get("address") or None, "lat": c["lat"], "lng": c["lng"],
                 "dist_m": (int(haversine_distance(cxy[0], cxy[1], c["lat"], c["lng"])) if cxy else None)} for c in cands]
+        if cxy:      # [2026-11-28] 내 위치에서 '환전'·'免税店'을 찾으면 28km 떨어진 곳이 600m 떨어진 곳보다 먼저 나왔음 → 가까운 순으로
+            out = sorted(out, key=lambda o: o["dist_m"])[:8]
         if not out:      # [2026-11-26] 0곳인데 '이름으로 찾은 장소예요'라고 나왔음
             return {"success": False, "not_found": True,
                     "error": f"'{_short(what)}'을(를) 제주에서 찾지 못했어요. 이름을 다시 확인하거나, '시청 주변 카페'처럼 '어디 주변 무엇'으로 적어 주세요."}
@@ -1860,6 +1900,10 @@ ZH_PLACE_ALIAS = {
     '梨湖测雨海水浴场': '이호테우해수욕장', '咸德海水浴场': '함덕해수욕장', '挟才海水浴场': '협재해수욕장', '月汀里海水浴场': '월정리해수욕장',
     '涯月': '애월', '城山日出峰': '성산일출봉', '涉地可支': '섭지코지', '万丈窟': '만장굴', '汉拿树木园': '한라수목원',
     '西归浦每日偶来市场': '서귀포매일올레시장', '天地渊瀑布': '천지연폭포', '正房瀑布': '정방폭포', '中文旅游区': '중문관광단지',
+    # [2026-11-28] 중국어로 적은 큰 호텔 이름 (济州梦想大厦 를 못 찾았음)
+    '济州梦想大厦': '제주 드림타워', '济州梦想塔': '제주 드림타워', '梦想大厦': '제주 드림타워', '梦想塔': '제주 드림타워',
+    '济州君悦酒店': '그랜드 하얏트 제주', '济州凯悦酒店': '그랜드 하얏트 제주', '君悦酒店': '그랜드 하얏트 제주',
+    '济州新罗酒店': '제주신라호텔', '济州乐天酒店': '롯데호텔 제주', '济州新罗舒泰酒店': '신라스테이 제주',
 }
 
 
@@ -1945,10 +1989,12 @@ def _ko_place_query(query):
 
 
 def search_kakao_place(query: str):
-    """[수정 2026-10-14 #3] 제주 안의 결과를 우선 고르고, 제주 밖 결과만 있으면 out_of_jeju 표시를 붙여 반환
+    """[2026-11-28] '숙소'·'맛집'·이모지처럼 어디인지 알 수 없는 말은 찾지 않음 (아무 곳이나 잡히던 것)
+    [수정 2026-10-14 #3] 제주 안의 결과를 우선 고르고, 제주 밖 결과만 있으면 out_of_jeju 표시를 붙여 반환
     [수정 2026-10-14 #12] 예전엔 '장소 이름 검색'만 써서 도로명 주소(예: 서광로3길 26-2)를 못 찾았음.
     → 주소처럼 생긴 입력은 '주소 검색'을 먼저, 아니면 장소 검색 후 못 찾으면 주소 검색으로 한 번 더 찾음"""
     # [2026-10-30] 중국어·영어로 적은 정류장 이름(예: 济州国际机场（600路）)은 한국어 이름으로 바꿔서 찾음 (정류장 번역 자료)
+    if _too_vague(query): return None
     if query and not re.search(r"[가-힣]", str(query)):
         qs = zh_simplified(str(query).strip())
         if str(query).strip() in ZH_PLACE_ALIAS or qs in ZH_PLACE_ALIAS:
@@ -5238,7 +5284,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         s_found, e_found = (None if sxy else search_kakao_place(start)), None
     s_info = {"name": start, "lat": sxy[0], "lng": sxy[1]} if sxy else s_found
     if not s_info:
-        return {"success": False, "error": f"출발지 '{_short(start)}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
+        return {"success": False, "error": _not_found_msg("출발지", start)}
     is_loop = loop_minutes is not None or not end or (end.strip() == start.strip() and not exy)
     same_place = bool(end) and loop_minutes is None and not stroll_word and is_loop      # 도착지를 적었는데 출발지와 같은 곳
     if is_loop:
@@ -5246,7 +5292,7 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
     else:
         e_info = {"name": end, "lat": exy[0], "lng": exy[1]} if exy else (e_found or search_kakao_place(end))
         if not e_info:
-            return {"success": False, "error": f"도착지 '{_short(end)}'의 위치를 찾을 수 없습니다. 장소 이름이나 도로명 주소를 더 정확히 입력해 주세요."}
+            return {"success": False, "error": _not_found_msg("도착지", end)}
     # [수정 2026-11-19] 사용자가 말한 이름으로 알려 줌 ('강남역' → 예전엔 찾은 가게 '제주은희네해장국 강남역점'으로 나왔음)
     outside = [f"{label} '{inp}'" for label, info, inp in (("출발지", s_info, start), ("도착지", e_info, end or e_info.get("name")))
                if info.get("out_of_jeju") and (label == "출발지" or not is_loop)]     # 산책(한 바퀴)은 도착지가 따로 없음

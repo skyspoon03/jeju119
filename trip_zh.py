@@ -231,8 +231,15 @@ def register(app, M):
                 if not r or r["distance_m"] > limit: continue
                 n_, m_ = dark(r)
                 if (m_, n_, r["distance_m"]) < (bm, bn, best["distance_m"]): best, bn, bm = r, n_, m_
-            return {"min": max(1, int(round(best["distance_m"] / 67.0))), "dist_m": int(best["distance_m"]), "dark_n": bn, "dark_m": bm,
-                    "short_min": max(1, int(round(sh["distance_m"] / 67.0))), "short_dist_m": int(sh["distance_m"]), "short_dark_n": sn, "short_dark_m": sm}
+            out = {"min": max(1, int(round(best["distance_m"] / 67.0))), "dist_m": int(best["distance_m"]), "dark_n": bn, "dark_m": bm,
+                   "short_min": max(1, int(round(sh["distance_m"] / 67.0))), "short_dist_m": int(sh["distance_m"]), "short_dark_n": sn, "short_dark_m": sm}
+            # [2026-11-28] 공항·항구·경기장·광장 옆의 어두운 구간이면 시설 이름을 붙임 (시설이 따로 단 조명은 자료에 없어 실제로는 더 밝을 수 있음.
+            #  공항에서 출발한 코스의 돌아오는 길 708m가 모두 '어두움'으로 나왔음)
+            if bm:
+                for s in (M.find_dark_sections(best["coords"], best["distance_m"]) or []):
+                    hit = M._facility_near(s.get("coords"))
+                    if hit: out["facility"] = hit[0]; break
+            return out
         except Exception as ex:
             print(f"⚠️ [하루 동선] 돌아가는 밝은 길 계산 실패 (그냥 넘어감): {type(ex).__name__}: {ex}")
             return None
@@ -376,8 +383,18 @@ def register(app, M):
             except Exception as ex:
                 print(f"⚠️ [하루 동선] 보고서 관광지 더 찾기 실패 (그냥 넘어감): {type(ex).__name__}: {ex}")
             # [2026-11-26] 출발지 바로 그 자리(150m 안)의 구경거리는 뺌 (东门市场 에서 출발했는데 첫 코스가 동문시장 0m 로 나왔음)
+            # [2026-11-28] 실제 사이트에서 사용자 100명 흉내를 내 보니, 함덕해수욕장에서 '바다+카페' 반나절을 고르면
+            #  9km 떨어진 삼양해수욕장과 반대쪽 10km 떨어진 김녕해수욕장을 모두 넣어 버스로 38km를 도는 코스가 나왔음 (이미 바다 앞인데).
+            #  ① 출발지가 바로 그 종류의 장소면(300m 안) '그 종류를 못 찾았다'고 하지 않음
+            #  ② 반나절 코스에서는 먼 곳(직선 R_sight 밖, 시내 밖에서 넓게 찾아 채운 곳)을 가장 가까운 한 곳만 남김
+            at_home = {k: any(c["d0"] < 300 for c in pools.get(k, [])) for k in ("sight", "sea")}
             for k in ("sight", "sea"):
                 if k in pools: pools[k] = [c for c in pools[k] if c["d0"] >= HOME_SKIP_M]
+            if not day:
+                far = sorted((c for k in ("sight", "sea") for c in pools.get(k, []) if c["d0"] > R_sight), key=lambda c: c["d0"])
+                drop = {id(c) for c in far[1:]}
+                for k in ("sight", "sea"):
+                    if k in pools: pools[k] = [c for c in pools[k] if id(c) not in drop]
             for lst in pools.values():
                 for c in lst:
                     c["crowd"] = crowd_of(c["lat"], c["lng"])
@@ -423,7 +440,7 @@ def register(app, M):
                 if pk and n >= 1:                                   # 제휴 가게가 근처에 있으면 한 자리는 제휴 가게
                     picks += pick(pk, chosen, False, 1)
                 picks += pick(pool, chosen + picks, bool(quiet), n - len(picks))
-                if len(picks) < n: missing.append(k)
+                if len(picks) < n and not at_home.get(k): missing.append(k)
                 chosen += picks
             if not chosen:
                 return {"success": False, "code": "nothing_near", "start": home, "missing": sorted(set(missing))}

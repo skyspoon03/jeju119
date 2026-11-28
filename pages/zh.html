@@ -302,11 +302,14 @@
       + '<li>站名：上面同时写了韩文和中文站名。不确定时，把韩文站名给司机看。</li>'
       + '<li>付款方式可能有变化，请以车内的标示为准。</li></ul></details>';
   }
+  // [2026-11-28] 시설이 따로 단 조명은 가로등 자료에 없음 (밤 위성 밝기와 견줘 찾은 곳)
+  const FAC = { '탑동광장': '塔洞广场', '제주종합경기장': '济州综合运动场', '제주월드컵경기장': '济州世界杯体育场', '제주국제공항': '济州国际机场', '제주항': '济州港' };
   function nightReturn(l) {
     const r = l.night_return; if (!r) return '';
     const md = r.dark_m >= r.dist_m * 0.5;      // [2026-11-28] 길의 절반 넘게 어두우면 '밝은 길'이라고 부르지 않고, 더 밝은 길이 없었다고 말함
     return `<div class="line nr"><span class="ic">🌙</span><div><b>晚上走回住处：${md ? '' : '走亮的路'}约 <span class="num">${r.min}</span> 分钟</b>（约 ${km(r.dist_m)}）`
       + `${md ? '<small><b>这条路大部分较暗，附近没有找到更亮的路。</b></small>' : ''}`
+      + `${r.facility ? `<small>${esc(FAC[r.facility] || r.facility)}附近：设施自己装的灯不在公开的路灯数据里，实际可能更亮。</small>` : ''}`
       + `<small>${r.dark_n ? `这条路上还有 <span class="num">${r.dark_n}</span> 段较暗（共约 ${km(r.dark_m)}）` : '这条路上没有较暗的路段'}`
       + `${r.short_dark_m > r.dark_m ? `；最短的路有约 ${km(r.short_dark_m)} 较暗，所以推荐这条` : ''}。“较暗”指 200 米内路灯少于 5 盏，按公开的路灯数据计算（度假区等设施自己装的灯不在数据里），仅供参考。</small></div></div>`;
   }
