@@ -1,0 +1,47 @@
+{
+  "what": "제주 도로 표본 6,000구간(가로등 수로 매긴 어두움·중간·밝음)을 밤 위성 밝기와 견준 결과",
+  "measured_on": "2026-11-28",
+  "satellite": {
+    "source": "NASA GIBS (Global Imagery Browse Services)",
+    "layer": "VIIRS_NOAA20_GapFilled_BRDF_Corrected_DayNightBand_Radiance",
+    "product": "VJ146A2 — VIIRS/JPSS1 Gap-Filled Lunar BRDF-Adjusted Nighttime Lights Daily L3 (NASA Black Marble), doi:10.5067/VIIRS/VJ146A2.002",
+    "tile": "epsg4326 / 500m / level 7 / row 25 / col 136 (한 칸 0.00439453125도, 약 490m x 410m)",
+    "dates": ["2025-12-20", "2026-01-20", "2026-02-20", "2026-03-20", "2026-04-20", "2026-05-20", "2026-06-20", "2026-07-20", "2026-08-20", "2026-09-20", "2026-10-20", "2026-11-20"],
+    "combine": "12일의 칸별 가운데값",
+    "value": "GIBS 그림의 회색 단계(7~255)를 GIBS 색 기준표(VIIRS_DayNightBand_At_Sensor_Radiance v1.3)로 nW/(cm2 sr) 구간으로 바꿈. 38.2 이상은 모두 255(최대치)",
+    "note": "원자료(HDF)가 아니라 GIBS가 보여 주는 그림에서 읽은 값이에요. 순서(어느 쪽이 더 밝은가)를 보는 데 썼어요."
+  },
+  "sample": {"source": "pages/verify.html 의 POP (도로 길이에 비례해 뽑은 200m 구간 6,000개)", "n": 6000, "distinct_pixels": 3271, "saturated": 418},
+  "by_label": [
+    {"label": "어두움", "n": 3245, "gray_p25": 52, "gray_p50": 91, "gray_p75": 128, "radiance_p50": "2.6~2.7", "radiance_p25_p75": "1.0~5.3", "satellite_tercile_counts": [1740, 1071, 434]},
+    {"label": "중간", "n": 2459, "gray_p25": 122, "gray_p50": 159, "gray_p75": 217, "radiance_p50": "8.8~8.9", "radiance_p25_p75": "4.7~21.9", "satellite_tercile_counts": [280, 855, 1324]},
+    {"label": "밝음", "n": 296, "gray_p25": 158, "gray_p50": 218, "gray_p75": 255, "radiance_p50": "21.9~22.3", "radiance_p25_p75": "8.6~38.2 이상", "satellite_tercile_counts": [16, 53, 227]}
+  ],
+  "tercile_bounds_gray": [96, 153],
+  "pairwise": {
+    "explain": "두 종류에서 구간을 하나씩 뽑았을 때 앞쪽이 위성에서 더 밝을 비율 (같으면 반으로 셈)",
+    "bright_vs_dark": 0.910, "mid_vs_dark": 0.817, "bright_vs_mid": 0.671
+  },
+  "rank_correlation": {"per_stretch": 0.572, "per_pixel_all": 0.586, "per_pixel_3plus": 0.629, "pixels_3plus": 699},
+  "within_neighborhood": [
+    {"block": "10칸 (약 4.9km x 4.1km)", "compare": "밝음 vs 어두움", "blocks": 42, "pairs": 6831, "win": 0.808, "tie": 0.029, "lose": 0.163, "blocks_same_direction": 39, "blocks_opposite": 2},
+    {"block": "20칸 (약 9.8km x 8.1km)", "compare": "밝음 vs 어두움", "blocks": 22, "pairs": 23402, "win": 0.858, "tie": 0.011, "lose": 0.130, "blocks_same_direction": 20, "blocks_opposite": 2},
+    {"block": "10칸 (약 4.9km x 4.1km)", "compare": "중간·밝음 vs 어두움", "blocks": 96, "pairs": 84338, "win": 0.712, "tie": 0.025, "lose": 0.263, "blocks_same_direction": 86, "blocks_opposite": 10},
+    {"block": "5칸 (약 2.4km x 2.0km)", "compare": "중간·밝음 vs 어두움", "blocks": 255, "pairs": 22818, "win": 0.631, "tie": 0.059, "lose": 0.311, "blocks_same_direction": 193, "blocks_opposite": 56}
+  ],
+  "mismatch": {
+    "dark_label_in_brightest_third": 434,
+    "bright_label_in_darkest_third": 16,
+    "dark_label_saturated": 12,
+    "dark_label_brightest_examples": [[33.5035, 126.4870, "제주공항 옆 (터미널에서 약 0.7km)"], [33.2455, 126.5108, "서귀포 월드컵경기장 옆"], [33.2447, 126.5105, "서귀포 월드컵경기장 옆"], [33.4952, 126.5163, "제주종합경기장 옆 (약 0.3km)"], [33.5207, 126.5448, "제주항 옆"], [33.4657, 126.3238, ""], [33.4658, 126.3238, ""], [33.2653, 126.4873, ""], [33.2559, 126.5710, ""], [33.2546, 126.5795, ""]],
+    "bright_label_darkest_examples": [[33.3687, 126.2057, 55], [33.3466, 126.8518, 67], [33.3460, 126.8509, 67], [33.2810, 126.6985, 72], [33.2808, 126.6951, 72], [33.2802, 126.6900, 77], [33.3749, 126.8723, 81], [33.3687, 126.8685, 81], [33.3649, 126.2001, 85], [33.2887, 126.7426, 85]]
+  },
+  "limits": [
+    "위성 한 칸이 약 500m라 길 하나가 아니라 동네의 밝기예요.",
+    "가로등뿐 아니라 건물·가게·시설의 불빛이 모두 들어 있어요.",
+    "가로등 하나하나가 켜져 있는지는 알 수 없어요. 밤 현장 확인을 대신하지 못해요.",
+    "시내 중심 418구간은 그림의 최대치에 걸려 서로 구분되지 않아요.",
+    "같은 칸에 여러 구간이 들어 있어 6,000개가 서로 완전히 따로인 표본은 아니에요 (서로 다른 칸 3,271개)."
+  ],
+  "rerun": "tools/satellite_night.js 를 /verify 화면의 개발자 도구 콘솔에 붙여 넣으면 다시 계산돼요."
+}
