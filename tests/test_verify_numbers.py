@@ -92,3 +92,31 @@ def test_bright_route_says_so_when_no_brighter_route(client):
         elif js.get("has_alternative_route"):
             assert "찾지 못했어요" not in js["selection_reason"]
     assert seen >= 3
+
+
+def test_random_pairs_results_stay_consistent(client):
+    """[2026-11-28] 무작위 쌍 60개(20개마다 하나)로 길찾기 결과가 앞뒤가 맞는지: 어두운 구간이 길 안에 있고 겹치지 않음,
+    세부 점수의 합이 전체 점수, 걷는 속도가 사람 속도.
+    티맵·카카오가 멈춘 상황(자체 엔진만)에서는 밝은 길이 엔진의 가장 짧은 길보다 한참 돌아가거나 더 어둡지 않은지도 봄
+    (가짜 티맵은 길이 아닌 곳을 직선에 가깝게 잇기 때문에, 그 상황에서는 엔진의 길과 견줄 수 없음)"""
+    from conftest import Fake
+    rows = _load("random_pairs.json")["rows"][::20]
+    for down in (False, True):
+        Fake.tmap_down = down
+        for r in rows:
+            js = client.get("/api/navigate", params={"start": r["from"], "end": r["to"], "start_xy": r["sxy"], "end_xy": r["exy"], "purpose": "밝은 길"}).json()
+            if not js.get("success"):
+                assert "걷기엔 너무 멀" in str(js.get("error")), js.get("error"); continue
+            rr, ss = js["recommended_route"], js["spatial_stats"]
+            d, dk = rr["distance_m"], rr.get("dark_sections") or []
+            assert d > 0 and rr["time_min"] > 0
+            assert all(0 <= s["start_m"] <= s["end_m"] <= d + 1 for s in dk) and all(a["end_m"] <= b["start_m"] for a, b in zip(dk, dk[1:]))
+            sub, dark = ss["safety_sub_scores"], sum(s["end_m"] - s["start_m"] for s in dk)
+            assert 0 <= ss["safety_total_score"] <= 100 and abs(sub["lamp_score"] + sub["facility_score"] - ss["safety_total_score"]) <= 0.15
+            assert abs((sub.get("dark_m") or 0) - dark) <= 2
+            assert d <= 300 or 45 <= d / rr["time_min"] <= 115
+            if down:
+                assert js.get("route_engine") == "own"
+                assert d <= min(r["short_m"] * 1.25, r["short_m"] + 1000) + 50, (r["from"], r["to"], d, r["short_m"])
+                assert dark <= r["short_dark_m"] + 40, (r["from"], r["to"], dark, r["short_dark_m"])
+    Fake.tmap_down = False
