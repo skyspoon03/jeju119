@@ -304,7 +304,9 @@
   }
   function nightReturn(l) {
     const r = l.night_return; if (!r) return '';
-    return `<div class="line nr"><span class="ic">🌙</span><div><b>晚上走回住处：走亮的路约 <span class="num">${r.min}</span> 分钟</b>（约 ${km(r.dist_m)}）`
+    const md = r.dark_m >= r.dist_m * 0.5;      // [2026-11-28] 길의 절반 넘게 어두우면 '밝은 길'이라고 부르지 않고, 더 밝은 길이 없었다고 말함
+    return `<div class="line nr"><span class="ic">🌙</span><div><b>晚上走回住处：${md ? '' : '走亮的路'}约 <span class="num">${r.min}</span> 分钟</b>（约 ${km(r.dist_m)}）`
+      + `${md ? '<small><b>这条路大部分较暗，附近没有找到更亮的路。</b></small>' : ''}`
       + `<small>${r.dark_n ? `这条路上还有 <span class="num">${r.dark_n}</span> 段较暗（共约 ${km(r.dark_m)}）` : '这条路上没有较暗的路段'}`
       + `${r.short_dark_m > r.dark_m ? `；最短的路有约 ${km(r.short_dark_m)} 较暗，所以推荐这条` : ''}。“较暗”指 200 米内路灯少于 5 盏，按公开的路灯数据计算（度假区等设施自己装的灯不在数据里），仅供参考。</small></div></div>`;
   }

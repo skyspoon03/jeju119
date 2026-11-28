@@ -53,7 +53,7 @@ EN = [
     (46, 'm >= 1000', "m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m / 10) * 10 + ' m'"),
     (47, 'const KIND', "const KIND = { sight: 'Sight', sea: 'Sea', food: 'Food street', cafe: 'Cafe street', halal: 'Halal restaurant', shop: 'Shopping' };"),
     (48, 'const SHOP', "const SHOP = { market: 'Traditional market', street: 'Shopping street', dutyfree: 'Duty-free shop' };"),
-    (49, '<span class="ic">🌙</span>', '<span class="ic">Night</span><div><b>Walking back at night: about <span class="num">${r.min}</span> min on the brighter route</b> (about ${km(r.dist_m)})`'),
+    (49, '<span class="ic">🌙</span>', '<span class="ic">Night</span><div><b>Walking back at night: about <span class="num">${r.min}</span> min${md ? \'\' : \' on the brighter route\'}</b> (about ${km(r.dist_m)})`'),
     (50, '`<small>${r.dark_n', "`<small>${r.dark_n ? `This route still has <span class=\"num\">${r.dark_n}</span> darker stretch(es), about ${km(r.dark_m)} in total` : 'No dark stretches on this route'}`"),
     (51, '`${r.short_dark_m', "`${r.short_dark_m > r.dark_m ? `. The shortest way has about ${km(r.short_dark_m)} of dark road, so we suggest this one` : ''}. “Dark” means fewer than 5 street lights within 200 m, based on public street-light data (lights installed by resorts and other facilities are not in the data). For reference only.</small></div></div>`;"),
     (52, 'no_start', "no_start: 'Enter where you are staying or starting, or tap “My location”.', start_not_found: 'We could not find that place. Try another name, the Korean name or an address.',"),
@@ -129,6 +129,7 @@ EN = [
     (117, "$('fbDone')", "$('fbDone').textContent = 'Thank you for your feedback!';"),
     (118, 'strokeColor', SAME),
     (119, 'pin(d.start', "pin(d.start, 'S', 'home');"),
+    (120, "'<small><b>", "'<small><b>Most of this route is dark. No brighter route was found nearby.</b></small>'"),
 ]
 
 # 한국어 페이지에서는 통째로 뺀 부분(택시 기사에게 보여주기, 버스 타는 법)의 글자 — 영어 페이지에는 남기므로 따로 바꿈

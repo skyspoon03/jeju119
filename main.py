@@ -5550,6 +5550,12 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
                   f"({_bright_gain_text(best, base)})." if has_alt else
                   f"다른 길 {len(evals) - 1}개와 비교했지만, 지금 길의 안전 점수가 가장 높습니다 ({base['score']}점)." if len(evals) > 1 else
                   "다른 길을 찾지 못해 최단 경로를 안내합니다.")
+        # [2026-11-28] 무작위 1,200쌍으로 재 보니 어두운 구간이 있는 길의 62%는 더 밝은 길이 없었음(읍·면은 69%).
+        #  그때 '밝은 길'이라는 이름만 보고 밝다고 오해하지 않게, 더 밝은 길이 없었다는 것과 남은 어두운 구간을 분명히 말함
+        _dk = int((best.get("sub_scores") or {}).get("dark_m") or 0)
+        if not has_alt and _dk >= 20:
+            reason = (f"주변에서 더 밝은 길을 찾지 못했어요. 가장 짧은 길로 안내하고, 어두운 구간 {_dk:,}m는 그대로 남아 있어요."
+                      + (f" (다른 길 {len(evals) - 1}개와 비교함)" if len(evals) > 1 else ""))
     elif theme == "바닷가" and best.get("coast_pct") is not None:
         bp, sp_ = int(round(best["coast_pct"] * 100)), int(round((base.get("coast_pct") or 0) * 100))
         reason = (f"길의 {bp}%가 바다에서 {COAST_NEAR_M:.0f}m 안이에요 (최단 경로는 {sp_}%, {_diff_text(diff)})." if has_alt else

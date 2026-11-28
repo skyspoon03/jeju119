@@ -2021,7 +2021,8 @@
 
     let reason = d.reason || '';
     if (ZH && reason) {      // 길 설명은 서버가 한국어로 만듦 → 중국어 요약 + 한국어 원문
-      const zhR = /가장 빠른 길로 안내|가장 빠른 길을 선택/.test(reason) ? '没有找到更符合条件的路，按最快的路线导航。'
+      const zhR = /더 밝은 길을 찾지 못했어요/.test(reason) ? '附近没有找到更亮的路，按最短路线导航，昏暗路段仍然存在。'
+                : /가장 빠른 길로 안내|가장 빠른 길을 선택/.test(reason) ? '没有找到更符合条件的路，按最快的路线导航。'
                 : `比较了多条路线，选出最符合“${tz(d.theme_name)}”的一条。`;
       $('rReason').innerHTML = esc(zhR) + `<span class="ko-orig">韩文说明：${esc(reason)}</span>`;
     } else $('rReason').textContent = reason;
@@ -2123,7 +2124,7 @@
     $('scLampTxt').textContent = L(`${s.lamp_score}점`, `${s.lamp_score} 分`);
     $('scFacTxt').textContent = L(`${s.facility_score}점`, `${s.facility_score} 分`);
     // [2026-11-27] 점수만 보면 '46점 = 낙제'로 읽혀서, 가로등 수를 제주 도로 표본(무작위 200m 구간 6,000곳, 5% 간격 분포)과 견줘 보여 줌
-    const LPK_Q = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.4, 7.9, 10.0, 13.7, 17.0, 19.9, 23.4, 27.4, 32.0, 37.1, 44.1, 51.8, 61.2, 75.0, 140.5];
+    const LPK_Q = [0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 5.0, 9.6, 13.8, 17.9, 22.3, 26.5, 31.4, 37.2, 43.7, 53.1, 63.1, 74.6, 87.4, 105.9, 209.8];   // data/verify/lpk_quantiles.json 과 같아야 함 (길에서 50m 안의 가로등으로 셈)
     const lpkPct = v => { let k = 0; while (k < LPK_Q.length - 1 && LPK_Q[k + 1] <= v) k++;
       if (k >= LPK_Q.length - 1) return 99; const a = LPK_Q[k], b = LPK_Q[k + 1]; return Math.max(1, Math.min(99, Math.round((k + (b > a ? (v - a) / (b - a) : 0)) * 5))); };
     const pc = lpkPct(s.lamps_per_km || 0);

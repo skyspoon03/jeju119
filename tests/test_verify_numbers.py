@@ -61,3 +61,34 @@ def test_random_pairs_tool_runs_small():
     assert not any(k.startswith("_") for r in out["rows"] for k in r)       # 계산용 임시 값은 결과에 남기지 않음
     full = _load("random_pairs.json")["rows"]
     assert [(r["sxy"], r["exy"]) for r in out["rows"][:2]] == [(r["sxy"], r["exy"]) for r in full[:2]]   # 씨앗이 같으면 같은 쌍이 나옴
+
+
+def test_map_lamp_percentile_table_matches_sample():
+    """[2026-11-28] 지도 화면의 '제주 도로 구간의 N%보다 가로등이 많아요'는 표본 6,000구간의 분포와 견준다.
+    처음엔 길은 50m 안, 표본은 30m 안의 가로등으로 세어 순위가 열 계단쯤 높게 나왔음 → 같은 50m 로 맞추고, 화면의 표가 파일과 같은지 지킴"""
+    q = _load("lpk_quantiles.json")
+    assert q["radius_m"] == 50 and len(q["q"]) == 21 and q["q"] == sorted(q["q"])
+    s = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
+    m = re.search(r"const LPK_Q = \[([^\]]+)\]", s)
+    assert m and [float(x) for x in m.group(1).split(",")] == q["q"]
+    rows = _load("road_sample.json")["rows"]
+    assert len(rows) == 6000 and [sum(1 for r in rows if r[2] == k) for k in (0, 1, 2)] == [x["n"] for x in _load("satellite_night.json")["by_label"]]
+    v = open(os.path.join(ROOT, "pages", "verify.html"), encoding="utf-8").read()
+    f = re.search(r"const F = \[([0-9,]+)\]", v)
+    assert f and len(f.group(1).split(",")) == 18000                       # 검증 탭의 밤 지도도 같은 6,000구간
+
+
+def test_bright_route_says_so_when_no_brighter_route(client):
+    """[2026-11-28] 더 밝은 길이 없을 때 '밝은 길'이라는 이름만 보고 오해하지 않게, 못 찾았다는 것과 남은 어두운 구간을 말해야 함"""
+    rows = [r for r in _load("random_pairs.json")["rows"] if r["short_dark_m"] > 800 and r["bright_dark_m"] == r["short_dark_m"]][:12]
+    seen = 0
+    for r in rows:
+        js = client.get("/api/navigate", params={"start": r["from"], "end": r["to"], "start_xy": r["sxy"], "end_xy": r["exy"], "purpose": "밝은 길"}).json()
+        if not js.get("success"): continue
+        dark = sum(d["end_m"] - d["start_m"] for d in (js["recommended_route"].get("dark_sections") or []))
+        if js.get("has_alternative_route") is False and dark >= 20:
+            seen += 1
+            assert "더 밝은 길을 찾지 못했어요" in js["selection_reason"] and "그대로 남아 있어요" in js["selection_reason"], js["selection_reason"]
+        elif js.get("has_alternative_route"):
+            assert "찾지 못했어요" not in js["selection_reason"]
+    assert seen >= 3

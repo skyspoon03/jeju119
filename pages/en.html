@@ -302,7 +302,9 @@
   }
   function nightReturn(l) {
     const r = l.night_return; if (!r) return '';
-    return `<div class="line nr"><span class="ic">Night</span><div><b>Walking back at night: about <span class="num">${r.min}</span> min on the brighter route</b> (about ${km(r.dist_m)})`
+    const md = r.dark_m >= r.dist_m * 0.5;      // [2026-11-28] 길의 절반 넘게 어두우면 '밝은 길'이라고 부르지 않고, 더 밝은 길이 없었다고 말함
+    return `<div class="line nr"><span class="ic">Night</span><div><b>Walking back at night: about <span class="num">${r.min}</span> min${md ? '' : ' on the brighter route'}</b> (about ${km(r.dist_m)})`
+      + `${md ? '<small><b>Most of this route is dark. No brighter route was found nearby.</b></small>' : ''}`
       + `<small>${r.dark_n ? `This route still has <span class="num">${r.dark_n}</span> darker stretch(es), about ${km(r.dark_m)} in total` : 'No dark stretches on this route'}`
       + `${r.short_dark_m > r.dark_m ? `. The shortest way has about ${km(r.short_dark_m)} of dark road, so we suggest this one` : ''}. “Dark” means fewer than 5 street lights within 200 m, based on public street-light data (lights installed by resorts and other facilities are not in the data). For reference only.</small></div></div>`;
   }

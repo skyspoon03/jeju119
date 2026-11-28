@@ -80,8 +80,8 @@ R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 �
      "const KIND = { sight: '볼거리', sea: '바다', food: '맛집 거리', cafe: '카페 거리', halal: '할랄 식당', shop: '쇼핑' };", 1),
     ("const SHOP = { market: '传统市场', street: '商业街', dutyfree: '免税店' };", "const SHOP = { market: '전통시장', street: '상점가', dutyfree: '면세점' };", 1),
     # 돌아가는 밝은 길
-    ('<span class="ic">🌙</span><div><b>晚上走回住处：走亮的路约 <span class="num">${r.min}</span> 分钟</b>（约 ${km(r.dist_m)}）`',
-     '<span class="ic">밤</span><div><b>밤에 걸어서 돌아올 때: 밝은 길로 약 <span class="num">${r.min}</span>분</b> (약 ${km(r.dist_m)})`', 1),
+    ('<span class="ic">🌙</span><div><b>晚上走回住处：${md ? \'\' : \'走亮的路\'}约 <span class="num">${r.min}</span> 分钟</b>（约 ${km(r.dist_m)}）`',
+     '<span class="ic">밤</span><div><b>밤에 걸어서 돌아올 때: ${md ? \'\' : \'밝은 길로 \'}약 <span class="num">${r.min}</span>분</b> (약 ${km(r.dist_m)})`', 1),
     ("`<small>${r.dark_n ? `这条路上还有 <span class=\"num\">${r.dark_n}</span> 段较暗（共约 ${km(r.dark_m)}）` : '这条路上没有较暗的路段'}`",
      "`<small>${r.dark_n ? `이 길에도 어두운 구간이 <span class=\"num\">${r.dark_n}</span>곳 있어요 (모두 약 ${km(r.dark_m)})` : '이 길에는 어두운 구간이 없어요'}`", 1),
     ("`${r.short_dark_m > r.dark_m ? `；最短的路有约 ${km(r.short_dark_m)} 较暗，所以推荐这条` : ''}。“较暗”指 200 米内路灯少于 5 盏，按公开的路灯数据计算（度假区等设施自己装的灯不在数据里），仅供参考。</small></div></div>`;",
@@ -193,6 +193,8 @@ R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 �
     ("$('fbDone').textContent = '谢谢您的评价！';", "$('fbDone').textContent = '평가해 주셔서 고마워요!';", 1),
     ("strokeColor: l.mode === 'walk' ? '#0E6E7E' : '#8A9399'", "strokeColor: l.mode === 'walk' ? '#2272EB' : '#8B95A1'", 1),
     ("pin(d.start, '住', 'home');", "pin(d.start, '출', 'home');", 1),
+    # [2026-11-28] 돌아가는 길의 절반 넘게 어두울 때 (더 밝은 길이 없었음)
+    ("'<small><b>这条路大部分较暗，附近没有找到更亮的路。</b></small>'", "'<small><b>이 길은 절반 넘게 어두워요. 주변에서 더 밝은 길을 찾지 못했어요.</b></small>'", 1),
 ]
 
 # 택시 기사에게 보여주는 창(중국어 이용자용)은 한국어 페이지에서 통째로 뺌
