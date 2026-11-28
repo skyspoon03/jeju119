@@ -40,12 +40,12 @@ ul{padding-left:20px}li{margin:4px 0}.note{font-size:14px;color:var(--sub)}</sty
 <p style="margin:0">동네마다 가로등 수가 다른 이유의 {{R2_AREA}}%는 <b>동네 넓이</b>로 설명돼요(관광객 수로는 {{R2_VIS}}%). 지금 가로등은 땅 크기(길·마을)에 맞춰 놓여 있고, 관광객 수는 거의 반영되지 않았다는 뜻이에요. 넓이가 같다면 관광객이 2배 많은 동네도 가로등은 {{X2}}배(약 {{X2_PCT}}%) 더 많을 뿐이에요.</p>
 <p style="margin:10px 0 0">그래서 넓이가 비슷한 동네끼리 비교하면, 관광객이 가장 많은 10개 동네의 관광객 1만 명당 가로등은 나머지 동네의 <b>{{M_SIZE}}%</b>예요.</p>
 </div>
-<div class="card tbl"><table class="cmp">{{AREA_TBL}}</table></div>
+<div class="card tbl" tabindex="0" role="region" aria-label="넓이가 비슷한 동네끼리 비교한 표 (옆으로 밀어 볼 수 있음)"><table class="cmp">{{AREA_TBL}}</table></div>
 <p class="note">1km²당 가로등은 나머지 동네와 비슷해요. 즉 관광객이 많은 동네의 길이 땅 넓이에 비해 더 어두운 건 아니고, <b>몰리는 관광객 수에 비해</b> 가로등이 부족한 거예요.</p>
 
 <h2>밤 관광객·장애인 관광객이 많은 동네는?</h2>
 <p class="note">같은 방법(넓이 순 작은·중간·큰 3묶음 안에서 비교)으로 계산했어요.</p>
-<div class="card tbl"><table class="cmp">{{GROUP_TBL}}</table></div>
+<div class="card tbl" tabindex="0" role="region" aria-label="밤 관광객·장애인 관광객이 많은 동네 표 (옆으로 밀어 볼 수 있음)"><table class="cmp">{{GROUP_TBL}}</table></div>
 
 <h2>동네별로 보기: 관광객 방문 상위 10개 동네의 관광객 1만 명당 가로등·보안등 <span class="sub" style="font-weight:400">(넓이 보정 전, 1년 월평균, 공항이 있는 용담2동 제외)</span></h2>
 <div class="card">{{CHART}}
@@ -71,12 +71,12 @@ ul{padding-left:20px}li{margin:4px 0}.note{font-size:14px;color:var(--sub)}</sty
 
 <h2>계절마다 달라질까?</h2>
 <p class="note">관광객이 많이 가는 동네는 계절마다 조금씩 바뀌어요. 그래서 계절별로 나눠서도 계산했어요. 숫자는 '상위 10개 동네의 관광객 1만 명당 가로등이 나머지 동네의 몇 %인지'예요(공항이 있는 용담2동 제외). 100%보다 작으면 관광객 많은 동네의 가로등이 상대적으로 적다는 뜻이에요.</p>
-<div class="card tbl"><table class="cmp">{{SEASONS}}</table></div>
+<div class="card tbl" tabindex="0" role="region" aria-label="계절별 표 (옆으로 밀어 볼 수 있음)"><table class="cmp">{{SEASONS}}</table></div>
 <p class="note">넓이를 감안해도, 감안하기 전에도 모든 계절에서 100%보다 작아요. 즉 계절이 바뀌어도 결론은 같아요.</p>
 
 <h2>공항 동네를 빼기 전과 뺀 후 (1년 기준)</h2>
 <p class="note">용담2동에도 용두암·용연·용담해안도로처럼 관광객이 실제로 찾는 곳이 있어요. 하지만 제주국제공항이 있어 비행기를 타고 내리는 사람까지 함께 잡히고, 이 자료로는 둘을 나눌 수가 없어요. 그래서 용담2동을 넣은 결과와 뺀 결과를 둘 다 보여 드려요. 숫자를 고친 게 아니라 비교할 동네만 달리한 거예요. 두 경우 모두, 넓이를 감안해도 관광객이 많은 동네가 관광객 대비 가로등이 적다는 결론은 같아요.</p>
-<div class="card tbl"><table class="cmp">{{COMPARE}}</table></div>
+<div class="card tbl" tabindex="0" role="region" aria-label="공항 동네를 넣었을 때와 뺐을 때 표 (옆으로 밀어 볼 수 있음)"><table class="cmp">{{COMPARE}}</table></div>
 
 <h2>어떻게 계산했나요</h2>
 <ol>
@@ -97,7 +97,7 @@ ul{padding-left:20px}li{margin:4px 0}.note{font-size:14px;color:var(--sub)}</sty
 
 <h2>43개 동네 전체 표</h2>
 <p class="note">관광객 방문 순위 순. 굵은 글씨는 비교에 쓴 상위 10개 동네, * 표시는 비교에서 뺀 동네(공항)예요.</p>
-<div class="card tbl"><table>
+<div class="card tbl" tabindex="0" role="region" aria-label="43개 동네 전체 표 (옆으로 밀어 볼 수 있음)"><table>
 <tr><th>행정동</th><th>시</th><th class="n">관광객 방문 순위</th><th class="n">관광객 (1년 월평균)</th><th class="n">가로등·보안등</th><th class="n">넓이 (km²)</th><th class="n">관광객 1만 명당</th><th class="n">1km²당</th><th class="n">밤 도착 순위</th></tr>
 {{TABLE}}
 </table></div>

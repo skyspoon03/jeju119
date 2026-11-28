@@ -48,7 +48,7 @@
   .check input { flex: none; width: 20px; height: 20px; accent-color: var(--sea); }
   .go { width: 100%; height: 52px; margin-top: 18px; border: 0; border-radius: 999px; background: var(--ink); color: #fff; font-size: 16.5px; font-weight: 800; cursor: pointer; }
   .go:disabled { opacity: .6; cursor: default; }
-  .hint { font-size: 12.5px; color: var(--faint); margin-top: 8px; }
+  .hint { font-size: 12.5px; color: var(--sub); margin-top: 8px; }
   .hint a { color: var(--sea-deep); }
 
   #msg { margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-size: 14.5px; display: none; }
@@ -102,7 +102,7 @@
   .fb { margin-top: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14.5px; }
   .fb button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); cursor: pointer; font-size: 14.5px; }
   .fb button[aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
-  .fine { margin-top: 18px; font-size: 12.5px; color: var(--faint); }
+  .fine { margin-top: 18px; font-size: 12.5px; color: var(--sub); }
   .fine li { margin: 3px 0 3px 16px; }
 
   #show { position: fixed; inset: 0; background: rgba(20,24,28,.72); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
@@ -115,10 +115,10 @@
 </style>
 </head>
 <body>
-<div class="wrap">
+<main class="wrap">
   <header>
     <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#191F28"/><path d="M9 21c3-7 4-10 7-10s4 3 7 10" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="9" r="2.6" fill="#FFC83D"/></svg>
-    <div><b>Anxin Jeju</b><span>Where to today · a day route near your stay</span></div>
+    <div><b role="heading" aria-level="1">Anxin Jeju</b><span>Where to today · a day route near your stay</span></div>
     <a href="/map">Map (Korean)</a>
   </header>
 
@@ -177,7 +177,7 @@
       <span id="fbDone" style="color:var(--sub);font-size:13px"></span></div>
     <ul class="fine" id="fine"></ul>
   </section>
-</div>
+</main>
 
 <div id="show" role="dialog" aria-modal="true" aria-label="Show to driver">
   <div class="box"><div class="to">Please show this screen to the driver</div>

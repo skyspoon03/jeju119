@@ -28,7 +28,7 @@ EN = [
     (11, '.stop.home .n', '.stop.home .n { background: var(--ink); font-size: 11px; }'),
     (12, '.leg .ic', '.leg .ic { flex: none; width: 36px; font-size: 12px; font-weight: 700; color: var(--sub); }'),
     (13, '.fb button', SAME), (14, '<circle cx="16" cy="16"', SAME), (15, '<circle cx="16" cy="9"', SAME),
-    (16, '<div><b>', '<div><b>Anxin Jeju</b><span>Where to today · a day route near your stay</span></div>'),
+    (16, '<div><b role="heading"', '<div><b role="heading" aria-level="1">Anxin Jeju</b><span>Where to today · a day route near your stay</span></div>'),
     (17, '<a href="/map?lang=zh">', '<a href="/map">Map (Korean)</a>'),
     (18, '<label for="start">', '<label for="start">Where you are staying or starting</label>'),
     (19, 'placeholder=', 'placeholder="Hotel name, address or sight"'),

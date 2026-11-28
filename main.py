@@ -2844,7 +2844,7 @@ def page_analysis():
     chart = (f'<div class="chart" role="img" aria-label="관광객 방문 상위 10개 동네의 관광객 1만 명당 가로등 수">{"".join(bars)}'
              f'<div class="row"><div class="lab"></div><div class="track legend">'
              f'<span class="rf" style="left:{pct(s_ex["pr"])}">나머지 {s_ex["rest_n"]}개 동네 평균 {s_ex["pr"]:.1f}</span></div><div class="val"></div></div></div>')
-    compare = ("<tr><th></th><th class=n>용담2동 포함<br><span class=mu>43개 동네, 공항 이용객 섞임</span></th><th class=n>용담2동 제외<br><span class=mu>42개 동네</span></th></tr>"
+    compare = ("<tr><td></td><th class=n>용담2동 포함<br><span class=mu>43개 동네, 공항 이용객 섞임</span></th><th class=n>용담2동 제외<br><span class=mu>42개 동네</span></th></tr>"
                f"<tr><td>상위 10개 동네에 몰린 관광객</td><td class=n>{s_all['ts']:.0f}%</td><td class=n>{s_ex['ts']:.0f}%</td></tr>"
                f"<tr><td>같은 동네의 가로등·보안등</td><td class=n>{s_all['ls']:.0f}%</td><td class=n>{s_ex['ls']:.0f}%</td></tr>"
                f"<tr><td>관광객 1만 명당 가로등 (상위 10개 동네)</td><td class=n>{s_all['pt']:.1f}</td><td class=n>{s_ex['pt']:.1f}</td></tr>"

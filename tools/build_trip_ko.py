@@ -43,7 +43,7 @@ R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 �
     ('<circle cx="16" cy="16" r="15" fill="#0E6E7E"/>', '<circle cx="16" cy="16" r="15" fill="#191F28"/>', 1),
     ('<circle cx="16" cy="9" r="2.6" fill="#F5B544"/>', '<circle cx="16" cy="9" r="2.6" fill="#FFC83D"/>', 1),
     # ── 위쪽·입력 칸 ──
-    ('<div><b>安心济州</b><span>今天去哪儿 · 住宿附近的一日路线</span></div>', '<div><b>안심제주</b><span>오늘 어디 갈까 · 숙소 근처 하루 코스</span></div>', 1),
+    ('<div><b role="heading" aria-level="1">安心济州</b><span>今天去哪儿 · 住宿附近的一日路线</span></div>', '<div><b role="heading" aria-level="1">안심제주</b><span>오늘 어디 갈까 · 숙소 근처 하루 코스</span></div>', 1),
     ('<a href="/map?lang=zh">地图找路</a>', '<a href="/map">지도에서 길찾기</a>', 1),
     ('<label for="start">住宿或出发地点</label>', '<label for="start">숙소나 출발하는 곳</label>', 1),
     ('placeholder="酒店名称、地址或景点（可输入韩文、英文）"', 'placeholder="호텔 이름, 주소, 관광지"', 1),
