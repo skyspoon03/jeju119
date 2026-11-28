@@ -206,8 +206,8 @@ def register(app, M):
         out = []
         for k in kinds or []:
             nm, _, cnt = str(k).partition("(")
-            out.append(KIND_EN.get(nm.strip(), nm.strip()) + (f" ({cnt}" if cnt else ""))
-        return out
+            out.append((KIND_EN.get(nm.strip(), nm.strip()), cnt))
+        return _merge_kinds(out, sep=" ")
 
     def night_return(a, home):
         """[2026-11-27] 마지막 곳에서 숙소까지 걸어서 돌아가는 길: 자체 길찾기 엔진으로 가장 짧은 길과 밝은 길을 재서 견줌.
@@ -244,12 +244,22 @@ def register(app, M):
             print(f"⚠️ [하루 동선] 돌아가는 밝은 길 계산 실패 (그냥 넘어감): {type(ex).__name__}: {ex}")
             return None
 
+    def _merge_kinds(pairs, sep=""):
+        """[2026-11-28] 번역하면 같은 말이 되는 종류('카페'·'커피전문점' → 둘 다 咖啡)가 '咖啡(7)、咖啡(2)'로 두 번 나왔음 → 하나로 합쳐 수를 더함"""
+        tot, order = {}, []
+        for nm, cnt in pairs:
+            if nm not in tot: order.append(nm); tot[nm] = None
+            try: n = int(str(cnt).rstrip(")"))
+            except ValueError: n = None
+            if n is not None: tot[nm] = (tot[nm] or 0) + n
+        return [nm + (f"{sep}({tot[nm]})" if tot[nm] is not None else "") for nm in order]
+
     def zh_kinds(kinds):
         out = []
         for k in kinds or []:
             nm, _, cnt = str(k).partition("(")
-            out.append(KIND_ZH.get(nm.strip(), nm.strip()) + (f"({cnt}" if cnt else ""))
-        return out
+            out.append((KIND_ZH.get(nm.strip(), nm.strip()), cnt))
+        return _merge_kinds(out)
 
     def pick(pool, used, quiet, n=1):
         """후보 중에서 가까운 순(조용한 곳 우선이면 붐비는 동네를 뒤로)으로, 이미 고른 곳과 250m 넘게 떨어진 것 n개"""
