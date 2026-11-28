@@ -19,7 +19,7 @@
     --lamp: #EE7A1A; --lamp-soft: #FBE3C9; --glow: #FFC83D;
     --night: #333D4B; --edge: #D1D6DB; --card: 0 2px 12px rgba(25,31,40,.12); --pill: 0 1px 4px rgba(25,31,40,.16);
     --police: #2F5DA8; --store: #2E8B57; --safe: #D6457A; --theme: #EE7A1A; --stop: #F2C230; --short: #8A9399;
-    --warn: #B4541A;
+    --warn: #A34A12;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; font-family: 'Pretendard', -apple-system, 'Malgun Gothic', sans-serif; color: var(--ink);
@@ -84,7 +84,7 @@
   /* [2026-11-09] 제휴(광고) 칸 */
   #psList li.ad { border: 2px dashed var(--lamp); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; background: var(--paper); }
   #psList li.ad.on { border-style: solid; }
-  #psList .adtag { display: inline-block; background: var(--lamp); color: #fff; font-size: 11px; font-weight: 800; border-radius: 5px; padding: 0 6px; margin-right: 6px; vertical-align: 1px; }
+  #psList .adtag { display: inline-block; background: #B85500; color: #fff; font-size: 11px; font-weight: 800; border-radius: 5px; padding: 0 6px; margin-right: 6px; vertical-align: 1px; }
   #psList li.ad img { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; flex: none; }
   #psList li.ad .offer { display: block; margin-top: 4px; color: var(--lamp); font-weight: 700; font-size: 13px; }
   #psList .acts { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
@@ -119,7 +119,7 @@
   #langBtn { margin-right: -4px; }
   /* [2026-10-30] 중국어 화면: Pretendard에 한자가 없어서 중국어 글꼴을 앞에 둠 */
   html[lang="zh-CN"] body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Pretendard', sans-serif; }
-  .ko-orig { display: block; margin-top: 6px; font-size: 12px; color: var(--faint); }
+  .ko-orig { display: block; margin-top: 6px; font-size: 12px; color: var(--sub); }
   #intro { padding: 22px 22px 26px; }
   #intro h2 { font-size: 18px; font-weight: 800; letter-spacing: -.3px; line-height: 1.4; margin-bottom: 6px; }
   #intro > p { font-size: 13.5px; line-height: 1.65; color: var(--sub); }
@@ -2022,13 +2022,25 @@
     let reason = d.reason || '';
     if (ZH && reason) {      // 길 설명은 서버가 한국어로 만듦 → 중국어 요약 + 한국어 원문
       const zhR = /더 밝은 길을 찾지 못했어요/.test(reason) ? '附近没有找到更亮的路，按最短路线导航，昏暗路段仍然存在。'
-                : /가장 빠른 길로 안내|가장 빠른 길을 선택/.test(reason) ? '没有找到更符合条件的路，按最快的路线导航。'
+                : /가장 빠른 길을 선택했습니다|가장 빠른 길입니다/.test(reason) ? '已选择最快的路线。'
+                : /가장 빠른 길로 안내/.test(reason) ? '没有找到更符合条件的路，按最快的路线导航。'
                 : `比较了多条路线，选出最符合“${tz(d.theme_name)}”的一条。`;
       $('rReason').innerHTML = esc(zhR) + `<span class="ko-orig">韩文说明：${esc(reason)}</span>`;
     } else $('rReason').textContent = reason;
-    $('rNotice').textContent = ZH && d.notice ? (/먼 편/.test(d.notice) ? '步行距离较远，建议考虑乘坐公交。'
-      : /차이가 있는 코스/.test(d.notice) ? '这条散步路线的长度和你选的时间有些差别。'
-      : `（韩文提示）${d.notice}`) : (d.notice || '');
+    // [2026-11-28] 중국어 화면의 알림: 예전엔 두 가지만 중국어였고 나머지('절반 넘게 어두운 구간' 같은 중요한 알림)는 한국어 그대로 나왔음.
+    //  알림은 여러 문장이 이어 붙을 수 있어서, 문장마다 맞는 중국어를 모아 보여 주고 한국어 원문을 작게 붙임
+    if (ZH && d.notice) {
+      const zhN = [
+        [/먼 편/, '步行距离较远，建议考虑乘坐公交。'],
+        [/차이가 (큰|있는) 코스/, '这条散步路线的长度和你选的时间有些差别。'],
+        [/아주 짧은 길/, '这条路很短，安全评分仅供参考。'],
+        [/실제보다 어둡게 계산됐을 수/, '这一带有大型设施（广场、体育场、机场、港口等），设施自己装的灯不在公开的路灯数据里，实际可能比计算结果更亮。'],
+        [/절반 넘게 '어두운 구간'/, '这条路一半以上是较暗的路段：公开的路灯数据里，这一带登记的路灯很少。晚上请多加小心。店铺灯光等不在数据里。'],
+        [/카카오맵 도보 길찾기로 계산/, 'T map 步行导航暂时没有响应，这条路线由 Kakao 地图步行导航计算。'],
+        [/자체 길찾기 엔진/, '这条路线由本服务的路网引擎计算（路网 © OpenStreetMap），人行横道和人行道请以现场为准。'],
+      ].filter(([re]) => re.test(d.notice)).map(x => x[1]);
+      $('rNotice').innerHTML = (zhN.length ? esc(zhN.join(' ')) : '（韩文提示）') + `<span class="ko-orig">韩文原文：${esc(d.notice)}</span>`;
+    } else $('rNotice').textContent = d.notice || '';
     $('rSource').textContent = d.source ? L('장소 정보: ', '地点信息：') + ((ZH ? { kakao: 'Kakao 地点搜索', tmap: 'T map 地点搜索', local: '公共数据文件' } : { kakao: '카카오 장소 검색', tmap: '티맵 장소 검색', local: '공공데이터 파일' })[d.source] || d.source) : '';
 
     const sg = d.nearby_suggestion, box = $('rSuggest');
@@ -2138,6 +2150,10 @@
       : (dks.length === 1 && !isLoop && Math.abs(dks[0].end_m - d.route.distance_m) < 40) ? L(`도착 전 마지막 ${fmtM(dkM)}`, `到达前最后 ${fmtM(dkM)}`)
       : L(`${dks.length}곳, 모두 ${fmtM(dkM)}`, `${dks.length} 处，共 ${fmtM(dkM)}`);
     $('darkBlock').classList.toggle('none', !dks.length); if (!dks.length) $('darkBlock').open = false;
+    // [2026-11-28] 밝은 길로 찾았는데도 길의 절반 넘게 어두우면(주변에 더 밝은 길이 없는 읍·면·중산간), 제목 아래 줄에 그대로 적음.
+    //  '밝은 길'이라는 이름만 보고 밝다고 오해하지 않게 (무작위 1,200쌍에서 읍·면은 길의 절반 넘게 어두운 경우가 많았음)
+    if (/밝은 길/.test(thKo) && !d.run && dkM >= 0.5 * (d.route.distance_m || 1))
+      $('rTheme').textContent = L(`${fmtM(d.route.distance_m)}, 밝은 길로 찾았지만 절반 넘게 어두운 길이에요`, `${fmtM(d.route.distance_m)} · 按“明亮的路”查找，但这条路一半以上较暗`);
     // [2026-11-27] 리조트·경기장처럼 시설이 따로 단 조명은 공공 가로등 자료에 없어서 실제보다 어둡게 나올 수 있음 (로드뷰 확인에서 종합경기장 옆길이 그랬음)
     let dn = $('darkNote'); if (!dn) { dn = document.createElement('p'); dn.id = 'darkNote'; dn.className = 'sc-note'; $('darkList').after(dn); }
     dn.textContent = dks.length ? L('리조트·경기장 같은 시설이 따로 단 조명은 자료에 없어서, 그런 곳은 실제보다 어둡게 나올 수 있어요.', '度假区、体育场等设施自己装的灯不在数据里，这些地方实际可能比显示的更亮。') : '';
@@ -2156,7 +2172,10 @@
                      `<b>昏暗路段</b><br><small>出发后 ${fmtM(sec.start_m)} ~ ${fmtM(sec.end_m)}，附近路灯 ${sec.lamps} 盏</small>`);
       layers.dark.add(line(sec.coords, { color: css('--night'), weight: 7, opacity: 1, z: 4 }, html));
       const li = document.createElement('li');
-      li.innerHTML = `<span class="n" style="background:var(--night);color:#fff">!</span><span>${L('출발 후', '出发后')} ${fmtM(sec.start_m)} ~ ${fmtM(sec.end_m)}<span class="hours">${L(`주변 가로등 ${sec.lamps}개`, `附近路灯 ${sec.lamps} 盏`)}</span></span>`;
+      // [2026-11-28] 경기장·공항·항구·광장 근처면, 시설이 따로 단 조명은 자료에 없다는 것을 그 구간에 바로 적음 (밤 위성 밝기와 견줘 찾은 곳)
+      const facZh = { '탑동광장': '塔洞广场', '제주종합경기장': '济州综合运动场', '제주월드컵경기장': '济州世界杯体育场', '제주국제공항': '济州国际机场', '제주항': '济州港' };
+      const fac = sec.facility ? `<span class="hours">${esc(L(`${sec.facility} 근처예요. 시설이 따로 단 조명은 자료에 없어서 실제로는 더 밝을 수 있어요`, `在${facZh[sec.facility] || sec.facility}附近。设施自己装的灯不在数据里，实际可能更亮`))}</span>` : '';
+      li.innerHTML = `<span class="n" style="background:var(--night);color:#fff">!</span><span>${L('출발 후', '出发后')} ${fmtM(sec.start_m)} ~ ${fmtM(sec.end_m)}<span class="hours">${L(`주변 가로등 ${sec.lamps}개`, `附近路灯 ${sec.lamps} 盏`)}</span>${fac}</span>`;
       li.onclick = () => {
         map.setBounds(boundsOf(sec.coords), 80, 80, 80, 80);
         const mid = sec.coords[Math.floor(sec.coords.length / 2)];

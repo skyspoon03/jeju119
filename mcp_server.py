@@ -225,7 +225,8 @@ def calculate_context_route(
             compare_str = "이 길이 최단 경로입니다."
 
         dark = rec.get("dark_sections", [])
-        dark_str = ("\n".join([f"   • 출발 후 {d['start_m']:,}m ~ {d['end_m']:,}m 구간: 가로등이 적어 어두울 수 있음" for d in dark])
+        dark_str = ("\n".join([f"   • 출발 후 {d['start_m']:,}m ~ {d['end_m']:,}m 구간: 가로등이 적어 어두울 수 있음"
+                                + (f" ({d['facility']} 근처. 시설이 따로 단 조명은 자료에 없어서 실제로는 더 밝을 수 있음)" if d.get("facility") else "") for d in dark])
                     if dark else "   • 가로등이 특히 적은 구간 없음")
         if run:      # 러닝 코스는 길어서 짧은 어두운 구간까지 다 적지 않음 (긴 구간은 러닝 코스 줄에)
             dm = sum(d['end_m'] - d['start_m'] for d in dark)

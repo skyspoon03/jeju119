@@ -6211,7 +6211,23 @@ def _plan_run(request, t0, query, s_info, e_info, run, include_map):
 
 
 # (이름, 위도, 경도, 반경 m) — 공공 가로등·보안등 자료에 안쪽 조명이 없는 것을 직접 확인한 광장
-NO_LAMP_DATA_SPOTS = [("탑동광장", 33.51804, 126.52653, 350.0)]
+# [2026-11-28] 밤 위성 밝기와 견줘 보니(데이터 검증 탭) '어두움'으로 계산됐는데 위성에서는 가장 밝게 나온 곳 가운데
+#   경기장·공항·항구 옆이 있었음 → 그런 시설 근처의 어두운 구간에는 '시설 조명은 자료에 없다'고 따로 알려 줌.
+#   가로등 수나 점수는 고치지 않음 (근거 없는 숫자를 넣지 않기 위해). 근거: 탑동광장 = 자료에서 100m 안 0개 직접 확인,
+#   제주종합경기장 = 로드뷰로 옆길 확인 + 밤 위성, 나머지 = 밤 위성(한 칸 약 500m)에서 최대 밝기
+# (이름, 위도, 경도, 반경 m, 어떤 조명인지)
+NO_LAMP_DATA_SPOTS = [("탑동광장", 33.51804, 126.52653, 350.0, "광장 안"),
+                      ("제주종합경기장", 33.4971, 126.5137, 400.0, "경기장이 따로 단"),
+                      ("제주월드컵경기장", 33.2465, 126.5090, 400.0, "경기장이 따로 단"),
+                      ("제주국제공항", 33.5071, 126.4934, 800.0, "공항이 따로 단"),
+                      ("제주항", 33.5200, 126.5400, 600.0, "항구가 따로 단")]
+
+def _facility_near(coords):
+    """어두운 구간의 점들 가운데 하나라도 위 시설의 반경 안이면 (이름, 어떤 조명인지), 아니면 None"""
+    for nm, la, ln, r, what in NO_LAMP_DATA_SPOTS:
+        if any(haversine_distance(la, ln, p[0], p[1]) <= r for p in (coords or [])):
+            return nm, what
+    return None
 
 def _data_gap_notice(darks, distance_m):
     """길의 절반 넘게 어두운 구간이고 그 구간이 위 광장 근처면 알림 문구, 아니면 None"""
@@ -6219,10 +6235,11 @@ def _data_gap_notice(darks, distance_m):
         dark_m = sum(max(0, d.get("end_m", 0) - d.get("start_m", 0)) for d in (darks or []))
         if not darks or dark_m < 0.5 * max(1, distance_m or 1):
             return None
-        for nm, la, ln, r in NO_LAMP_DATA_SPOTS:
-            if any(haversine_distance(la, ln, p[0], p[1]) <= r for d in darks for p in d.get("coords", [])):
-                return (f"{nm} 근처는 실제보다 어둡게 계산됐을 수 있어요. 공공 가로등·보안등 자료만 쓰는데, "
-                        "광장 안 조명은 그 자료에 들어 있지 않아요.")
+        for d in darks:
+            hit = _facility_near(d.get("coords"))
+            if hit:
+                return (f"{hit[0]} 근처는 실제보다 어둡게 계산됐을 수 있어요. 공공 가로등·보안등 자료만 쓰는데, "
+                        f"{hit[1]} 조명은 그 자료에 들어 있지 않아요.")
         # [2026-11-26] 읍면·해안·섬처럼 공공 가로등 자료에 등이 적은 곳: 점수가 0점에 가깝게 나오는데 이유를 알려 주지 않았음
         return ("이 길은 절반 넘게 '어두운 구간'으로 계산됐어요. 공공 가로등·보안등 자료에 등록된 등이 적은 곳이에요. "
                 "실제로 어두울 수 있으니 밤에는 조심하고, 가게 불빛처럼 자료에 없는 조명은 점수에 들어가지 않아요.")
@@ -6236,6 +6253,9 @@ def _build_result(request, t0, query, s_info, e_info, theme, theme_name, best, r
         reason = f"{reason} ({_req_state.substitute_note})"
     clean_steps = tidy_steps(best.get("steps", []))
     darks = best.get("dark_sections", [])
+    for _d in darks:      # [2026-11-28] 시설 근처의 어두운 구간에는 시설 이름을 붙여 화면이 '시설 조명은 자료에 없음'을 그 구간에 보여 주게 함
+        _hit = _facility_near(_d.get("coords"))
+        if _hit: _d["facility"] = _hit[0]
     # [추가 2026-11-19] 자료의 한계 알림: 광장 안 조명은 공공 가로등·보안등 자료에 없음(탑동광장은 100m 안에 0개).
     #   길의 절반 넘게 '어두운 구간'으로 나오고 그 구간이 광장 근처면, 실제보다 어둡게 계산됐을 수 있다고 알려 줌
     #   (점수는 고치지 않음 — 근거 없는 숫자를 넣지 않기 위해)

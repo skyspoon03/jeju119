@@ -120,3 +120,22 @@ def test_random_pairs_results_stay_consistent(client):
                 assert d <= min(r["short_m"] * 1.25, r["short_m"] + 1000) + 50, (r["from"], r["to"], d, r["short_m"])
                 assert dark <= r["short_dark_m"] + 40, (r["from"], r["to"], dark, r["short_dark_m"])
     Fake.tmap_down = False
+
+
+def test_facility_lighting_note_on_dark_sections(client):
+    """[2026-11-28] 밤 위성에서 '어두움 판정인데 가장 밝게 나온' 구간 가운데 시설 옆이었던 곳들이 실제로 시설 표시 반경 안에 드는지,
+    그리고 시설과 먼 곳에는 표시가 붙지 않는지"""
+    import main
+    ex = _load("satellite_night.json")["mismatch"]["dark_label_brightest_examples"]
+    named = [e for e in ex if e[2]]
+    assert len(named) == 5
+    want = {"공항": "제주국제공항", "월드컵": "제주월드컵경기장", "종합경기장": "제주종합경기장", "제주항": "제주항"}
+    for lat, lng, what in named:
+        hit = main._facility_near([(lat, lng)])
+        key = [k for k in want if k in what]
+        assert hit and key and hit[0] == want[key[0]], (lat, lng, what, hit)
+    assert main._facility_near([(33.4996, 126.5312)]) is None and main._facility_near([]) is None and main._facility_near(None) is None   # 제주시청
+    msg = main._data_gap_notice([{"start_m": 0, "end_m": 300, "coords": [[33.4952, 126.5163]]}], 400)
+    assert "제주종합경기장 근처" in msg and "경기장이 따로 단 조명" in msg
+    far = main._data_gap_notice([{"start_m": 0, "end_m": 300, "coords": [[33.40, 126.30]]}], 400)
+    assert "절반 넘게" in far and "경기장" not in far
