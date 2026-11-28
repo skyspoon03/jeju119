@@ -122,7 +122,7 @@ EN = [
     (110, '`公交票价', '`Bus fares: trunk and branch lines 1,150 KRW (transport card), express 2,000~3,000 KRW, airport limousine 600 4,500~5,500 KRW (as of ${esc(fb.bus_asof)}).`'),
     (111, '`出租车费用', '`Taxi fares are estimates: base ${won(fb.taxi_base)} KRW (${fb.taxi_base_m / 1000} km), then ${fb.taxi_step_won} KRW per ${fb.taxi_step_m} m (as of ${esc(fb.taxi_asof)}). It costs more in traffic. The meter is what counts.`'),
     (112, "'“游客多", "'“Busy / fewer tourists” comes from monthly average visitors per neighbourhood (Jeju Tourism Big Data Platform, mobile-phone data). It is not live crowd information.'"),
-    (113, "'“合作", "'“Partner (ad)” marks shops that partner with this service. Partnership does not affect route safety scores.'"),
+    (113, "'“合作", "'“Partner (ad)” marks a shop that partners with this service. It is shown separately below the route, is never placed in the recommended route, and does not affect route safety scores.'"),
     (114, "'地点和路线", "'Places and routes are looked up fresh each time. Your location and searches are not saved.'"),
     (115, "'路线、时间", "'Routes, times, fares and safety information are calculated from public data for reference only and do not guarantee safety. Check conditions on site. In an emergency call 112 (police) or 119 (ambulance, fire).'"),
     (116, "mode: 'trip'", "mode: 'trip', lang: 'en',"),
@@ -132,6 +132,9 @@ EN = [
     (120, "'<small><b>", "'<small><b>Most of this route is dark. No brighter route was found nearby.</b></small>'"),
     (121, "`<small>${esc(FAC", "`<small>Near ${esc(FAC[r.facility] || r.facility)}: lights installed by the facility itself are not in the public street-light data, so it may be brighter than calculated.</small>`"),
     (122, "const FAC = {", "const FAC = { '탑동광장': 'Tapdong Plaza', '제주종합경기장': 'Jeju Stadium', '제주월드컵경기장': 'Jeju World Cup Stadium', '제주국제공항': 'Jeju International Airport', '제주항': 'Jeju Port' };"),
+    (123, "'<div class=\"adhead\">", "'<div class=\"adhead\"><span class=\"tag ad\">Partner (ad)</span><span>This is an ad. It is not part of the route above.</span></div>'"),
+    (124, '<span class="adDist">', '<span class="adDist">About ${km(ad.dist_m)} from your start</span>'),
+    (125, ">${'Kakao'}", ">Open in Kakao Map</a>`"),
 ]
 
 # 한국어 페이지에서는 통째로 뺀 부분(택시 기사에게 보여주기, 버스 타는 법)의 글자 — 영어 페이지에는 남기므로 따로 바꿈

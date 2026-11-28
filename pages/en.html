@@ -81,6 +81,10 @@
   .stop p { font-size: 14px; color: var(--ink); margin-top: 8px; overflow-wrap: anywhere; }
   .stop p.sub { color: var(--sub); font-size: 13px; }
   .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .adbox { margin-top: 18px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 12px; background: var(--paper); }
+  .adbox .adhead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12.5px; color: var(--sub); }
+  .adbox h3 { margin: 0 0 4px; font-size: 16px; }
+  .adbox p { margin: 4px 0 0; font-size: 14px; }
   .acts a, .acts button { font-size: 13.5px; min-height: 36px; padding: 0 12px; display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--sea-deep); text-decoration: none; cursor: pointer; }
   .leg { margin: 0 0 0 16px; padding: 10px 0 10px 27px; border-left: 2px dashed var(--line); font-size: 14px; }
   .leg.walk { border-left-style: solid; border-left-color: var(--sea); }
@@ -175,6 +179,7 @@
       <button type="button" data-r="up" aria-pressed="false">Good</button>
       <button type="button" data-r="down" aria-pressed="false">Not great</button>
       <span id="fbDone" style="color:var(--sub);font-size:13px"></span></div>
+    <aside class="adbox" id="ad" hidden></aside>
     <ul class="fine" id="fine"></ul>
   </section>
 </main>
@@ -365,10 +370,17 @@
       '“Busy / fewer tourists” comes from monthly average visitors per neighbourhood (Jeju Tourism Big Data Platform, mobile-phone data). It is not live crowd information.',
       `“Popular with international visitors” = the top ${d.aud_basis.sight_top} sights by international admissions in ${d.aud_basis.sight_year} (Jeju Province admission statistics, ${d.aud_basis.sights} ticketed sights). “Area with many international visitors” = the top ${d.aud_basis.dong_top} of ${d.aud_basis.dongs} neighbourhoods by international visitors (mobile-phone data, monthly average ${esc(d.aud_basis.months[0])} to ${esc(d.aud_basis.months[1])}; small-area figures for international visitors are less precise). Free places such as beaches and markets have no admission count.`,
       `There is no public data on which individual shops visitors from each country go to, so we only tell places apart at the level of sights and neighbourhoods.`,
-      '“Partner (ad)” marks shops that partner with this service. Partnership does not affect route safety scores.',
+      '“Partner (ad)” marks a shop that partners with this service. It is shown separately below the route, is never placed in the recommended route, and does not affect route safety scores.',
       'Places and routes are looked up fresh each time. Your location and searches are not saved.',
       'Routes, times, fares and safety information are calculated from public data for reference only and do not guarantee safety. Check conditions on site. In an emergency call 112 (police) or 119 (ambulance, fire).',
     ].filter(Boolean).map(t => `<li>${t}</li>`).join('');
+    // [2026-11-28] 제휴 가게는 코스에 넣지 않고, 코스 아래에 '광고'로 따로 보여 줌 (광고가 추천을 바꾸지 않게)
+    const ad = d.ad, adEl = $('ad');
+    adEl.hidden = !ad;
+    adEl.innerHTML = !ad ? '' : '<div class="adhead"><span class="tag ad">Partner (ad)</span><span>This is an ad. It is not part of the route above.</span></div>'
+      + `<h3 class="ko">${esc(ad.name)}</h3>` + (ad.intro ? `<p>${esc(ad.intro)}</p>` : '') + (ad.offer ? `<p>🎁 ${esc(ad.offer)}</p>` : '')
+      + `<p class="sub"><span class="adDist">About ${km(ad.dist_m)} from your start</span>` + (ad.address ? ` · <span class="ko">${esc(ad.address)}</span>` : '') + '</p>'
+      + `<div class="acts" data-pid="${esc(ad.pid || '')}"><a target="_blank" rel="noopener" href="https://map.kakao.com/link/map/${encodeURIComponent(ad.name)},${ad.lat},${ad.lng}">Open in Kakao Map</a>` + (ad.phone ? `<a href="tel:${esc(ad.phone)}">📞 ${esc(ad.phone)}</a>` : '') + '</div>';
     $('fb').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', 'false'); b.disabled = false; }); $('fbDone').textContent = '';
     $('result').style.display = 'block';
     drawMap(d);
@@ -376,10 +388,12 @@
   }
 
   // Show to driver: Korean name and address in large type
-  $('tl').addEventListener('click', e => {
-    // [2026-11-26] 제휴 가게 칸의 버튼·링크를 누르면 '눌림' 1번 (가게 번호만 보냄)
+  // 광고 칸의 링크를 누르면 '눌림' 1번 (가게 번호만 보냄)
+  $('ad').addEventListener('click', e => {
     const adBox = e.target.closest('[data-pid]');
-    if (adBox && e.target.closest('button,a')) { try { fetch('/api/ad/click', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: adBox.dataset.pid }), keepalive: true }).catch(() => {}); } catch (x) {} }
+    if (adBox && adBox.dataset.pid && e.target.closest('a')) { try { fetch('/api/ad/click', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: adBox.dataset.pid }), keepalive: true }).catch(() => {}); } catch (x) {} }
+  });
+  $('tl').addEventListener('click', e => {
     const b = e.target.closest('[data-show]'); if (!b || !last) return;
     const s = last.stops[+b.dataset.show];
     $('showName').textContent = s.name;

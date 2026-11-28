@@ -410,22 +410,21 @@ def register(app, M):
                     c["crowd"] = crowd_of(c["lat"], c["lng"])
                     who_of(c, ko, prefer_on, POP_MAX_M["day" if day else "half"])
 
-            # 제휴 가게 (숙소에서 3km 안, 기간이 남은 곳). '合作' 표시를 붙여 동선에 넣음
-            partners = {"food": [], "cafe": []}
+            # [2026-11-28 바꿈] 제휴 가게는 코스에 넣지 않음. 광고는 그냥 광고일 뿐이고, 추천 코스는 광고와 상관없이 고름.
+            #  (전에는 숙소에서 3km 안에 제휴 가게가 있으면 식사 한 자리를 그 가게로 채웠음 → 동문시장에서 출발해도 버스로 2.6km 가서 먹으라고 나왔고,
+            #   반나절 코스는 식사가 한 번이라 추천 음식점 거리가 아예 빠졌음. 실제 사이트에서 코스 33개 중 5개가 그랬음)
+            #  → 가장 가까운 제휴 가게 한 곳을 응답의 'ad' 에 따로 담고, 화면은 코스 아래에 '광고' 딱지를 붙여 따로 보여 줌
+            ad = None
             for p in M._load_partners():
                 d = hav(lat, lng, float(p["lat"]), float(p["lng"]))
                 if d > 3000: continue
                 kinds = p.get("kinds") or []
                 k = "cafe" if "카페" in kinds else ("food" if "음식점" in kinds else None)
-                if not k: continue
-                partners[k].append({"kind": k, "partner": True, "pid": p.get("id"), "name": p["name"], "lat": float(p["lat"]), "lng": float(p["lng"]), "d0": d,
-                                    "address": p.get("address"), "intro_zh": p.get("intro_zh") or None, "offer_zh": p.get("offer_zh") or None,
-                                    "intro": p.get("intro") or None, "offer": p.get("offer") or None,
-                                    "intro_en": p.get("intro_en") or None, "offer_en": p.get("offer_en") or None,
-                                    "phone": p.get("phone") or None, "url": p.get("url") or None,
-                                    "menu_zh": bool(p.get("menu_zh")), "halal": bool(p.get("halal")),
-                                    "crowd": crowd_of(float(p["lat"]), float(p["lng"]))})
-                # [2026-11-27] 제휴 가게에는 '많이 가는 곳' 표시를 붙이지 않음 (광고가 추천처럼 보이면 안 되므로)
+                if not k or (ad and ad["dist_m"] <= d): continue
+                sfx = "" if ko else ("_en" if en else "_zh")
+                ad = {"pid": p.get("id"), "kind": k, "name": p["name"], "lat": float(p["lat"]), "lng": float(p["lng"]), "dist_m": int(d),
+                      "address": p.get("address") or None, "intro": p.get("intro" + sfx) or None, "offer": p.get("offer" + sfx) or None,
+                      "phone": p.get("phone") or None, "url": p.get("url") or None, "menu_zh": bool(p.get("menu_zh")), "halal": bool(p.get("halal"))}
 
             # ── 무엇을 몇 곳 넣을지 ──
             view_kinds = [k for k in ("sight", "sea") if k in wants]
@@ -445,10 +444,6 @@ def register(app, M):
             for k, n in want_n.items():
                 pool = list(pools.get(k) or [])
                 picks = []
-                pk = partners.get("food" if k in ("food", "halal") else k) or []
-                if k == "halal": pk = [p for p in pk if p.get("halal")]
-                if pk and n >= 1:                                   # 제휴 가게가 근처에 있으면 한 자리는 제휴 가게
-                    picks += pick(pk, chosen, False, 1)
                 picks += pick(pool, chosen + picks, bool(quiet), n - len(picks))
                 if len(picks) < n and not at_home.get(k): missing.append(k)
                 chosen += picks
@@ -518,13 +513,13 @@ def register(app, M):
                         leg["bus"]["slow"] = True; leg["bus"]["walk_min"] = int(round(road / 67.0))
                 legs.append(leg)
 
-            for c in order:      # [2026-11-26] 제휴 가게가 코스에 들어갔으면 '보임' 1번 (가게 번호만 셈)
-                if c.get("partner") and c.get("pid"): M._ad_count(c["pid"], "shown")
+            if ad and ad.get("pid"): M._ad_count(ad["pid"], "shown")      # 광고가 화면에 나갔으면 '보임' 1번 (가게 번호만 셈)
             keep = ("kind", "name", "name_zh", "name_en", "shop_type", "lat", "lng", "partner", "pid", "address", "intro_zh", "offer_zh", "intro", "offer", "intro_en", "offer_en", "phone", "url", "menu_zh", "halal",
                     "count", "kinds", "examples", "landmark", "category", "night_view", "crowd", "meal", "adm", "fdong", "popular", "popular_with")
             stops = [{k: c[k] for k in keep if c.get(k) not in (None, "", [])} for c in order]
             total_m = sum(l["dist_m"] for l in legs)
             return {"success": True, "start": home, "pace": ("day" if day else "half"), "wants": sorted(wants), "quiet": bool(quiet),
+                    "ad": ({k: v for k, v in ad.items() if v not in (None, "", False)} if ad else None),
                     "prefer": prefer_on, "audience": ("domestic" if ko else "foreign"), "lang": ("ko" if ko else ("en" if en else "zh")),
                     "prefer_hit": bool(prefer_on and any(c.get("popular") for c in order)),      # 실제로 '많이 가는 곳'이 코스에 들어갔는지 (안내 문구를 보여 줄지)
                     "aud_basis": {"sight_year": AUD["sights_meta"].get("year"), "sight_top": AUD["sights_meta"].get("top_n"), "sights": AUD["sights_meta"].get("ranked"),

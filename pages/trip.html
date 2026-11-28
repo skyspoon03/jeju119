@@ -82,6 +82,10 @@
   .stop p { font-size: 14px; color: var(--ink); margin-top: 8px; overflow-wrap: anywhere; }
   .stop p.sub { color: var(--sub); font-size: 13px; }
   .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .adbox { margin-top: 18px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 12px; background: var(--paper); }
+  .adbox .adhead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12.5px; color: var(--sub); }
+  .adbox h3 { margin: 0 0 4px; font-size: 16px; }
+  .adbox p { margin: 4px 0 0; font-size: 14px; }
   .acts a, .acts button { font-size: 13.5px; min-height: 36px; padding: 0 12px; display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--sea-deep); text-decoration: none; cursor: pointer; }
   .leg { margin: 0 0 0 16px; padding: 10px 0 10px 27px; border-left: 2px dashed var(--line); font-size: 14px; }
   .leg.walk { border-left-style: solid; border-left-color: var(--sea); }
@@ -168,6 +172,7 @@
       <button type="button" data-r="up" aria-pressed="false">좋아요</button>
       <button type="button" data-r="down" aria-pressed="false">별로예요</button>
       <span id="fbDone" style="color:var(--sub);font-size:13px"></span></div>
+    <aside class="adbox" id="ad" hidden></aside>
     <ul class="fine" id="fine"></ul>
   </section>
 </main>
@@ -340,20 +345,29 @@
       '‘관광객이 많은 / 적은 동네’는 제주관광빅데이터플랫폼의 동네별 월평균 관광객 수(이동통신 자료)로 나눈 것이고, 지금 사람이 많은지를 보여 주는 것은 아니에요.',
       `‘내국인이 많이 찾는 곳’은 ${d.aud_basis.sight_year}년 내국인 입장객이 많은 순으로 ${d.aud_basis.sight_top}위 안에 든 관광지예요 (제주특별자치도 「주요관광지점 입장객 통계」, 입장객을 세는 관광지 ${d.aud_basis.sights}곳 중). 입장객을 세지 않는 곳(해변·오름·시장 등)은 이 표시가 없어요.`,
       `가게 하나하나를 내국인·외국인으로 나눈 공개 자료는 없어서, 관광지와 동네 단위까지만 나눠서 추천해요. 중국어 페이지는 같은 방법으로 외국인 관광객이 많이 가는 곳을 먼저 추천해요.`,
-      '‘광고’는 안심제주와 제휴한 가게예요. 제휴는 길의 안전 점수에 영향을 주지 않아요.',
+      '‘광고’는 안심제주와 제휴한 가게예요. 코스 아래에 따로 보여 주고, 추천 코스에는 넣지 않아요. 길의 안전 점수에도 영향을 주지 않아요.',
       '장소와 길은 그때그때 찾아요. 내 위치와 찾은 내용은 저장하지 않아요.',
       '길·시간·요금·안전 정보는 공공데이터로 계산한 참고 정보이며 실제 안전을 보장하지 않아요. 현장 상황을 먼저 봐 주세요. 급할 때는 112(경찰), 119(구급·소방)에 전화하세요.',
     ].filter(Boolean).map(t => `<li>${t}</li>`).join('');
+    // [2026-11-28] 제휴 가게는 코스에 넣지 않고, 코스 아래에 '광고'로 따로 보여 줌 (광고가 추천을 바꾸지 않게)
+    const ad = d.ad, adEl = $('ad');
+    adEl.hidden = !ad;
+    adEl.innerHTML = !ad ? '' : '<div class="adhead"><span class="tag ad">광고 (제휴 가게)</span><span>광고예요. 위 코스에는 들어 있지 않아요.</span></div>'
+      + `<h3 class="ko">${esc(ad.name)}</h3>` + (ad.intro ? `<p>${esc(ad.intro)}</p>` : '') + (ad.offer ? `<p>🎁 ${esc(ad.offer)}</p>` : '')
+      + `<p class="sub"><span class="adDist">출발지에서 약 ${km(ad.dist_m)}</span>` + (ad.address ? ` · <span class="ko">${esc(ad.address)}</span>` : '') + '</p>'
+      + `<div class="acts" data-pid="${esc(ad.pid || '')}"><a target="_blank" rel="noopener" href="https://map.kakao.com/link/map/${encodeURIComponent(ad.name)},${ad.lat},${ad.lng}">카카오맵에서 보기</a>` + (ad.phone ? `<a href="tel:${esc(ad.phone)}">📞 ${esc(ad.phone)}</a>` : '') + '</div>';
     $('fb').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', 'false'); b.disabled = false; }); $('fbDone').textContent = '';
     $('result').style.display = 'block';
     drawMap(d);
     $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  $('tl').addEventListener('click', e => {
-    // [2026-11-26] 제휴 가게 칸의 버튼·링크를 누르면 '눌림' 1번 (가게 번호만 보냄)
+  // 광고 칸의 링크를 누르면 '눌림' 1번 (가게 번호만 보냄)
+  $('ad').addEventListener('click', e => {
     const adBox = e.target.closest('[data-pid]');
-    if (adBox && e.target.closest('button,a')) { try { fetch('/api/ad/click', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: adBox.dataset.pid }), keepalive: true }).catch(() => {}); } catch (x) {} }
+    if (adBox && adBox.dataset.pid && e.target.closest('a')) { try { fetch('/api/ad/click', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: adBox.dataset.pid }), keepalive: true }).catch(() => {}); } catch (x) {} }
+  });
+  $('tl').addEventListener('click', e => {
   });
 
   // 평가: 좋아요/별로예요만 보냄 (위치·동선은 보내지 않음)
