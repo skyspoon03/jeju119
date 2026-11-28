@@ -5553,9 +5553,16 @@ def _navigate_impl(request, start, end, purpose, start_xy, end_xy, via_xy, via_n
         # [2026-11-28] 무작위 1,200쌍으로 재 보니 어두운 구간이 있는 길의 62%는 더 밝은 길이 없었음(읍·면은 69%).
         #  그때 '밝은 길'이라는 이름만 보고 밝다고 오해하지 않게, 더 밝은 길이 없었다는 것과 남은 어두운 구간을 분명히 말함
         _dk = int((best.get("sub_scores") or {}).get("dark_m") or 0)
-        if not has_alt and _dk >= 20:
+        #  [같은 날 고침] 실제 사이트에서 제주시청→탑동광장을 해 보니, 비교한 길 가운데 가장 짧은 길이 가장 밝기도 해서(어두운 구간 66m)
+        #  '못 찾았어요'가 나왔음. 잘 찾은 길인데 나쁘게 읽힘 → 남은 어두운 구간이 길의 4분의 1 이상이고 200m 이상일 때만 그렇게 말하고,
+        #  그보다 적으면 '가장 짧은 이 길이 점수도 가장 높아요'라고 말한 뒤 남은 어두운 구간만 덧붙임
+        _len = float(best.get("distance_m") or 0) or 1.0
+        if not has_alt and _dk >= 200 and _dk >= 0.25 * _len:
             reason = (f"주변에서 더 밝은 길을 찾지 못했어요. 가장 짧은 길로 안내하고, 어두운 구간 {_dk:,}m는 그대로 남아 있어요."
                       + (f" (다른 길 {len(evals) - 1}개와 비교함)" if len(evals) > 1 else ""))
+        elif not has_alt and _dk >= 20:
+            reason = ((f"비교한 길 {len(evals)}개 가운데 가장 짧은 이 길이 안전 점수도 가장 높아요 ({base['score']}점)." if len(evals) > 1 else
+                       "다른 길을 찾지 못해 최단 경로를 안내합니다.") + f" 어두운 구간 {_dk:,}m가 남아 있어요.")
     elif theme == "바닷가" and best.get("coast_pct") is not None:
         bp, sp_ = int(round(best["coast_pct"] * 100)), int(round((base.get("coast_pct") or 0) * 100))
         reason = (f"길의 {bp}%가 바다에서 {COAST_NEAR_M:.0f}m 안이에요 (최단 경로는 {sp_}%, {_diff_text(diff)})." if has_alt else

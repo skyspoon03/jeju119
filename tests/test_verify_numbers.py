@@ -86,9 +86,12 @@ def test_bright_route_says_so_when_no_brighter_route(client):
         js = client.get("/api/navigate", params={"start": r["from"], "end": r["to"], "start_xy": r["sxy"], "end_xy": r["exy"], "purpose": "밝은 길"}).json()
         if not js.get("success"): continue
         dark = sum(d["end_m"] - d["start_m"] for d in (js["recommended_route"].get("dark_sections") or []))
-        if js.get("has_alternative_route") is False and dark >= 20:
+        d = js["recommended_route"]["distance_m"]
+        if js.get("has_alternative_route") is False and dark >= 200 and dark >= 0.25 * d:
             seen += 1
             assert "더 밝은 길을 찾지 못했어요" in js["selection_reason"] and "그대로 남아 있어요" in js["selection_reason"], js["selection_reason"]
+        elif js.get("has_alternative_route") is False and dark >= 20:      # 조금만 남았으면 '못 찾았어요'라고 하지 않고 남은 길이만 말함
+            assert "찾지 못했어요" not in js["selection_reason"] and "남아 있어요" in js["selection_reason"], js["selection_reason"]
         elif js.get("has_alternative_route"):
             assert "찾지 못했어요" not in js["selection_reason"]
     assert seen >= 3
