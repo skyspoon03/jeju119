@@ -56,9 +56,9 @@
   .near ul { list-style: none; margin-top: 4px; }
   .near li { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; }
   .near li a, .near li span.nm { color: var(--sea-deep); overflow-wrap: anywhere; min-width: 0; }
-  .near li > a, .near li > span.nm { flex: 1 1 38%; }
+  .near li > a:first-child, .near li > span.nm { flex: 1 1 38%; }
+  .near li > a.walk { flex: none; font-size: 12.5px; white-space: nowrap; }
   .near li small { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--sub); font-size: 12.5px; text-align: right; }      /* 영어처럼 글이 길면 줄을 바꿈 (화면 밖으로 밀려 나가던 것) */
-  .near li small a { color: var(--sea-deep); white-space: nowrap; }
   .near p.sub { margin-top: 4px; }
   .pin.dot { width: 13px; height: 13px; background: var(--lamp); box-shadow: 0 1px 3px rgba(0,0,0,.35); }
   .pin.dot.cafe { background: var(--store); }
@@ -230,7 +230,7 @@
     nameKey: 'name_en', showBtn: 'Show to driver', mapBtn: 'Open in Kakao Map', sep: ', ',
     myKind: 'My place',
     nearFood: 'Restaurants nearby', nearKfood: 'Korean restaurants nearby', nearCafe: 'Cafes nearby',
-    nearCount: (r, n) => `about ${n} within ${r} m`,
+    nearCount: (r, n) => `about ${n} within ${km(r)}`,
     kfoodCount: (checked, k) => `${k} Korean among the ${checked} nearest restaurants`,
     nearNone: 'None found nearby.', kfoodNone: 'No Korean restaurant among the nearest ones.',
     nearHow: 'Listed by distance, not by rating. No ads in this list.',
@@ -245,7 +245,7 @@
     noteKfoodFallback: 'No street with a cluster of Korean restaurants was found nearby, so this recommends where restaurants of any kind cluster.',
     koreanStreet: 'Only Korean restaurants were counted here (Kakao categories "Korean" and "Bunsik" snacks). Untick "Korean restaurants only" above to see all.',
     errMy: 'Could not plan a route with the places you entered. Try another name, the Korean name or an address.',
-    fineNear: '"Restaurants / cafes nearby" are shops within 500 m of that place (1 km when fewer than 3 are found), listed by distance (Kakao place search), not by rating. "Korean" means restaurants in the Kakao categories "Korean" and "Bunsik" (gimbap, tteokbokki). "Brighter walk" opens the walking route from that place to the shop.',
+    fineNear: '"Restaurants / cafes nearby" are shops within 500 m of that place (widened to 1, 2, then 3 km when fewer than 3 are found), listed by distance (Kakao place search), not by rating. "Korean" means restaurants in the Kakao categories "Korean" and "Bunsik" (gimbap, tteokbokki). "Brighter walk" opens the walking route from that place to the shop.',
   };
   KIND.my = T.myKind; ERR.my_not_found = T.errMy;
   const skippedText = (d, safe) => (d.my_skipped || []).map(x => T.skip(safe ? esc(x.name) : x.name, T.why[x.why] || T.why.not_found)).join(T.sep);
@@ -266,7 +266,7 @@
     let h = `<div class="near"><b>${kind === 'cafe' ? '☕' : '🍚'} ${title}</b> · <span class="num">${kf ? T.kfoodCount(r.checked, r.korean_n) : T.nearCount(r.radius_m, r.total)}</span>`;
     if (!r.items || !r.items.length) return h + `<p class="sub">${kf ? T.kfoodNone : T.nearNone}</p></div>`;
     h += '<ul>' + r.items.map(x => '<li>' + (/^https:\/\//.test(x.url || '') ? `<a class="ko" target="_blank" rel="noopener" href="${esc(x.url)}">${esc(x.name)}</a>` : `<span class="nm ko">${esc(x.name)}</span>`)
-      + `<small>${x.kind ? esc(x.kind) + ' · ' : ''}<span class="num">${T.dist(x.dist_m)}</span>${x.walk_url ? ` · <a href="${esc(x.walk_url)}">${T.walk}</a>` : ''}</small></li>`).join('') + '</ul>';
+      + `<small>${x.kind ? esc(x.kind) + ' · ' : ''}<span class="num">${T.dist(x.dist_m)}</span></small>${x.walk_url ? `<a class="walk" href="${esc(x.walk_url)}">${T.walk}</a>` : ''}</li>`).join('') + '</ul>';
     return h + `<p class="sub">${T.nearHow}</p></div>`;
   }
   // 내가 넣은 곳 한 칸: 이름, 붐비는 정도, 근처 음식점·카페

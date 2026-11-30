@@ -5161,9 +5161,10 @@ def _how_to_get(s_lat, s_lng, lat, lng):
 
 SUGGEST_POI_BUDGET_S = float(os.environ.get("SUGGEST_POI_BUDGET_S", "2.0"))   # [추가 2026-10-24] 음식점 거리 찾기 검색 시간 한도
 
-def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3, only=None):
+def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3, only=None, budget=None):
     """반경 안을 촘촘히 훑어서 음식점(카페)이 가장 많이 모인 곳 k군데
-    [2026-11-30] only = 가게 하나를 받아 True/False 를 돌려주는 함수. 주면 그 조건에 맞는 가게만 세어 모인 곳을 찾음 (하루 코스의 '한식만')"""
+    [2026-11-30] only = 가게 하나를 받아 True/False 를 돌려주는 함수. 주면 그 조건에 맞는 가게만 세어 모인 곳을 찾음 (하루 코스의 '한식만')
+    budget = 가게 찾기를 기다리는 시간(초). 안 주면 AI 도구용 한도(SUGGEST_POI_BUDGET_S). 늦게 온 조각은 버리므로, 한도가 짧으면 결과가 그때그때 달라질 수 있음"""
     step, r = 420.0, 300
     pts = []
     n = int(radius_m // step)
@@ -5174,7 +5175,7 @@ def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3, only=None):
     rule = {"type": "category", "code": code}
     pts.sort(key=lambda p: haversine_distance(c_lat, c_lng, p[0], p[1]))     # 가까운 곳부터 (시간이 모자라면 먼 곳을 버림)
     got = _parallel([(lambda p=p: fetch_kakao_poi_worker(p[0], p[1], r, rule)) for p in pts], workers=POI_WORKERS,
-                    deadline=SUGGEST_POI_BUDGET_S, fail=([], False, False))
+                    deadline=(budget or SUGGEST_POI_BUDGET_S), fail=([], False, False))
     places = {}
     for pois, _, ok in got:
         for p in pois:

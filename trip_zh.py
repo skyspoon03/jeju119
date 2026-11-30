@@ -122,8 +122,10 @@ MY_NAME_MAX = 40          # 한 곳 이름의 글자 수 한도
 MY_TEXT_MAX = 400         # 받는 글 전체의 글자 수 한도
 MY_SAME_M = 100.0         # 넣은 두 곳이 이 거리 안이면 같은 곳으로 봄
 NEAR_R_M = 500            # '근처'의 범위 (걸어서 7~8분)
-NEAR_WIDE_M = 1000        # [2026-11-30] 그 안에 가게가 NEAR_FEW 곳도 안 되면 이만큼 넓혀 한 번 더 찾음
-NEAR_FEW = 3              #  (실제 사이트에서 보니 성산일출봉은 카카오 좌표가 봉우리 쪽이라 500m 안에 음식점 1곳·카페 0곳, 섭지코지는 0곳이었음)
+NEAR_WIDER_M = (1000, 2000, 3000)   # [2026-11-30] 그 안에 가게가 NEAR_FEW 곳도 안 되면 차례로 넓혀 다시 찾음 (3곳이 되면 멈춤)
+NEAR_FEW = 3              #  (실제 사이트에서 보니 성산일출봉은 카카오 좌표가 봉우리 쪽이라 500m 안에 음식점 1곳·카페 0곳,
+                          #   섭지코지는 곶 끝이라 1km 로 넓혀도 음식점 2곳·카페 2곳뿐이었음 → 3km 까지)
+TRIP_POI_BUDGET_S = 5.0   # 하루 코스가 음식점·카페 거리를 찾을 때 기다리는 시간 (AI 도구는 3초 안에 답해야 해서 2초, 하루 코스는 조금 더 기다려 결과가 흔들리지 않게)
 NEAR_SHOW = 4             # 근처 가게를 몇 곳까지 보여 줄지
 KOREAN_FOOD = ("한식", "분식")   # 카카오 분류 '음식점 > 한식', '음식점 > 분식'(김밥·떡볶이). [2026-11-30] 분식도 넣음 — 외국인에게는 분식도 한국 음식
 MY_FAR_M = 60000          # 내가 넣은 곳을 다 돌면 이보다 길 때 '하루에 다니기엔 멀 수 있어요'라고 알려 줌 (실제 사이트에서 5곳을 멀리 넣으니 177km 코스가 아무 말 없이 나왔음)
@@ -530,9 +532,10 @@ def register(app, M):
                 radius = NEAR_R_M
                 res = fetch(radius)
                 if res is None: return None
-                if len(usable(res[0])) < NEAR_FEW:                 # 너무 적으면 한 번만 넓혀서 다시 (넓힌 쪽을 못 받으면 좁은 쪽 결과를 그대로 씀)
-                    wide = fetch(NEAR_WIDE_M)
-                    if wide is not None and len(usable(wide[0])) > len(usable(res[0])): radius, res = NEAR_WIDE_M, wide
+                for wider in NEAR_WIDER_M:                         # 너무 적으면 차례로 넓혀서 다시. 더 많이 찾았을 때만 넓힌 쪽을 씀 (못 받으면 앞의 결과 그대로)
+                    if len(usable(res[0])) >= NEAR_FEW: break
+                    wide = fetch(wider)
+                    if wide is not None and len(usable(wide[0])) > len(usable(res[0])): radius, res = wider, wide
                 shops, total, cut = res
                 checked = len(shops)
                 shops = usable(shops)
@@ -603,10 +606,10 @@ def register(app, M):
             def streets(code, kind):
                 # [2026-11-30] '한식만': 카카오 분류가 '음식점 > 한식'인 가게만 세어 모인 곳을 찾음. 그런 거리가 없으면 종류 구분 없이 찾고 그렇다고 알려 줌
                 only = (lambda p: is_korean_food([x.strip() for x in str(p.get("kind") or "").split("›") if x.strip()])) if (korean and kind == "food") else None
-                got, total = M._food_streets(lat, lng, 1200, code=code, only=only)
+                got, total = M._food_streets(lat, lng, 1200, code=code, only=only, budget=TRIP_POI_BUDGET_S)
                 if only and not got:
                     korean_miss.append(1); only = None
-                    got, total = M._food_streets(lat, lng, 1200, code=code)
+                    got, total = M._food_streets(lat, lng, 1200, code=code, budget=TRIP_POI_BUDGET_S)
                 return [{"kind": kind, "name": s["name"], "lat": s["lat"], "lng": s["lng"], "d0": hav(lat, lng, s["lat"], s["lng"]), "korean": (True if only else None),
                          "count": s.get("count_200m"), "kinds": (list(s.get("kinds") or []) if ko else (en_kinds(s.get("kinds")) if en else zh_kinds(s.get("kinds")))), "examples": s.get("examples") or [],
                          "landmark": s.get("landmark")} for s in got]
@@ -695,7 +698,9 @@ def register(app, M):
             if n_shop: plan.append("shop")
 
             chosen, missing = [], []
-            want_n = {k: plan.count(k) for k in set(plan)}
+            # [2026-11-30] 고르는 순서를 늘 같게 (볼거리 → 식사 → 카페 → 쇼핑). 예전엔 set 을 돌아서 서버가 다시 켜질 때마다 순서가 달라졌고,
+            #  먼저 고른 곳에서 250m 안은 다음 종류가 못 고르기 때문에 같은 조건인데 음식점 거리가 '제주시청 근처'였다가 '이도2동주민센터 근처'로 바뀌었음
+            want_n = {k: plan.count(k) for k in dict.fromkeys(plan)}
             for k, n in want_n.items():
                 pool = list(pools.get(k) or [])
                 picks = []

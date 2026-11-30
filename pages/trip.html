@@ -57,9 +57,9 @@
   .near ul { list-style: none; margin-top: 4px; }
   .near li { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; }
   .near li a, .near li span.nm { color: var(--sea-deep); overflow-wrap: anywhere; min-width: 0; }
-  .near li > a, .near li > span.nm { flex: 1 1 38%; }
+  .near li > a:first-child, .near li > span.nm { flex: 1 1 38%; }
+  .near li > a.walk { flex: none; font-size: 12.5px; white-space: nowrap; }
   .near li small { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--sub); font-size: 12.5px; text-align: right; }      /* 영어처럼 글이 길면 줄을 바꿈 (화면 밖으로 밀려 나가던 것) */
-  .near li small a { color: var(--sea-deep); white-space: nowrap; }
   .near p.sub { margin-top: 4px; }
   .pin.dot { width: 13px; height: 13px; background: var(--lamp); box-shadow: 0 1px 3px rgba(0,0,0,.35); }
   .pin.dot.cafe { background: var(--store); }
@@ -216,7 +216,7 @@
     nameKey: '', showBtn: '', mapBtn: '카카오맵에서 보기', sep: ', ',
     myKind: '내가 넣은 곳',
     nearFood: '근처 음식점', nearKfood: '근처 한국 음식점', nearCafe: '근처 카페',
-    nearCount: (r, n) => `${r}m 안에 약 ${n}곳`,
+    nearCount: (r, n) => `${km(r)} 안에 약 ${n}곳`,
     kfoodCount: (checked, k) => `가까운 음식점 ${checked}곳 중 한식·분식 ${k}곳`,
     nearNone: '근처에서 찾지 못했어요.', kfoodNone: '가까운 음식점 중에 한식·분식집을 찾지 못했어요.',
     nearHow: '별점으로 고른 게 아니라 가까운 순서예요. 광고는 넣지 않았어요.',
@@ -231,7 +231,7 @@
     noteKfoodFallback: '근처에 한국 음식점이 모인 거리를 찾지 못해, 종류를 가리지 않고 음식점이 모인 곳을 추천했어요.',
     koreanStreet: "한국 음식점만 세었어요 (카카오 분류가 '한식'·'분식'인 곳).",
     errMy: '적어 주신 곳으로 코스를 짜지 못했어요. 다른 이름이나 주소로 적어 주세요.',
-    fineNear: "'근처 음식점·카페'는 그곳에서 500m 안(3곳도 안 되면 1km 안)의 가게를 가까운 순서로 보여 줘요 (카카오 장소 검색). 별점으로 추천하는 게 아니에요. '한국 음식'은 카카오 분류가 '한식'·'분식'인 음식점이에요. '밝은 길'를 누르면 그곳에서 가게까지 걷는 길을 볼 수 있어요.",
+    fineNear: "'근처 음식점·카페'는 그곳에서 500m 안(3곳도 안 되면 1km, 2km, 3km로 넓혀서)의 가게를 가까운 순서로 보여 줘요 (카카오 장소 검색). 별점으로 추천하는 게 아니에요. '한국 음식'은 카카오 분류가 '한식'·'분식'인 음식점이에요. '밝은 길'를 누르면 그곳에서 가게까지 걷는 길을 볼 수 있어요.",
   };
   KIND.my = T.myKind; ERR.my_not_found = T.errMy;
   const skippedText = (d, safe) => (d.my_skipped || []).map(x => T.skip(safe ? esc(x.name) : x.name, T.why[x.why] || T.why.not_found)).join(T.sep);
@@ -252,7 +252,7 @@
     let h = `<div class="near"><b>${kind === 'cafe' ? '☕' : '🍚'} ${title}</b> · <span class="num">${kf ? T.kfoodCount(r.checked, r.korean_n) : T.nearCount(r.radius_m, r.total)}</span>`;
     if (!r.items || !r.items.length) return h + `<p class="sub">${kf ? T.kfoodNone : T.nearNone}</p></div>`;
     h += '<ul>' + r.items.map(x => '<li>' + (/^https:\/\//.test(x.url || '') ? `<a class="ko" target="_blank" rel="noopener" href="${esc(x.url)}">${esc(x.name)}</a>` : `<span class="nm ko">${esc(x.name)}</span>`)
-      + `<small>${x.kind ? esc(x.kind) + ' · ' : ''}<span class="num">${T.dist(x.dist_m)}</span>${x.walk_url ? ` · <a href="${esc(x.walk_url)}">${T.walk}</a>` : ''}</small></li>`).join('') + '</ul>';
+      + `<small>${x.kind ? esc(x.kind) + ' · ' : ''}<span class="num">${T.dist(x.dist_m)}</span></small>${x.walk_url ? `<a class="walk" href="${esc(x.walk_url)}">${T.walk}</a>` : ''}</li>`).join('') + '</ul>';
     return h + `<p class="sub">${T.nearHow}</p></div>`;
   }
   // 내가 넣은 곳 한 칸: 이름, 붐비는 정도, 근처 음식점·카페

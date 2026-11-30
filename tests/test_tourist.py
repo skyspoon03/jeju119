@@ -299,9 +299,27 @@ def test_한식만_고르기와_근처_가게를_못_받았을_때(client, monke
     w = client.get("/api/trip", params=dict(q, want="food,cafe")).json()["stops"][0]["near"]
     assert w["food"]["radius_m"] == 1000 and w["food"]["total"] == 5 and [x["name"] for x in w["food"]["items"]] == ["먼집100", "먼집600", "먼집700", "먼집800"]
     assert w["cafe"]["radius_m"] == 500 and w["cafe"]["total"] == 1 and not w["cafe"]["more"]
+    # 섭지코지처럼 1km 로도 모자라면 2km·3km 까지 차례로 넓힘 (3곳이 되면 멈춤)
+    def cape(url, **kw):
+        p = kw.get("params") or {}
+        if "category.json" in url and p.get("sort") == "distance":
+            lat, lng, r = float(p["y"]), float(p["x"]), float(p["radius"])
+            rads.append((p["category_group_code"], int(r)))
+            ds = [800, 850, 1600, 1700, 2500] if p["category_group_code"] == "FD6" else [650, 2200, 2900, 2950]
+            docs = [{"id": f"c{m}", "place_name": f"곶집{m}", "category_name": "음식점 > 한식", "y": str(lat + m / 111320.0), "x": str(lng), "place_url": ""} for m in ds if m <= r]
+            return Fake.R({"documents": docs, "meta": {"is_end": True, "total_count": len(docs)}})
+        return Fake.get(url, **kw)
+    rads = []
+    monkeypatch.setattr(main._HTTP, "get", cape)
+    c = client.get("/api/trip", params=dict(q, want="food,cafe")).json()["stops"][0]["near"]
+    assert c["food"]["radius_m"] == 2000 and c["food"]["total"] == 4 and c["cafe"]["radius_m"] == 3000 and c["cafe"]["total"] == 4
+    assert sorted(r for k, r in rads if k == "FD6") == [500, 1000, 2000] and sorted(r for k, r in rads if k == "CE7") == [500, 1000, 2000, 3000]
     # 갈 곳을 안 넣었을 때: 한식당이 모인 거리가 없으면 종류 구분 없이 찾고 그렇다고 알려 줌 (시험 서버에는 음식점 자료가 없어 둘 다 못 찾음)
     auto = client.get("/api/trip", params={"start": "제주시청", "start_xy": "33.499621,126.531188", "lang": "ko", "want": "sight,food", "kfood": 1}).json()
     assert auto["success"] and auto["mode"] == "auto" and auto["kfood"] and auto["kfood_fallback"] and "food" in auto["missing"]
+    # 고르는 순서가 늘 같음 (볼거리 → 식사 → 카페 → 쇼핑): 서버가 다시 켜져도 같은 조건이면 같은 코스
+    import inspect
+    assert "for k in dict.fromkeys(plan)" in inspect.getsource(trip_zh) and "for k in set(plan)}" not in inspect.getsource(trip_zh)
     plain = client.get("/api/trip", params={"start": "제주시청", "start_xy": "33.499621,126.531188", "lang": "ko", "want": "sight,food"}).json()
     assert plain["mode"] == "auto" and not plain["kfood"] and not plain["kfood_fallback"]
     # 한식만 세어 모인 곳을 찾는 계산 (main._food_streets 의 only)
