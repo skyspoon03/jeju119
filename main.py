@@ -4870,6 +4870,21 @@ def _lodging_group(p):
     return next((g for g, ws in LODGING_GROUPS if any(x in cat for x in ws)), "숙소")
 
 def _kakao_lodging(lat, lng, radius_m):
+    """[2026-11-30] 가운데와 동서남북 다섯 곳에서 찾아 합침. 카카오는 한 번에 45곳까지만 줘서, 함덕처럼 숙소가 많은 동네는
+    가운데에서 가까운 민박·펜션 45곳만 나오고 바닷가 큰 호텔이 빠졌음 (실제 사이트에서 '함덕 호텔'이 2곳뿐이었음)"""
+    pts = [(lat, lng)] + [_offset_point(lat, lng, b, radius_m * 0.55) for b in (0, 90, 180, 270)]
+    got = _parallel([(lambda p=p: _kakao_lodging_one(p[0], p[1], radius_m * (1.0 if i == 0 else 0.6))) for i, p in enumerate(pts)],
+                    fail=([], False))
+    seen, out = set(), []
+    for rows, _ok in got:
+        for p in rows:
+            key = (p.get("name"), round(p["lat"], 5), round(p["lng"], 5))
+            if key in seen or haversine_distance(lat, lng, p["lat"], p["lng"]) > radius_m: continue
+            seen.add(key)
+            out.append(p)
+    return out, any(ok for _rows, ok in got)
+
+def _kakao_lodging_one(lat, lng, radius_m):
     """카카오 분류 '숙박'(AD5)을 가까운 순으로 최대 45곳. (목록, 검색이 됐는지). 결과는 저장하지 않고 이 요청에서만 씀"""
     url, out = "https://dapi.kakao.com/v2/local/search/category.json", []
     for page in (1, 2, 3):
@@ -4908,6 +4923,7 @@ def _lodging_candidates(want, c_lat, c_lng, radius_m, k, ref_name):
         uniq.append(p)
     uniq.sort(key=lambda p: p["_d"])
     n = max(1, min(int(k or 4), 8))
+    if "호텔" in asked and "리조트" not in asked: asked = asked + ["리조트"]      # 소노벨 같은 큰 리조트는 분류가 '콘도,리조트'
     only = [p for p in uniq if p["_g"] in asked] if asked else []
     if only:
         picked = only[:n]
@@ -4995,7 +5011,11 @@ def _dish_word(want):
 def _dish_shops(dish, c_lat, c_lng, radius_m, k, ref_name):
     rows = _kakao_keyword_wide(dish, c_lat, c_lng, radius_m=int(min(20000, radius_m)), code="FD6")
     rows = [p for p in rows if "음식점" in str(p.get("full_category") or "") and "카페" not in str(p.get("full_category") or "")]
-    rows.sort(key=lambda p: haversine_distance(c_lat, c_lng, p["lat"], p["lng"]))
+    dk = "회" if dish in ("횟집", "회집") else dish
+    def _direct(p):      # 이름이나 분류에 그 음식이 든 집 (차림표에만 있는 집보다 먼저)
+        segs = _cat_segments(p)[1:]
+        return dk in str(p.get("name") or "") or any(s == dk or (len(s) >= 2 and (s in dk or dk in s)) for s in segs)
+    rows.sort(key=lambda p: (0 if _direct(p) else 1, haversine_distance(c_lat, c_lng, p["lat"], p["lng"])))
     picked = []
     for p in rows:
         if any(haversine_distance(p["lat"], p["lng"], q["lat"], q["lng"]) < 60 for q in picked): continue
@@ -5004,7 +5024,7 @@ def _dish_shops(dish, c_lat, c_lng, radius_m, k, ref_name):
     if not picked: return [], None
     cands = [{"name": p["name"], "type": p.get("category") or "음식점", "address": p.get("address"), "lat": p["lat"], "lng": p["lng"], "url": p.get("url"),
               "why": f"{ref_name}에서 직선 약 {int(round(haversine_distance(c_lat, c_lng, p['lat'], p['lng']), -1)):,}m"} for p in picked]
-    return cands, (f"'{dish}'(으)로 찾은 음식점 {len(rows)}곳 가운데 가까운 순서로 골랐어요. 별점이나 후기로 고른 것이 아니에요. "
+    return cands, (f"'{dish}'(으)로 찾은 음식점 {len(rows)}곳 가운데, 이름이나 분류에 그 음식이 든 집을 먼저, 가까운 순서로 골랐어요. 별점이나 후기로 고른 것이 아니에요. "
                    "맛·평·영업시간은 카카오맵 링크에서 직접 확인해 주세요.")
 
 
@@ -5309,8 +5329,12 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
         if kind in ("밤산책", "무장애"):
             cands, note = _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=str(want))
         elif kind == "숙소":       # [2026-11-30] 숙소 찾기 (가격·후기 없이 위치·종류만)
-            cands, note = _lodging_candidates(want, c_lat, c_lng, int(radius_m or (2000 if area_q else 1500)), k,
-                                              (c_info["name"] if area_q else "출발지"))
+            _R = int(radius_m or (2000 if area_q else 1500))
+            # 동네를 말했어도 출발지가 그 동네 안이면(예: 함덕해수욕장 + 함덕) 출발지에서 가까운 순으로. 동네 주소의 가운데는 마을 안쪽이라 바닷가 숙소가 뒤로 밀렸음
+            _in_area = bool(area_q) and haversine_distance(s_info["lat"], s_info["lng"], c_lat, c_lng) <= _R
+            _ref = s_info if (not area_q or _in_area) else c_info
+            cands, note = _lodging_candidates(want, _ref["lat"], _ref["lng"], _R, k,
+                                              (s_info["name"] if _in_area else (c_info["name"] if area_q else "출발지")))
         elif _dish and _dish_out[0]:      # [2026-11-30] 해장국·흑돼지·회처럼 음식 종류를 콕 집었을 때
             cands, note = _dish_out
             kind = "음식종류"
@@ -5386,7 +5410,7 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                               "lat": p["lat"], "lng": p["lng"], **({"detour_m": int(_detour(p) * 1.3)} if exy2 else {}),
                               **({"url": p["url"]} if (_mode in ("cat", "majority") and p.get("url")) else {})})
             if _mode == "name" and cands:
-                note = (f"분류가 '{_other_word(want)}'인 곳은 찾지 못해서, 이름에 그 말이 들어간 곳을 보여 드려요. "
+                note = (f"'{_other_word(want)}'(으)로 분류된 곳은 따로 없어서, 그 말로 검색된 곳을 가까운 순서로 보여 드려요. "
                         "찾는 곳이 맞는지 확인해 주세요.")
             elif _mode in ("cat", "majority") and cands:
                 note = "가까운 순서로 골랐어요. 별점이나 후기로 고른 것이 아니에요."

@@ -225,7 +225,7 @@ def test_suggest_other_and_dish_use_the_new_picking(client, monkeypatch):
     assert j["kind"] == "음식종류" and ("해장국", "FD6") in calls and [c["name"] for c in j["candidates"]] == ["대춘해장국", "광양해장국"]
     assert "별점이나 후기로 고른 것이 아니에요" in j["note"] and all(c.get("url") for c in j["candidates"])
     j = client.get("/api/suggest", params={**q, "want": "실내"}).json()
-    assert j["success"] and "이름에 그 말이 들어간 곳" in j["note"]                    # 확실하지 않으면 그렇다고 말함
+    assert j["success"] and "그 말로 검색된 곳" in j["note"]                    # 확실하지 않으면 그렇다고 말함
     j = client.get("/api/suggest", params={**q, "want": "조용한 곳"}).json()
     assert not j["success"] and "장소 종류로 말해 주세요" in j["error"]
 
@@ -248,3 +248,16 @@ def test_stop_by_kind_also_handles_kinds_and_chains_not_in_the_list(monkeypatch)
     assert main._stop_by_kind("우진해장국", S, E) is None          # 분류에 없는 가게 이름 → 이름 찾기로
     assert main._stop_by_kind("식당", S, E) is None                # 어디인지 알 수 없는 말은 그대로 이름을 묻게 둠
     assert main._stop_by_kind("서광로3길 26-2", S, E) is None      # 주소
+
+
+def test_lodging_hotel_includes_resorts_and_dish_puts_direct_matches_first(client, monkeypatch):
+    c = (33.5431, 126.6697)
+    rows = [_lodge("가호텔", "호텔", c[0] + 0.0010, c[1]), _lodge("큰리조트", "콘도,리조트", c[0] + 0.0020, c[1]), _lodge("라펜션", "펜션", c[0] + 0.0005, c[1])]
+    monkeypatch.setattr(main, "_kakao_lodging", lambda lat, lng, r: (list(map(dict, rows)), True))
+    j = client.get("/api/suggest", params={"start": "함덕해수욕장", "want": "호텔", "start_xy": f"{c[0]},{c[1]}"}).json()
+    assert [x["name"] for x in j["candidates"]] == ["가호텔", "큰리조트"]            # 펜션은 빼고, 리조트는 함께
+    # 음식 종류: 차림표에만 있는 가까운 집보다, 이름·분류에 그 음식이 든 집이 먼저
+    monkeypatch.setattr(main, "_kakao_keyword_wide", lambda word, lat, lng, radius_m=0, code=None: [
+        _row("시청삼겹살", "음식점 > 한식 > 육류,고기 > 삼겹살", 0.0005), _row("광양해장국집", "음식점 > 한식 > 해장국", 0.002), _row("만성복해장국", "음식점 > 일식 > 복어", 0.003)])
+    j = client.get("/api/suggest", params={"start": "제주시청", "start_xy": "33.4996,126.5312", "want": "해장국"}).json()
+    assert [x["name"] for x in j["candidates"]] == ["광양해장국집", "만성복해장국", "시청삼겹살"]
