@@ -41,16 +41,16 @@ def test_hotel_is_chosen_over_the_atm_inside_it(monkeypatch):
 
 
 def test_name_with_jeju_is_retried_without_the_extra_prefix(monkeypatch):
-    """'라마다프라자 제주'는 앞에 '제주'를 또 붙여 찾아서 카카오가 아무것도 주지 않았음"""
+    """'오션스위츠 제주'처럼 이름에 '제주'가 든 곳은 앞에 '제주'를 또 붙여 찾아서 카카오가 아무것도 주지 않았음"""
     asked = []
     def docs(text):
         asked.append(text)
-        return [] if text.startswith("제주 ") else [_doc("라마다프라자 제주호텔", 33.5187, 126.5180)]
+        return [] if text.startswith("제주 ") else [_doc("오션스위츠 제주호텔", 33.5187, 126.5180)]
     monkeypatch.setattr(main, "_kakao_keyword_docs", docs)
-    hit, _ = main._kakao_keyword_lookup("라마다프라자 제주")
-    assert hit and hit["name"] == "라마다프라자 제주호텔" and asked == ["제주 라마다프라자 제주", "라마다프라자 제주"]
+    hit, _ = main._kakao_keyword_lookup("오션스위츠 제주")
+    assert hit and hit["name"] == "오션스위츠 제주호텔" and asked == ["제주 오션스위츠 제주", "오션스위츠 제주"]
     asked.clear()
-    assert main.search_place_candidates("라마다프라자 제주")[0]["name"] == "라마다프라자 제주호텔"
+    assert main.search_place_candidates("오션스위츠 제주")[0]["name"] == "오션스위츠 제주호텔"
     asked.clear()
     assert main._kakao_keyword_lookup("동문시쟝") == (None, None) and asked == ["제주 동문시쟝"]     # '제주'가 없는 말은 한 번만 찾음
 
@@ -58,6 +58,21 @@ def test_name_with_jeju_is_retried_without_the_extra_prefix(monkeypatch):
 def test_chinese_hotel_names():
     for zh, ko in (("济州梦想大厦", "제주 드림타워"), ("梦想塔", "제주 드림타워"), ("济州君悦酒店", "그랜드 하얏트 제주"), ("济州新罗舒泰酒店", "신라스테이 제주")):
         assert main._ko_place_query(zh) == ko
+
+
+def test_renamed_hotel_old_names_point_to_the_new_name():
+    """탑동 라마다프라자 제주호텔은 2024-12-31 문을 닫고 '쉐라톤 제주호텔'이 됐다.
+    옛 이름(한·영·중)으로 찾아도 새 이름으로 이어져야 한다."""
+    import main as M
+    new = "쉐라톤 제주호텔"
+    for q in ("라마다프라자 제주", "라마다 프라자 제주", "라마다프라자제주호텔", "라마다 프라자", "탑동 라마다"):
+        assert M._ko_alias(q) == new, q
+    for q in ("Ramada Plaza Jeju", "ramada plaza jeju hotel", "Ramada Plaza Jeju Ocean Front", "Sheraton Jeju"):
+        assert M.en_place_alias(q) == new, q
+    for q in ("济州华美达广场酒店", "济州喜来登酒店"):
+        assert M._ko_place_query(q) == new, q
+    assert M._dong_center("탑동 라마다") is None          # 동네 이름으로 잘못 잡히지 않음
+    assert M._ko_alias("라마다 제주시티홀") == "라마다 제주시티홀"   # 다른 라마다는 건드리지 않음
 
 
 def test_nearby_name_search_is_sorted_by_distance(client, monkeypatch):
