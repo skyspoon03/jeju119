@@ -122,3 +122,51 @@ def test_partner_shop_is_never_a_course_stop(client):
         s = open(page, encoding="utf-8").read()
         assert 'id="ad"' in s and "d.ad" in s, page
     assert "위 코스에는 들어 있지 않아요" in open("pages/trip.html", encoding="utf-8").read()
+
+
+# [2026-11-30] 숙소 찾기: AI 채팅에서 "함덕 쪽 숙소"를 물었더니 '숙소'는 0곳, '호텔'은 충전소·사우나가 나왔음
+def test_lodging_words_are_recognized_only_when_lodging_is_what_they_want():
+    for w in ("숙소", "함덕 숙소 추천", "호텔", "바다 보이는 펜션", "게스트하우스", "묵을 곳", "hotel", "Guesthouse"):
+        assert main._want_kind(w) == "숙소", w
+    for w, kind in (("숙소 근처 먹을 데", "음식점"), ("호텔 근처 카페", "카페"), ("호텔에서 가까운 바다", "바다"), ("숙소 주변 볼거리", "관광지")):
+        assert main._want_kind(w) == kind, w
+
+
+def _lodge(name, cat, lat, lng):
+    return {"name": name, "full_category": "여행 > 숙박 > " + cat, "url": "https://place.map.kakao.com/1", "address": "조천읍", "lat": lat, "lng": lng}
+
+
+def test_suggest_lodging_returns_real_lodging_mixed_by_type(client, monkeypatch):
+    c = (33.5431, 126.6697)
+    rows = [_lodge("가호텔", "호텔", c[0] + 0.0010, c[1]), _lodge("나호텔", "호텔", c[0] + 0.0012, c[1]), _lodge("다호텔", "호텔", c[0] + 0.0014, c[1]),
+            _lodge("라펜션", "펜션", c[0] + 0.0030, c[1]), _lodge("마게하", "게스트하우스", c[0] + 0.0040, c[1]),
+            _lodge("가호텔", "호텔", c[0] + 0.0010, c[1])]                  # 같은 곳이 두 번 와도 한 번만
+    monkeypatch.setattr(main, "_kakao_lodging", lambda lat, lng, r: (list(map(dict, rows)), True))
+    j = client.get("/api/suggest", params={"start": "함덕해수욕장", "want": "숙소", "start_xy": f"{c[0]},{c[1]}", "k": 4}).json()
+    assert j["success"] and j["kind"] == "숙소"
+    names = [x["name"] for x in j["candidates"]]
+    assert len(names) == 4 == len(set(names)) and {"라펜션", "마게하"} <= set(names)        # 호텔만 4곳이 되지 않음
+    assert all(x["type"] in ("호텔", "펜션", "게스트하우스") and x["url"] and x["xy"] for x in j["candidates"])
+    assert "가격" in j["note"] and "후기" in j["note"]                                      # 없는 정보는 없다고 말함
+    # 종류를 콕 집으면 그 종류만
+    j = client.get("/api/suggest", params={"start": "함덕해수욕장", "want": "펜션", "start_xy": f"{c[0]},{c[1]}"}).json()
+    assert [x["name"] for x in j["candidates"]] == ["라펜션"]
+    # 한 곳도 없으면 지어내지 않고 못 찾았다고 함
+    monkeypatch.setattr(main, "_kakao_lodging", lambda lat, lng, r: ([], True))
+    j = client.get("/api/suggest", params={"start": "함덕해수욕장", "want": "숙소", "start_xy": f"{c[0]},{c[1]}"}).json()
+    assert not j["success"] and "찾지 못했어요" in j["error"]
+
+
+def test_mcp_lodging_answer_tells_ai_not_to_invent_prices(monkeypatch):
+    import mcp_server
+    class R:
+        def json(self):
+            return {"success": True, "kind": "숙소", "want": "숙소", "start": "함덕해수욕장", "start_xy": "33.543100,126.669700", "area": None,
+                    "note": "가격·후기·빈방은 여기서 알 수 없어요.",
+                    "candidates": [{"name": "가호텔", "type": "호텔", "xy": "33.544100,126.669700", "address": "조천읍", "url": "https://place.map.kakao.com/1",
+                                    "why": "출발지에서 직선 약 110m", "how": {"text": "걸어서 약 2분"}}]}
+    monkeypatch.setattr(mcp_server, "_get", lambda *a, **k: R())
+    fn = getattr(mcp_server.suggest_places, "fn", mcp_server.suggest_places)
+    out = fn(start="함덕해수욕장", want="숙소")
+    assert "가호텔 [호텔]" in out and "카카오맵: https://place.map.kakao.com/1" in out
+    assert "지어내지" in out and "어디로 갈까요" not in out

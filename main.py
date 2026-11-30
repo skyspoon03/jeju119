@@ -4826,8 +4826,94 @@ def _dong_center(query):
     return None
 
 
+# [추가 2026-11-30] 숙소 찾기 ("함덕 쪽 숙소 추천해 줘")
+#  왜: 숙소는 종류가 따로 없어서 '기타'로 떨어졌는데, '기타'는 관광지를 찾을 때 섞여 나오는 가게를 빼려고
+#      분류가 숙박·음식점·카페인 곳을 전부 버림 → '숙소'는 한 곳도 안 나오고, '호텔'은 이름에만 호텔이 든
+#      전기차 충전소·사우나가 나왔음 (AI 채팅에서 실제로 겪음)
+#  이제: 숙소를 찾는 말이면 카카오 분류 '숙박'(AD5)만, 가까운 순으로. 가격·후기·빈방은 없다고 그대로 알림
+LODGING_WORDS = ("숙소", "숙박", "호텔", "펜션", "게스트하우스", "게하", "리조트", "콘도", "모텔", "민박", "호스텔", "풀빌라",
+                 "묵을", "잘 곳", "잘곳", "잘 데", "머물", "hotel", "hostel", "guesthouse", "guest house", "accommodation",
+                 "lodging", "resort", "motel", "place to stay", "where to stay")
+# '숙소 근처 먹을 데', '호텔에서 가까운 바다'처럼 숙소 뒤에 이런 말이 오면 숙소는 '찾는 것'이 아니라 '기준점'
+_LODGING_REF = re.compile(r"(근처|주변|부근|인근|앞|옆|에서|부터|출발|까지|가는|돌아|near|from|around)")
+LODGING_GROUPS = (("호텔", ("호텔", "hotel")), ("리조트", ("리조트", "콘도", "resort")), ("펜션", ("펜션", "풀빌라", "pension")),
+                  ("게스트하우스", ("게스트하우스", "게하", "호스텔", "guesthouse", "guest house", "hostel")),
+                  ("모텔", ("모텔", "여관", "motel")), ("민박", ("민박",)))
+
+def _wants_lodging(want):
+    w = str(want or "").lower()
+    pos = max((w.rfind(x) + len(x) for x in LODGING_WORDS if x in w), default=-1)
+    return pos >= 0 and not _LODGING_REF.search(w[pos:])
+
+def _lodging_group(p):
+    cat = (p.get("full_category") or "")
+    return next((g for g, ws in LODGING_GROUPS if any(x in cat for x in ws)), "숙소")
+
+def _kakao_lodging(lat, lng, radius_m):
+    """카카오 분류 '숙박'(AD5)을 가까운 순으로 최대 45곳. (목록, 검색이 됐는지). 결과는 저장하지 않고 이 요청에서만 씀"""
+    url, out = "https://dapi.kakao.com/v2/local/search/category.json", []
+    for page in (1, 2, 3):
+        try:
+            res = _HTTP.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"},
+                            params={"category_group_code": "AD5", "x": str(lng), "y": str(lat), "radius": int(min(20000, radius_m)),
+                                    "size": 15, "page": page, "sort": "distance"}, timeout=3)
+            if res.status_code != 200:
+                if page == 1: return [], False
+                break
+            data = res.json()
+        except Exception:
+            if page == 1: return [], False
+            break
+        for d in data.get("documents", []):
+            cat_full = d.get("category_name", "")
+            if _closed_name(d.get("place_name")) or "숙박" not in cat_full: continue
+            out.append({"name": d.get("place_name"), "full_category": cat_full, "url": _place_link(d),
+                        "address": d.get("road_address_name") or d.get("address_name"), "lat": float(d["y"]), "lng": float(d["x"])})
+        if data.get("meta", {}).get("is_end", True): break
+    return out, True
+
+def _lodging_candidates(want, c_lat, c_lng, radius_m, k, ref_name):
+    """숙소 후보와 안내 말. 종류를 콕 집으면(펜션·게스트하우스 등) 그 종류만, 아니면 종류별로 가까운 곳을 섞어서"""
+    rows, ok = _kakao_lodging(c_lat, c_lng, radius_m)
+    if not ok:
+        return [], "숙소 검색이 잠시 안 돼요. 조금 뒤 다시 해 주세요."
+    wl = str(want or "").lower()
+    asked = [g for g, ws in LODGING_GROUPS if any(x in wl for x in ws)]
+    uniq = []
+    for p in rows:
+        p["_g"], p["_d"] = _lodging_group(p), haversine_distance(c_lat, c_lng, p["lat"], p["lng"])
+        nm = re.sub(r"\s+", "", str(p.get("name") or ""))
+        if any(nm == q["_n"] or haversine_distance(p["lat"], p["lng"], q["lat"], q["lng"]) < 15 for q in uniq): continue
+        p["_n"] = nm
+        uniq.append(p)
+    uniq.sort(key=lambda p: p["_d"])
+    n = max(1, min(int(k or 4), 8))
+    only = [p for p in uniq if p["_g"] in asked] if asked else []
+    if only:
+        picked = only[:n]
+    else:           # 종류별로 가장 가까운 곳부터 한 곳씩 돌아가며 (호텔만 4곳, 펜션만 4곳이 되지 않게)
+        buckets = {}
+        for p in uniq: buckets.setdefault(p["_g"], []).append(p)
+        picked = []
+        while len(picked) < n and any(buckets.values()):
+            for g in sorted(buckets, key=lambda g: buckets[g][0]["_d"] if buckets[g] else 9e9):
+                if buckets[g] and len(picked) < n: picked.append(buckets[g].pop(0))
+        picked.sort(key=lambda p: p["_d"])
+    if not picked:
+        return [], f"{ref_name} 반경 {radius_m / 1000:.1f}km 안에서 숙소를 찾지 못했어요. 동네 이름을 바꾸거나 범위를 넓혀 보세요."
+    cands = [{"name": p["name"], "type": p["_g"], "address": p.get("address"), "lat": p["lat"], "lng": p["lng"], "url": p.get("url"),
+              "why": f"{ref_name}에서 직선 약 {int(round(p['_d'], -1)):,}m"} for p in picked]
+    note = ("카카오맵에 '숙박'으로 등록된 곳을 " + ("가까운 순서로" if only else "종류별로 가까운 곳부터 섞어서") + f" 골랐어요 (찾은 숙소 {len(uniq)}곳 중 {len(cands)}곳). "
+            "가격·후기·빈방은 여기서 알 수 없어요. 예약 사이트에서 확인해 주세요. "
+            "숙소를 정하면 그 숙소에서 해변·식당까지 밝은 길, 밤 산책 코스, 근처 음식점 거리를 찾아 드릴 수 있어요.")
+    if asked and not only:
+        note = f"이 근처에는 '{asked[0]}'(으)로 등록된 곳이 없어서 다른 종류의 숙소를 보여 드려요. " + note
+    return cands, note
+
+
 def _want_kind(want):
     w = str(want or "")
+    if _wants_lodging(w): return "숙소"
     for k, words in WANT_WORDS.items():
         if any(x in w for x in words):
             if k == "음식점" and "산책" in w and not any(x in w for x in words if x not in MEAL_TIME_WORDS):
@@ -5103,7 +5189,7 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
             _ws = zh_simplified(str(want).strip())
             _zh = {**SEARCH_KIND_KO, "海边": "바다", "大海": "바다", "海滩": "바다", "海": "바다",
                    "夜景": "야경", "夜市": "야시장", "散步": "밤 산책", "轮椅": "무장애", "无障碍": "무장애",
-                   "景点": "관광지", "公园": "공원"}
+                   "景点": "관광지", "公园": "공원", "民宿": "숙소", "宾馆": "숙소", "旅馆": "숙소", "旅店": "숙소"}
             for _k in sorted(_zh, key=len, reverse=True):
                 if _k in _ws:
                     want = _zh[_k]
@@ -5114,6 +5200,9 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
 
         if kind in ("밤산책", "무장애"):
             cands, note = _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=str(want))
+        elif kind == "숙소":       # [2026-11-30] 숙소 찾기 (가격·후기 없이 위치·종류만)
+            cands, note = _lodging_candidates(want, c_lat, c_lng, int(radius_m or (2000 if area_q else 1500)), k,
+                                              (c_info["name"] if area_q else "출발지"))
         elif kind in ("음식점", "카페"):
             R = radius_m or (1200 if not area_q else 2000)     # 숙소·출발지 주변이면 걸어갈 만한 1.2km
             streets, total = _food_streets(c_lat, c_lng, R, code=("FD6" if kind == "음식점" else "CE7"))

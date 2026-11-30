@@ -596,8 +596,15 @@ def suggest_places(start: Annotated[str, Field(description="Start (hotel, school
             if c.get("why"): line += f"\n   {c['why']}"
             if c.get("examples"): line += f"\n   예: {', '.join(c['examples'])}"
             if c.get("address"): line += f"\n   주소: {c['address']}"
+            if c.get("url"): line += f"\n   카카오맵: {c['url']}"
             if c.get("detour_m") is not None: line += f"\n   들렀다 가면 약 {c['detour_m']:,}m 더 걸어요"
             lines.append(line)
+        if res.get("kind") == "숙소":      # [2026-11-30] 숙소는 '어디로 갈까요'가 아니라 '어디에 묵을까요'
+            return (head + "\n".join(lines) + (f"\n\nℹ️ {res['note']}" if res.get("note") else "") +
+                    "\n\n💬 답하는 법: 후보를 종류(호텔·펜션·게스트하우스 등)와 함께 한 줄씩 보여 주고, 카카오맵 링크를 붙이세요. "
+                    "가격·후기·빈방은 이 도구로 알 수 없다고 솔직하게 말하고 지어내지 마세요. "
+                    "사용자가 숙소를 고르면 그 숙소를 출발지(start=숙소 이름, start_xy=그 후보의 xy)로 해서 "
+                    "suggest_places(want='음식점'·'바다'·'밤 산책')나 calculate_context_route(해변·식당까지 가는 길, 밤 산책)를 제안하세요.")
         out = head + "\n".join(lines) + (f"\n\nℹ️ {res['note']}" if res.get("note") else "") + SUGGEST_REPLY_GUIDE
         if res.get("kind") in ("음식점", "카페"):
             out += ("\n   음식점·카페는 가게 하나가 아니라 가게가 몰려 있는 거리예요 (별점은 쓰지 않는다고 솔직하게 말하기). "
