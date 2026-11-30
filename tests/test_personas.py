@@ -170,3 +170,81 @@ def test_mcp_lodging_answer_tells_ai_not_to_invent_prices(monkeypatch):
     out = fn(start="함덕해수욕장", want="숙소")
     assert "가호텔 [호텔]" in out and "카카오맵: https://place.map.kakao.com/1" in out
     assert "지어내지" in out and "어디로 갈까요" not in out
+
+
+# [2026-11-30] '기타'로 떨어지는 말: 실제 사이트에서 약국·병원·술집·해장국 0곳, '회'는 ○○협회, '시장'은 휴대폰 가게가 나왔음
+def _row(name, cat, d=0.0):
+    return {"name": name, "full_category": cat, "category": cat.split(">")[-1].strip(), "address": "제주시", "url": "https://place.map.kakao.com/2",
+            "lat": 33.4996 + d, "lng": 126.5312}
+
+
+def test_want_words_that_used_to_be_misread():
+    for w, kind in (("저녁 노을 볼 곳", "바다"), ("일몰 명소", "바다"), ("일출", "바다"), ("노을 보이는 카페", "카페"), ("일출 보고 아침 먹을 곳", "음식점"),
+                    ("물고기 구경", "관광지"), ("키즈카페", "기타"), ("고기 먹을 곳", "음식점"), ("아침 산책", "기타")):
+        assert main._want_kind(w) == kind, w
+    for w, dish in (("해장국", "해장국"), ("흑돼지 맛집", "흑돼지"), ("회", "회"), ("고기국수", "고기국수"), ("국밥집", "국밥"), ("횟집", "횟집"),
+                    ("맛집", None), ("밥 먹을 곳", None), ("치킨", None), ("물고기 구경", None), ("약국", None)):
+        assert main._dish_word(w) == dish, w
+    assert main._other_word("근처 약국 추천해줘") == "약국" and main._other_word("술 한잔") == "술집"
+
+
+def test_pick_other_keeps_what_was_asked_and_drops_name_only_matches():
+    pick = lambda want, rows: ([p["name"] for p in main._pick_other(want, rows)[0]], main._pick_other(want, rows)[1])
+    # 찾는 종류가 '잡음' 목록에 있어도 버리지 않음
+    assert pick("약국", [_row("온누리약국", "의료,건강 > 약국"), _row("약국앞분식", "음식점 > 분식")]) == (["온누리약국"], "cat")
+    assert pick("편의점", [_row("CU 시청점", "가정,생활 > 편의점 > CU"), _row("대광편의점", "가정,생활 > 슈퍼마켓")]) == (["CU 시청점"], "cat")
+    # 이름에만 그 글자가 든 곳은 뺌
+    assert pick("시장", [_row("LG유플러스 도남시장점", "가정,생활 > 통신판매"), _row("도남시장", "가정,생활 > 시장"), _row("보성시장 번영회", "사회,공공기관 > 단체,협회")]) == (["도남시장"], "cat")
+    assert pick("회", [_row("대한간호조무사협회", "사회,공공기관 > 단체,협회"), _row("대일횟집", "음식점 > 일식 > 회")]) == (["대일횟집"], "cat")
+    assert pick("은행", [_row("NH농협은행", "금융,보험 > 금융서비스 > 은행 > NH농협은행"), _row("롯데ATM", "금융,보험 > 금융서비스 > 은행 > ATM")])[0] == ["NH농협은행"]
+    # 음식이면 분류는 달라도 이름에 그 말이 든 음식점은 함께
+    assert pick("해장국", [_row("대춘해장국", "음식점 > 한식 > 해장국"), _row("만성복해장국", "음식점 > 일식 > 복어"), _row("해장국사무소", "서비스,산업 > 사무실")])[0] == ["대춘해장국", "만성복해장국"]
+    # 분류에 그 말이 없어도 한 분류가 대부분이면 그 분류를 찾는 것으로 봄
+    rows = [_row(f"흑돼지{i}", "음식점 > 한식 > 육류,고기") for i in range(4)] + [_row("흑돼지정육", "가정,생활 > 식품판매 > 정육점")]
+    assert pick("흑돼지구이집", rows)[1] == "majority" and len(pick("흑돼지구이집", rows)[0]) == 4
+    # 어느 쪽도 아니면 예전처럼 잡음을 빼고, '이름에만 있음'으로 표시
+    assert pick("일출상회", [_row("일출당구장", "스포츠,레저 > 당구장"), _row("일출식당", "음식점 > 한식")]) == (["일출당구장"], "name")
+
+
+def test_suggest_other_and_dish_use_the_new_picking(client, monkeypatch):
+    calls = []
+    def wide(word, lat, lng, radius_m=0, code=None):
+        calls.append((word, code))
+        if code == "FD6":
+            return [_row("대춘해장국", "음식점 > 한식 > 해장국", 0.001), _row("광양해장국", "음식점 > 한식 > 해장국", 0.003)]
+        if word == "약국":
+            return [_row("온누리약국", "의료,건강 > 약국", 0.001), _row("시청약국", "의료,건강 > 약국", 0.002)]
+        if word == "실내":
+            return [_row("실내골프연습장", "스포츠,레저 > 골프 > 골프연습장", 0.002)]
+        return []
+    monkeypatch.setattr(main, "_kakao_keyword_wide", wide)
+    q = {"start": "제주시청", "start_xy": "33.4996,126.5312"}
+    j = client.get("/api/suggest", params={**q, "want": "약국"}).json()
+    assert j["success"] and [c["name"] for c in j["candidates"]] == ["온누리약국", "시청약국"] and "별점" in j["note"]      # 0곳이었음
+    j = client.get("/api/suggest", params={**q, "want": "해장국 맛집"}).json()
+    assert j["kind"] == "음식종류" and ("해장국", "FD6") in calls and [c["name"] for c in j["candidates"]] == ["대춘해장국", "광양해장국"]
+    assert "별점이나 후기로 고른 것이 아니에요" in j["note"] and all(c.get("url") for c in j["candidates"])
+    j = client.get("/api/suggest", params={**q, "want": "실내"}).json()
+    assert j["success"] and "이름에 그 말이 들어간 곳" in j["note"]                    # 확실하지 않으면 그렇다고 말함
+    j = client.get("/api/suggest", params={**q, "want": "조용한 곳"}).json()
+    assert not j["success"] and "장소 종류로 말해 주세요" in j["error"]
+
+
+def test_stop_by_kind_also_handles_kinds_and_chains_not_in_the_list(monkeypatch):
+    """'꽃집', '다이소'처럼 목록에 없는 종류·체인점도 가는 길에서 찾고, 가게 이름('우진해장국')은 예전처럼 이름 찾기로 넘김"""
+    S, E = (33.4996, 126.5312), (33.5100, 126.5312)
+    seen = []
+    def worker(lat, lng, r, rule):
+        seen.append(rule)
+        req = rule.get("require") or []
+        pool = [{"name": "다이소 제주시청점", "cat": "가정,생활 > 생활용품점 > 다이소", "lat": 33.5040, "lng": 126.5313},
+                {"name": "미미꽃집", "cat": "가정,생활 > 꽃집,꽃배달", "lat": 33.5060, "lng": 126.5314},
+                {"name": "우진해장국", "cat": "음식점 > 한식 > 해장국", "lat": 33.5050, "lng": 126.5312}]
+        return ([dict(p, category=p["cat"].split(">")[-1].strip()) for p in pool if any(w in p["cat"] for w in req)], False, True)
+    monkeypatch.setattr(main, "fetch_kakao_poi_worker", worker)
+    assert main._stop_by_kind("다이소", S, E)["name"] == "다이소 제주시청점"
+    assert main._stop_by_kind("꽃집", S, E)["name"] == "미미꽃집"
+    assert seen[-1]["require_in_category"] and seen[-1]["require"] == ["꽃집"]
+    assert main._stop_by_kind("우진해장국", S, E) is None          # 분류에 없는 가게 이름 → 이름 찾기로
+    assert main._stop_by_kind("식당", S, E) is None                # 어디인지 알 수 없는 말은 그대로 이름을 묻게 둠
+    assert main._stop_by_kind("서광로3길 26-2", S, E) is None      # 주소

@@ -1828,9 +1828,14 @@ def place_search(request: Request, q: str = Query(""), near: str = Query(None), 
         source = "local"
     else:
         rule = {"type": "category", "code": code} if kind == "category" else {"type": "keyword", "query": code}
+        if kind == "keyword" and _dish_word(what):      # [2026-11-30] '시청 주변 회' → 음식점 안에서만 ('○○협회'가 나오지 않게)
+            rule["group"] = "FD6"
         items, _, ok = fetch_kakao_poi_worker(center["lat"], center["lng"], R, rule)
         if not ok:
             return {"success": False, "error": "장소 검색이 잠시 안 돼요. 조금 뒤 다시 해 주세요."}
+        if kind == "keyword":       # [2026-11-30] 분류가 맞는 곳이 있으면 그것만 ('시장'을 찾는데 '도남시장점'이라는 휴대폰 가게가 섞이던 것)
+            _sel, _mode = _pick_other(what, items)
+            if _mode == "cat" and _sel: items = _sel
     seen, out = set(), []
     for p in items:
         k2 = (p.get("name"), round(p["lat"], 4), round(p["lng"], 4))
@@ -2477,14 +2482,15 @@ def _closed_name(name):
     return bool(re.search(r"휴업|폐업|폐점|영업\s*종료", str(name or "")))
 
 
-def _kakao_keyword_wide(word, lat, lng, radius_m=PROBE_RADIUS_M):
+def _kakao_keyword_wide(word, lat, lng, radius_m=PROBE_RADIUS_M, code=None):
+    """code 를 주면 카카오 분류 묶음 안에서만 찾음 (예: 'FD6' = 음식점만. '회'를 찾는데 '○○협회'가 나오지 않게)"""
     url = "https://dapi.kakao.com/v2/local/search/keyword.json"
     out = []
     for page in (1, 2, 3):
         try:
             res = _HTTP.get(url, headers={"Authorization": f"KakaoAK {KAKAO_API_KEY}"},
                                params={"query": word, "x": str(lng), "y": str(lat), "radius": radius_m, "size": 15,
-                                       "page": page, "sort": "distance"}, timeout=3)
+                                       "page": page, "sort": "distance", **({"category_group_code": code} if code else {})}, timeout=3)
             if res.status_code != 200: break
             data = res.json()
         except Exception:
@@ -2571,7 +2577,7 @@ def fetch_kakao_poi_worker(lat, lng, radius_m, rule):
         return _tmap_poi_worker(lat, lng, radius_m, rule)
 
     # [수정 2026-10-16] 같은 카테고리라도 이름표(label)·조건이 다르면 따로 저장 (편의점 길 + 안전 점수가 섞여 편의점이 파출소로 세지던 문제)
-    rule_id = (rule.get("type"), rule.get("code") or rule.get("query"), rule.get("label"), tuple(rule.get("require") or ()))
+    rule_id = (rule.get("type"), rule.get("code") or rule.get("query"), rule.get("label"), tuple(rule.get("require") or ()), rule.get("group"))
     cache_key = (round(lat, 4), round(lng, 4), rule_id, radius_m)
     _hit = _kcache().get(cache_key)
     if _hit is not None: return _hit
@@ -2584,6 +2590,7 @@ def fetch_kakao_poi_worker(lat, lng, radius_m, rule):
         url = "https://dapi.kakao.com/v2/local/search/keyword.json"
         target_keyword = rule.get("query", "")
         params = {"query": target_keyword, "x": str(lng), "y": str(lat), "radius": radius_m, "size": 15}
+        if rule.get("group"): params["category_group_code"] = rule["group"]      # [2026-11-30] 예: 음식점 안에서만 찾기
     require_words = rule.get("require") or []
     fixed_label = rule.get("label")
     try:
@@ -4037,14 +4044,27 @@ STOP_KIND_WORDS = {"편의점": "CS2", "약국": "PM9", "카페": "CE7", "커피
                    "주유소": "OL7", "便利店": "CS2", "药店": "PM9", "咖啡店": "CE7", "convenience store": "CS2", "pharmacy": "PM9", "cafe": "CE7"}
 
 
+STOP_KIND_ALIASES = {"빵집": ("제과", "베이커리"), "atm": ("ATM",), "현금인출기": ("ATM",), "술집": ("술집", "주점", "호프"), "서점": ("서점", "도서"),
+                     "책방": ("서점", "도서"), "빨래방": ("빨래방", "세탁"), "세탁소": ("세탁",), "옷가게": ("의류",), "슈퍼": ("슈퍼마켓",),
+                     "pc방": ("PC방",), "피시방": ("PC방",), "목욕탕": ("목욕탕", "사우나")}
+
 def _stop_by_kind(word, S, E):
     """[2026-11-26] '편의점 들렀다 가고 싶어' → 가는 길에서 가장 덜 돌아가는 편의점 한 곳.
     예전엔 '편의점'을 가게 이름으로 검색해서 5km 떨어진 '목화휴게소편의점'이 잡히고 '너무 멀어요'라고 나왔음"""
     key = re.sub(r"\s+", " ", str(word or "").strip().lower())
     code = STOP_KIND_WORDS.get(key) or STOP_KIND_WORDS.get(key.replace(" ", ""))
     ds = None if code else local_dataset_for(key)
-    if not code and not (ds and ds in LOCAL_POI): return None
-    rule = {"type": "category", "code": code} if code else {"type": "local", "dataset": ds}
+    if code:
+        rule = {"type": "category", "code": code}
+    elif ds and ds in LOCAL_POI:
+        rule = {"type": "local", "dataset": ds}
+    else:
+        # [2026-11-30] 목록에 없는 종류·체인점 이름('꽃집', '빵집', 'ATM', '다이소', '스타벅스')도 가는 길에서 찾음.
+        #  예전엔 제주 전체에서 이름으로 찾아서, 길과 상관없는 먼 지점이 잡히거나 '너무 멀어요'가 나왔음.
+        #  카카오 분류에 그 말이 든 곳만 받으므로('우진해장국' 같은 가게 이름은 분류에 없음) 가게 이름은 예전처럼 이름으로 찾음
+        raw = str(word or "").strip()
+        if _too_vague(raw) or not (2 <= len(raw) <= 12) or ADDRESS_PATTERN.search(raw): return None
+        rule = {"type": "keyword", "query": raw, "require": list(STOP_KIND_ALIASES.get(key, (raw,))), "require_in_category": True}
     span = haversine_distance(S[0], S[1], E[0], E[1])
     r = int(max(400, min(1200, span / 2 + 300)))
     pts = [S] if span < 60 else [S, ((S[0] + E[0]) / 2, (S[1] + E[1]) / 2), E]
@@ -4911,9 +4931,94 @@ def _lodging_candidates(want, c_lat, c_lng, radius_m, k, ref_name):
     return cands, note
 
 
+# [추가 2026-11-30] '기타'로 떨어지는 말들(편의점·약국·술집·해장국·시장 …)을 제대로 고르기
+#  실제 사이트에 65가지 말을 넣어 보니: 약국·병원·술집·해장국은 0곳, 편의점은 슈퍼만, 흑돼지는 정육점만,
+#  '회'는 ○○협회, '시장'은 '도남시장점'이라는 휴대폰 가게가 나왔음. 까닭은 두 가지:
+#   ① 찾는 종류 자체를 잡음으로 보고 버림(숙소와 같은 문제)  ② 분류는 다른데 이름에 그 글자만 든 곳을 그대로 보여 줌
+#  이제: 카카오 분류에 그 말이 든 곳이 있으면 그것만 → 없으면, 한 분류가 절반을 넘을 때 그 분류를 찾는 것으로 봄
+#        → 그것도 아니면 예전처럼 잡음을 빼고, '이름에만 든 곳'이라고 알림
+OTHER_NOISE = ("음식점", "카페", "편의점", "주차장", "부동산", "숙박", "학원", "병원", "약국")
+OTHER_ALIASES = {"마트": ("마트", "슈퍼마켓"), "슈퍼": ("슈퍼마켓", "마트"), "서점": ("서점", "도서"), "책방": ("서점", "도서"),
+                 "렌터카": ("렌터카", "렌트카"), "렌트카": ("렌터카", "렌트카"), "목욕탕": ("목욕탕", "사우나"), "빨래방": ("빨래방", "세탁"),
+                 "옷가게": ("의류",), "꽃집": ("꽃집",), "피시방": ("PC방",), "pc방": ("PC방",), "술집": ("술집", "주점", "호프")}
+OTHER_DROP = {"은행": ("ATM",), "충전소": ()}      # 은행을 찾는데 ATM 이 줄줄이 나오지 않게
+_OTHER_FILLER = re.compile(r"(근처|주변|부근|추천|해\s?줘|알려\s?줘|찾아\s?줘|갈\s?만한|갈만한|괜찮은|좋은|유명한|가까운|있는|어디|있어\??)")
+
+def _other_word(want):
+    w = re.sub(r"\s+", " ", _OTHER_FILLER.sub(" ", str(want or ""))).strip()
+    w = re.sub(r"\s*(곳|데|집)$", "", w).strip() if len(w) > 3 else w
+    if re.search(r"(^|\s)술(\s|$)|술\s?한\s?잔|술\s?마실|술\s?먹", str(want or "")): return "술집"
+    return w
+
+def _cat_segments(p):
+    return [x.strip() for x in re.split(r"[>›,]", str(p.get("full_category") or p.get("kind") or p.get("category") or "")) if x.strip()]
+
+def _pick_other(want, rows):
+    """찾는 말에 맞는 곳만 고름. (고른 목록, 방식) — 방식: 'cat' 분류가 맞음 / 'majority' 한 분류가 대부분 / 'name' 이름에만 있음"""
+    w = _other_word(want)
+    if not w or not rows: return [], "name"
+    al = OTHER_ALIASES.get(w.lower(), (w,))
+    drop = OTHER_DROP.get(w, ())
+    def hit(p):
+        segs = _cat_segments(p)
+        if any(d in s for d in drop for s in segs): return False
+        return any(s == a or (len(a) >= 2 and a.lower() in s.lower()) for a in al for s in segs)
+    cm = [p for p in rows if hit(p)]
+    if cm:
+        food = sum(1 for p in cm if _cat_segments(p)[:1] == ["음식점"]) * 2 >= len(cm)
+        if food:      # 음식이면 '만성복해장국(분류: 복어)'처럼 이름에 그 말이 든 음식점도 함께
+            cm = [p for p in rows if hit(p) or (_cat_segments(p)[:1] == ["음식점"] and w in str(p.get("name") or ""))]
+        return cm, "cat"
+    def noise(p):
+        cat = str(p.get("full_category") or p.get("kind") or "")
+        return next((n for n in OTHER_NOISE if n in cat), None)
+    cnt = Counter(n for n in map(noise, rows) if n)
+    if cnt:
+        top, n = cnt.most_common(1)[0]
+        if n >= 3 and n * 2 >= len(rows):
+            return [p for p in rows if noise(p) == top], "majority"
+    return [p for p in rows if not noise(p)], "name"
+
+
+# [추가 2026-11-30] 음식 종류를 콕 집은 말(해장국·흑돼지·회 …) → 그 음식을 파는 가게를 가까운 순으로 (별점은 쓰지 않음)
+_DISH_FILLER = ("맛집", "음식점", "식당", "먹을 곳", "먹을 데", "먹을곳", "먹을데", "먹자골목", "추천", "근처", "주변", "유명한", "좋은",
+                "괜찮은", "갈 만한", "갈만한", "가까운", "저녁", "점심", "아침", "식사", "먹을", "먹고", "먹자", "싶어", "싶은", "파는", "하는")
+
+def _dish_word(want):
+    w = str(want or "").replace("고깃집", "고기집")
+    for g in sorted(_DISH_FILLER, key=len, reverse=True): w = w.replace(g, " ")
+    w = re.sub(r"\s*(곳|데)$", "", re.sub(r"\s+", " ", w).strip()).strip()
+    if w.endswith("집") and len(w) > 2 and _food_group_of(w[:-1]) and w not in ("횟집", "회집", "고깃집"): w = w[:-1]
+    if not w or len(w) > 8 or "물고기" in w: return None
+    return w if (w == "회" or _food_group_of(w.replace(" ", ""))) else None
+
+def _dish_shops(dish, c_lat, c_lng, radius_m, k, ref_name):
+    rows = _kakao_keyword_wide(dish, c_lat, c_lng, radius_m=int(min(20000, radius_m)), code="FD6")
+    rows = [p for p in rows if "음식점" in str(p.get("full_category") or "") and "카페" not in str(p.get("full_category") or "")]
+    rows.sort(key=lambda p: haversine_distance(c_lat, c_lng, p["lat"], p["lng"]))
+    picked = []
+    for p in rows:
+        if any(haversine_distance(p["lat"], p["lng"], q["lat"], q["lng"]) < 60 for q in picked): continue
+        picked.append(p)
+        if len(picked) >= max(1, min(int(k or 4), 8)): break
+    if not picked: return [], None
+    cands = [{"name": p["name"], "type": p.get("category") or "음식점", "address": p.get("address"), "lat": p["lat"], "lng": p["lng"], "url": p.get("url"),
+              "why": f"{ref_name}에서 직선 약 {int(round(haversine_distance(c_lat, c_lng, p['lat'], p['lng']), -1)):,}m"} for p in picked]
+    return cands, (f"'{dish}'(으)로 찾은 음식점 {len(rows)}곳 가운데 가까운 순서로 골랐어요. 별점이나 후기로 고른 것이 아니에요. "
+                   "맛·평·영업시간은 카카오맵 링크에서 직접 확인해 주세요.")
+
+
+SUN_WORDS = ("노을", "일몰", "석양", "해넘이", "일출", "해돋이", "해 지는", "해지는", "해 뜨는", "해뜨는")
+
 def _want_kind(want):
     w = str(want or "")
     if _wants_lodging(w): return "숙소"
+    if "키즈" in w: return "기타"                  # '키즈카페'는 커피 마시는 카페가 아니라 놀이 시설
+    # 노을·일출: 자료가 따로 없어서 가까운 바닷가로 (먹을 곳·카페를 함께 말했으면 그쪽이 먼저)
+    if any(x in w for x in SUN_WORDS) and not any(x in w for x in WANT_WORDS["카페"]) \
+            and not any(x in w for x in WANT_WORDS["음식점"] if x not in MEAL_TIME_WORDS):
+        return "바다"
+    w = w.replace("물고기", "")                    # '물고기 구경'의 '고기' 때문에 음식점으로 가던 것
     for k, words in WANT_WORDS.items():
         if any(x in w for x in words):
             if k == "음식점" and "산책" in w and not any(x in w for x in words if x not in MEAL_TIME_WORDS):
@@ -5198,11 +5303,17 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
         c_lat, c_lng = c_info["lat"], c_info["lng"]
         cands, note = [], None
 
+        _dish = _dish_word(want) if (kind in ("음식점", "기타") and not end_xy) else None
+        _dish_out = _dish_shops(_dish, c_lat, c_lng, radius_m or (3000 if not area_q else 4000), k,
+                                (c_info["name"] if area_q else "출발지")) if _dish else ([], None)
         if kind in ("밤산책", "무장애"):
             cands, note = _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=str(want))
         elif kind == "숙소":       # [2026-11-30] 숙소 찾기 (가격·후기 없이 위치·종류만)
             cands, note = _lodging_candidates(want, c_lat, c_lng, int(radius_m or (2000 if area_q else 1500)), k,
                                               (c_info["name"] if area_q else "출발지"))
+        elif _dish and _dish_out[0]:      # [2026-11-30] 해장국·흑돼지·회처럼 음식 종류를 콕 집었을 때
+            cands, note = _dish_out
+            kind = "음식종류"
         elif kind in ("음식점", "카페"):
             R = radius_m or (1200 if not area_q else 2000)     # 숙소·출발지 주변이면 걸어갈 만한 1.2km
             streets, total = _food_streets(c_lat, c_lng, R, code=("FD6" if kind == "음식점" else "CE7"))
@@ -5230,8 +5341,17 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
             if exy2:
                 c_lat, c_lng = (s_info["lat"] + exy2[0]) / 2, (s_info["lng"] + exy2[1]) / 2
                 rad = int(haversine_distance(s_info["lat"], s_info["lng"], exy2[0], exy2[1]) / 2 + 600)
+            if kind == "기타" and not exact:      # '근처 약국 추천해줘' → '약국'. 여러 낱말로 된 말('사진 찍기 좋은 곳')은 그대로 찾음
+                _ow = _other_word(want)
+                words = (_ow if (_ow and " " not in _ow) else str(want),)
             res = _parallel([(lambda w=w: _kakao_keyword_wide(w, c_lat, c_lng, radius_m=min(20000, rad))) for w in words])
             seen = []
+            # [2026-11-30] '기타': 찾는 종류를 잡음으로 버리지 않게, 맞는 곳을 먼저 고름 (_pick_other)
+            _allow, _mode = None, None
+            if kind == "기타" and not exact:
+                _sel, _mode = _pick_other(want, [p for lst in res for p in lst])
+                _allow = {id(p) for p in _sel}
+            _gap = 80 if _mode in ("cat", "majority") else 300      # 가게를 찾을 땐 가까이 붙은 다른 가게도 보여 줌
             def _detour(p):
                 return (haversine_distance(s_info["lat"], s_info["lng"], p["lat"], p["lng"]) +
                         haversine_distance(p["lat"], p["lng"], exy2[0], exy2[1]) -
@@ -5249,19 +5369,27 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
                                                               "항만", "터미널", "선착장", "여객", "물류", "공사",
                                                               "상황실", "샤워", "화장실", "탈의", "안내소", "센터")): continue
                 if exact and exact not in cat and not (exact in (p.get("name") or "") and "관광,명소" in cat): continue
-                if kind != "바다" and any(w in cat for w in ("음식점", "카페", "편의점", "주차장", "부동산", "숙박", "학원", "병원", "약국")): continue
+                if _allow is not None:
+                    if id(p) not in _allow: continue
+                elif kind != "바다" and any(w in cat for w in OTHER_NOISE): continue
                 # [추가 2026-11-19] 관광지: '노무법인오름(노무사)'·'오름유통(정육점)'처럼 이름만 걸린 가게,
                 #   동네 하천·샘터·광장·어린이공원은 관광지가 아님 → 카카오 분류가 '관광,명소'·'문화,예술'인 것만 받음
                 if kind == "관광지" and not exact:
                     if not any(w in cat for w in ("관광,명소", "문화,예술")): continue
                     if any(w in cat for w in ("광장", "하천", "샘터", "약수터", "근린공원", "어린이공원")): continue
                 if exy2 and _detour(p) > 900: continue
-                if any(haversine_distance(p["lat"], p["lng"], q["lat"], q["lng"]) < 300 for q in seen): continue
+                if any(haversine_distance(p["lat"], p["lng"], q["lat"], q["lng"]) < _gap for q in seen): continue
                 seen.append(p)
                 if len(seen) >= max(1, min(int(k or 4), 8)): break
             for p in seen:
                 cands.append({"name": p["name"], "type": p.get("category"), "address": p.get("address"),
-                              "lat": p["lat"], "lng": p["lng"], **({"detour_m": int(_detour(p) * 1.3)} if exy2 else {})})
+                              "lat": p["lat"], "lng": p["lng"], **({"detour_m": int(_detour(p) * 1.3)} if exy2 else {}),
+                              **({"url": p["url"]} if (_mode in ("cat", "majority") and p.get("url")) else {})})
+            if _mode == "name" and cands:
+                note = (f"분류가 '{_other_word(want)}'인 곳은 찾지 못해서, 이름에 그 말이 들어간 곳을 보여 드려요. "
+                        "찾는 곳이 맞는지 확인해 주세요.")
+            elif _mode in ("cat", "majority") and cands:
+                note = "가까운 순서로 골랐어요. 별점이나 후기로 고른 것이 아니에요."
             # [추가 2026-11-19] 바다: 출발지 근처 해안 명소(탑동·용두암·용연 등)를 함께.
             #   카카오 '해수욕장/해변' 검색만으로는 분류가 '관광명소'인 탑동·용두암을 걸러내서
             #   시내 바로 앞 바다를 빼놓고 섬 반대편 해수욕장만 나왔음.
@@ -5299,7 +5427,11 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
             if exy2 and cands:      # 가는 길 순서대로 (출발지에서 가까운 것부터)
                 cands.sort(key=lambda c: haversine_distance(s_info["lat"], s_info["lng"], c["lat"], c["lng"]))
             if not cands:
-                note = f"근처에서 '{want}'에 맞는 곳을 찾지 못했어요."
+                note = (f"근처에서 '{want}'에 맞는 곳을 찾지 못했어요. "
+                        "'공원', '박물관', '바다', '시장', '약국'처럼 장소 종류로 말해 주세요.")
+            if cands and kind == "바다" and any(x in str(want) for x in SUN_WORDS):
+                note = ("노을·일출 명소 자료는 따로 없어서 가까운 바닷가를 보여 드려요. "
+                        "해가 뜨고 지는 방향과 시각은 직접 확인해 주세요." + (" " + note if note else ""))
         for c in cands:
             c["xy"] = f"{c['lat']:.6f},{c['lng']:.6f}"
             c["how"] = _how_to_get(s_info["lat"], s_info["lng"], c["lat"], c["lng"])
