@@ -56,7 +56,9 @@
   .near ul { list-style: none; margin-top: 4px; }
   .near li { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; }
   .near li a, .near li span.nm { color: var(--sea-deep); overflow-wrap: anywhere; min-width: 0; }
-  .near li small { flex: none; margin-left: auto; color: var(--sub); font-size: 12.5px; white-space: nowrap; }
+  .near li > a, .near li > span.nm { flex: 1 1 38%; }
+  .near li small { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--sub); font-size: 12.5px; text-align: right; }      /* 영어처럼 글이 길면 줄을 바꿈 (화면 밖으로 밀려 나가던 것) */
+  .near li small a { color: var(--sea-deep); white-space: nowrap; }
   .near p.sub { margin-top: 4px; }
   .pin.dot { width: 13px; height: 13px; background: var(--lamp); box-shadow: 0 1px 3px rgba(0,0,0,.35); }
   .pin.dot.cafe { background: var(--store); }
@@ -179,7 +181,7 @@
     <div class="field">
       <label class="check"><input type="checkbox" id="prefer" checked> 优先推荐外国游客常去的地方</label>
       <label class="check"><input type="checkbox" id="quiet"> 尽量避开游客多的地方</label>
-      <label class="check"><input type="checkbox" id="kfood"> 餐厅只看韩餐（韩国菜）</label>
+      <label class="check"><input type="checkbox" id="kfood" checked> 餐厅只看韩餐（韩国菜）</label>
     </div>
     <button class="go" id="go" type="submit">生成路线</button>
     <p class="hint">不需要注册。您的位置只用于这一次计算，不会保存。 <a href="/trip">한국어</a> · <a href="/en">English</a></p>
@@ -233,15 +235,17 @@
     nearNone: '附近没有找到。', kfoodNone: '附近的餐厅里没有找到韩餐。',
     nearHow: '按距离近的顺序显示，不是按评分推荐，也不含广告。',
     dist: m => `约 ${km(m)}`,
+    walk: '走亮的路',
     skip: (name, why) => `${name}（${why}）`,
     why: { not_found: '没有找到', out_of_jeju: '不在济州', island: '需要坐船', at_start: '就是出发地', same: '和另一个地方是同一处', too_many: '最多 5 个' },
     noteSkipped: '以下地方没有放进路线：',
     noteReorder: '已按最省路的顺序重新排列。想按填写的顺序走，请勾选“按我填写的顺序走”。',
     noteMy: '只按您填写的地方安排路线，没有另外添加景点。',
+    noteFar: '这条路线全程比较长，一天走完可能很赶。建议把近的地方分在同一天。',
     noteKfoodFallback: '附近没有找到韩餐聚集的街，所以不分种类推荐了餐厅聚集的地方。',
-    koreanStreet: '这里只统计了韩餐（Kakao 分类为“韩食”的餐厅）。',
+    koreanStreet: '这里只统计了韩餐（Kakao 分类为“韩食”或“粉食”的餐厅）。可在上面取消“只看韩餐”。',
     errMy: '无法按您填写的地方安排路线。请换一个名称，或输入韩文名称、地址。',
-    fineNear: '“附近的餐厅 / 咖啡店”是该地点 500 米内（不到 3 家时扩大到 1 公里）的店铺，按距离近的顺序显示（Kakao 地点搜索），不是按评分推荐。“韩餐”指 Kakao 分类为“韩食”的餐厅。',
+    fineNear: '“附近的餐厅 / 咖啡店”是该地点 500 米内（不到 3 家时扩大到 1 公里）的店铺，按距离近的顺序显示（Kakao 地点搜索），不是按评分推荐。“韩餐”指 Kakao 分类为“韩食”或“粉食”（紫菜包饭、炒年糕等小吃）的餐厅。点“走亮的路”可以查看从该地点到店铺的步行路线。',
   };
   KIND.my = T.myKind; ERR.my_not_found = T.errMy;
   const skippedText = (d, safe) => (d.my_skipped || []).map(x => T.skip(safe ? esc(x.name) : x.name, T.why[x.why] || T.why.not_found)).join(T.sep);
@@ -251,6 +255,7 @@
       n += `<p class="note">${T.noteMy}</p>`;
       if (d.my_skipped && d.my_skipped.length) n += `<p class="note">${T.noteSkipped}<span class="ko">${skippedText(d, true)}</span></p>`;
       if (d.reordered) n += `<p class="note">${T.noteReorder}</p>`;
+      if (d.far) n += `<p class="note">${T.noteFar}</p>`;
     }
     if (d.kfood_fallback && d.stops.some(s => s.kind === 'food')) n += `<p class="note">${T.noteKfoodFallback}</p>`;
     return n;
@@ -261,7 +266,7 @@
     let h = `<div class="near"><b>${kind === 'cafe' ? '☕' : '🍚'} ${title}</b> · <span class="num">${kf ? T.kfoodCount(r.checked, r.korean_n) : T.nearCount(r.radius_m, r.total)}</span>`;
     if (!r.items || !r.items.length) return h + `<p class="sub">${kf ? T.kfoodNone : T.nearNone}</p></div>`;
     h += '<ul>' + r.items.map(x => '<li>' + (/^https:\/\//.test(x.url || '') ? `<a class="ko" target="_blank" rel="noopener" href="${esc(x.url)}">${esc(x.name)}</a>` : `<span class="nm ko">${esc(x.name)}</span>`)
-      + `<small>${x.kind ? esc(x.kind) + ' · ' : ''}<span class="num">${T.dist(x.dist_m)}</span></small></li>`).join('') + '</ul>';
+      + `<small>${x.kind ? esc(x.kind) + ' · ' : ''}<span class="num">${T.dist(x.dist_m)}</span>${x.walk_url ? ` · <a href="${esc(x.walk_url)}">${T.walk}</a>` : ''}</small></li>`).join('') + '</ul>';
     return h + `<p class="sub">${T.nearHow}</p></div>`;
   }
   // 내가 넣은 곳 한 칸: 이름, 붐비는 정도, 근처 음식점·카페
@@ -545,6 +550,7 @@
   const u = new URLSearchParams(location.search);
   if (u.get('my')) { $('my').value = u.get('my').slice(0, 200); dimUnused(); }
   if (u.get('kfood') === '1') $('kfood').checked = true;
+  if (u.get('kfood') === '0') $('kfood').checked = false;
   if (u.get('keep') === '1') $('keep').checked = true;
   if (u.get('start')) { $('start').value = u.get('start'); if (u.get('start_xy')) hereXY = u.get('start_xy'); $('f').requestSubmit(); }
 })();

@@ -16,7 +16,7 @@
 [2026-11-30] 내가 갈 곳 직접 넣기 (my=성산일출봉,섭지코지): 그곳들로 코스를 짜고, 곳마다 500m 안의 음식점·카페를 가까운 순서로 보여 줌
   - 순서는 가장 덜 돌아가게 바꿈 (keep=1 이면 넣은 순서 그대로). 5곳까지. 못 찾은 곳·제주 밖·배를 타야 하는 곳은 빼고 무엇을 뺐는지 알려 줌
   - 근처 가게는 별점이 아니라 '가까운 순서'. 제휴(광고) 가게를 앞에 넣지 않음
-  - kfood=1 이면 음식점을 한식만 (카카오 분류가 '음식점 > 한식'인 곳). 갈 곳을 안 넣었을 때는 한식당이 모인 거리를 추천하고, 없으면 종류 구분 없이 추천하며 그렇다고 알려 줌
+  - kfood=1 이면 음식점을 한국 음식만 (카카오 분류가 '음식점 > 한식'·'음식점 > 분식'인 곳). 갈 곳을 안 넣었을 때는 한식당이 모인 거리를 추천하고, 없으면 종류 구분 없이 추천하며 그렇다고 알려 줌
 
 요금 근거 (바뀌면 아래 숫자만 고치면 됨):
  - 버스: 간선·지선·순환 1,150원(카드), 급행 2,000~3,000원, 공항리무진(600번) 4,500~5,500원 — 2026년 1월 기준
@@ -125,7 +125,8 @@ NEAR_R_M = 500            # '근처'의 범위 (걸어서 7~8분)
 NEAR_WIDE_M = 1000        # [2026-11-30] 그 안에 가게가 NEAR_FEW 곳도 안 되면 이만큼 넓혀 한 번 더 찾음
 NEAR_FEW = 3              #  (실제 사이트에서 보니 성산일출봉은 카카오 좌표가 봉우리 쪽이라 500m 안에 음식점 1곳·카페 0곳, 섭지코지는 0곳이었음)
 NEAR_SHOW = 4             # 근처 가게를 몇 곳까지 보여 줄지
-KOREAN_FOOD = "한식"       # 카카오 분류 '음식점 > 한식'
+KOREAN_FOOD = ("한식", "분식")   # 카카오 분류 '음식점 > 한식', '음식점 > 분식'(김밥·떡볶이). [2026-11-30] 분식도 넣음 — 외국인에게는 분식도 한국 음식
+MY_FAR_M = 60000          # 내가 넣은 곳을 다 돌면 이보다 길 때 '하루에 다니기엔 멀 수 있어요'라고 알려 줌 (실제 사이트에서 5곳을 멀리 넣으니 177km 코스가 아무 말 없이 나왔음)
 NEAR_BUDGET_S = 4.0       # 근처 가게 찾기를 기다리는 시간 한도. 넘으면 그 칸만 빼고 코스는 그대로 보여 줌
 NEAR_DAILY_LIMIT = int(os.environ.get("TRIP_NEAR_DAILY_LIMIT", "20000"))   # 근처 가게 찾기로 하루에 카카오를 부르는 횟수 한도 (누가 마구 불러도 다른 기능이 멈추지 않게)
 _near_quota = {"day": None, "count": 0}
@@ -141,8 +142,8 @@ def split_my(text):
 
 
 def is_korean_food(path):
-    """카카오 분류 조각 목록(['음식점', '한식', '국수'])이 한식인지"""
-    return len(path) > 1 and path[0] == "음식점" and path[1] == KOREAN_FOOD
+    """카카오 분류 조각 목록(['음식점', '한식', '국수'])이 한국 음식(한식·분식)인지"""
+    return len(path) > 1 and path[0] == "음식점" and path[1] in KOREAN_FOOD
 
 
 def _kst_now():
@@ -472,12 +473,13 @@ def register(app, M):
                                       "f_shop_dutyfree_pct": (AUD["survey_2025"].get("foreign_shopping_place_pct") or {}).get("면세점")},
                         "night": night, "time": now.strftime("%H:%M"), "stops": stops, "legs": legs, "total_m": int(total_m),
                         "missing": sorted(set(missing)),
+                        "far": bool(extra.get("mode") == "my" and total_m >= MY_FAR_M),
                         "fare_basis": {"bus_asof": BUS_FARE_ASOF, "taxi_asof": TAXI_ASOF, "taxi_base": TAXI_BASE, "taxi_base_m": TAXI_BASE_M,
                                        "taxi_step_m": TAXI_STEP_M, "taxi_step_won": TAXI_STEP_WON},
                         **extra}
 
 
-            def near_shops(p_lat, p_lng, kind):
+            def near_shops(p_lat, p_lng, kind, p_name=""):
                 """[2026-11-30] 내가 넣은 곳 근처(NEAR_R_M)의 음식점·카페를 '가까운 순서'로. 별점으로 고르지 않고, 제휴 가게를 앞에 두지 않음.
                 카카오 카테고리 검색(거리순)을 이 요청에서만 쓰고 저장하지 않음. 못 받으면 None (화면은 그 칸을 보여 주지 않음)
                 total = 반경 안 전체 수(카카오가 알려 준 값), checked = 실제로 살펴본 가까운 곳 수, more = 살펴보지 못한 곳이 더 있음"""
@@ -540,9 +542,14 @@ def register(app, M):
                     if not k: return None
                     return k if ko else (KIND_EN.get(k, k) if en else KIND_ZH.get(k, k))
                 total = max(total, checked)
+                def walk_url(x):
+                    """[2026-11-30] 그곳에서 이 가게까지 우리 지도의 밝은 길로 가는 주소 (누르기 전에는 길을 계산하지 않음)"""
+                    from urllib.parse import urlencode
+                    return (M.PUBLIC_BASE_URL or "") + "/map?" + urlencode({**({} if (ko or en) else {"lang": "zh"}), "start": p_name, "start_xy": f"{p_lat:.6f},{p_lng:.6f}",
+                                                                          "end": x["name"], "end_xy": f"{x['lat']:.6f},{x['lng']:.6f}", "purpose": "밝은 길"})
                 out = {"radius_m": radius, "total": total, "checked": checked, "more": bool(cut or total > checked),
                        "items": [{"name": x["name"], "kind": label(x["path"]), "dist_m": x["dist_m"], "lat": round(x["lat"], 6), "lng": round(x["lng"], 6),
-                                  "url": x["url"]} for x in shops[:NEAR_SHOW]]}
+                                  "url": x["url"], "walk_url": walk_url(x)} for x in shops[:NEAR_SHOW]]}
                 if only_korean: out.update(korean=True, korean_n=len(shops))
                 return out
 
@@ -579,7 +586,7 @@ def register(app, M):
                 near_kinds = [k for k in ("food", "cafe") if k in wants] or ["food", "cafe"]
                 jobs = [(m, k) for m in order for k in near_kinds]
                 # 시간 한도(NEAR_BUDGET_S) 안에 온 것만 씀. _parallel 은 일이 하나뿐이면 한도를 보지 않아서, 빈 일을 하나 더해 한도가 걸리게 함
-                for (m, k), r in zip(jobs, M._parallel([(lambda m=m, k=k: near_shops(m["lat"], m["lng"], k)) for m, k in jobs] + [lambda: None],
+                for (m, k), r in zip(jobs, M._parallel([(lambda m=m, k=k: near_shops(m["lat"], m["lng"], k, m["name"])) for m, k in jobs] + [lambda: None],
                                                     deadline=NEAR_BUDGET_S, fail=None) or []):
                     if r: m.setdefault("near", {})[k] = r
                 return finish(order, [], {"mode": "my", "my_skipped": skipped, "keep": bool(keep), "kfood": korean, "near_kinds": near_kinds,
