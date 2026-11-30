@@ -186,3 +186,112 @@ def test_영어_페이지_쇼핑_돌아가는_밝은_길_QR(client):
     shops = [s for s in sh["stops"] if s["kind"] == "shop"]
     assert len(shops) <= 1 and all(s["shop_type"] in ("market", "street", "dutyfree") and s["name_zh"] for s in shops)
     assert len({s["name"] for s in sh["stops"]}) == len(sh["stops"])                     # 같은 곳이 볼거리와 쇼핑으로 두 번 나오지 않음
+
+
+def _가짜_가게(monkeypatch, 한식_없음=False, 고장=False):
+    """근처 가게 찾기(카카오 카테고리 검색, 거리순)를 가짜로: 찾는 자리 둘레에 음식점 40곳·카페 6곳. 부른 내용은 calls 에 남김"""
+    calls = []
+    def get(url, **kw):
+        q = kw.get("params") or {}
+        if "category.json" in url and q.get("category_group_code") in ("FD6", "CE7") and q.get("sort") == "distance":
+            calls.append(dict(q))
+            if 고장: return Fake.R({}, 500)
+            lat, lng = float(q["y"]), float(q["x"])
+            if q["category_group_code"] == "FD6":
+                kinds = ["음식점 > 양식 > 피자", "음식점 > 한식 > 국수", "음식점 > 한식 > 해물,생선 > 회", "음식점 > 일식 > 초밥,롤", "음식점 > 분식"]
+                if 한식_없음: kinds = [k for k in kinds if "한식" not in k]
+                docs = [{"id": f"f{i}", "place_name": ("쉬는집 (휴업중)" if i == 1 else f"식당{i}"), "category_name": kinds[i % len(kinds)],
+                         "y": str(lat + 0.0001 * (i + 1)), "x": str(lng), "place_url": f"http://place.map.kakao.com/{i}"} for i in range(40)]
+            else:
+                docs = [{"id": f"c{i}", "place_name": f"카페{i}", "category_name": "음식점 > 카페 > 커피전문점 > 스타벅스",
+                         "y": str(lat), "x": str(lng + 0.0002 * (i + 1)), "place_url": ""} for i in range(6)]
+            pg = int(q.get("page", 1))
+            return Fake.R({"documents": docs[(pg - 1) * 15: pg * 15], "meta": {"is_end": pg * 15 >= len(docs), "total_count": len(docs)}})
+        return Fake.get(url, **kw)
+    monkeypatch.setattr(main._HTTP, "get", get)
+    return calls
+
+
+def test_내가_갈_곳을_넣으면_그곳들로_코스를_짜고_근처_가게를_보여_준다(client, monkeypatch):
+    """[2026-11-30] 멘토 의견: 여행자가 자기 코스를 넣으면 그 주변 식당·카페를 보여 주기. 넣은 곳만으로 코스를 만들고(우리가 고른 곳을 끼워 넣지 않음),
+    곳마다 500m 안의 음식점·카페를 가까운 순서로 붙임"""
+    import trip_zh
+    assert trip_zh.split_my(" 성산일출봉,  제주동문시장\n탑동광장、탑동광장；\x07한림공원 → 우도 | 마라도,일곱번째 ") == (
+        ["성산일출봉", "제주동문시장", "탑동광장", "한림공원", "우도"], ["마라도", "일곱번째"])
+    assert trip_zh.split_my(None) == ([], []) and trip_zh.split_my(" , ,") == ([], []) and len(trip_zh.split_my("가" * 999)[0][0]) == trip_zh.MY_NAME_MAX
+    calls = _가짜_가게(monkeypatch)
+    q = {"start": "제주시청", "start_xy": "33.499621,126.531188", "lang": "ko"}
+    d = client.get("/api/trip", params=dict(q, my="탑동광장, 제주동문시장", want="sight,sea,shop")).json()
+    assert d["success"] and d["mode"] == "my", d
+    assert {s["name"] for s in d["stops"]} == {"탑동광장", "제주동문시장"} and all(s["kind"] == "my" for s in d["stops"])     # 넣은 곳만
+    assert len(d["legs"]) == 3 and d["total_m"] == sum(l["dist_m"] for l in d["legs"]) and d["my_skipped"] == []
+    assert d["near_kinds"] == ["food", "cafe"]                                          # 음식점·카페를 따로 고르지 않았으면 둘 다
+    for s in d["stops"]:
+        f, c = s["near"]["food"], s["near"]["cafe"]
+        assert f["radius_m"] == 500 and f["total"] == 40 and f["more"] and len(f["items"]) == 4 and "korean" not in f
+        assert [x["dist_m"] for x in f["items"]] == sorted(x["dist_m"] for x in f["items"])          # 가까운 순서
+        assert all(x["dist_m"] <= 550 and x["url"].startswith("https://place.map.kakao.com/") for x in f["items"])
+        assert not any("휴업" in x["name"] for x in f["items"])                          # 쉬는 가게는 빼고
+        assert c["total"] == 6 and not c["more"] and c["items"][0]["kind"] == "커피전문점"   # 상표 이름('스타벅스')이 아니라 종류로
+    assert len(calls) == 2 * (2 + 1) and all(c["radius"] == 500 for c in calls)          # 곳마다 음식점 2쪽 + 카페 1쪽만 부름 (카카오를 아껴 씀)
+    assert not any("식당" in str(v) or "카페" in str(v) for v in main._kcache().values())  # 요청이 끝난 뒤 서버에 남기지 않음
+    # 순서: 가장 덜 돌아가게 바꾸거나(기본), 넣은 순서 그대로(keep=1)
+    far = client.get("/api/trip", params=dict(q, my="제주국제공항,탑동광장,제주동문시장", keep=1)).json()
+    assert [s["name"] for s in far["stops"]] == ["제주국제공항", "탑동광장", "제주동문시장"] and far["keep"] and not far["reordered"]
+    best = client.get("/api/trip", params=dict(q, my="탑동광장,제주국제공항,제주동문시장")).json()
+    assert best["total_m"] <= client.get("/api/trip", params=dict(q, my="탑동광장,제주국제공항,제주동문시장", keep=1)).json()["total_m"] and best["reordered"]
+    # 못 쓰는 곳은 빼고, 왜 뺐는지 알려 줌
+    bad = client.get("/api/trip", params=dict(q, my="탑동광장,없는곳ㅋㅋ,서울역,우도,제주시청,탑동광장 ,제주동문시장,한림공원,성산일출봉,마라도")).json()
+    why = {x["name"]: x["why"] for x in bad["my_skipped"]}
+    assert bad["success"] and [s["name"] for s in bad["stops"]] == ["탑동광장"], bad["stops"]
+    assert why["없는곳ㅋㅋ"] == "not_found" and why["서울역"] == "out_of_jeju" and why["우도"] == "island" and why["제주시청"] == "at_start"
+    assert set(why.values()) >= {"too_many"} and len(bad["my_skipped"]) == 8
+    none = client.get("/api/trip", params=dict(q, my="없는곳ㅋㅋ, 서울역", want="")).json()
+    assert not none["success"] and none["code"] == "my_not_found" and len(none["my_skipped"]) == 2
+    assert client.get("/api/trip", params=dict(q, want="")).json()["code"] == "no_want"   # 갈 곳도 고른 것도 없으면 예전처럼
+    # 고른 것(음식점/카페)만 보여 줌, 중국어·영어 화면은 종류를 그 말로
+    zh = client.get("/api/trip", params=dict(q, my="탑동광장", want="cafe", lang="zh")).json()
+    assert list(zh["stops"][0]["near"]) == ["cafe"] and zh["stops"][0]["near"]["cafe"]["items"][0]["kind"] == "咖啡" and zh["stops"][0]["name_zh"] == "塔洞广场"
+    en = client.get("/api/trip", params=dict(q, my="Tapdong Plaza", want="food", lang="en")).json()
+    assert en["success"] and en["stops"][0]["name"] == "탑동광장" and en["stops"][0]["asked"] == "Tapdong Plaza" and en["stops"][0]["near"]["food"]["items"][0]["kind"]
+    # 세 언어 화면 모두에 넣는 칸·한식만 체크·근처 가게 그리기가 있고, 가게 링크는 https 만 걸림
+    for p in ("/zh", "/trip", "/en"):
+        h = client.get(p).text
+        assert 'id="my"' in h and 'id="keep"' in h and 'id="kfood"' in h and "function myStopHTML" in h and "/^https:\\/\\//.test(x.url" in h, p
+    # 광고는 코스 아래에 따로 (근처 가게 목록에 섞지 않음)
+    pids = {p["name"] for p in main._load_partners()}
+    assert not any(x["name"] in pids for s in d["stops"] for k in s["near"].values() for x in k["items"])
+
+
+def test_한식만_고르기와_근처_가게를_못_받았을_때(client, monkeypatch):
+    """[2026-11-30] 멘토 의견: 코스가 없으면 근처의 한국 음식 추천. kfood=1 이면 카카오 분류가 '음식점 > 한식'인 곳만"""
+    import trip_zh
+    assert trip_zh.is_korean_food(["음식점", "한식", "국수"]) and trip_zh.is_korean_food(["음식점", "한식"])
+    assert not trip_zh.is_korean_food(["음식점", "분식"]) and not trip_zh.is_korean_food(["음식점"]) and not trip_zh.is_korean_food([])
+    assert not trip_zh.is_korean_food(["여행", "한식", "체험"])                            # 음식점이 아닌 곳의 '한식'은 아님
+    q = {"start": "제주시청", "start_xy": "33.499621,126.531188", "lang": "ko", "my": "탑동광장", "want": "food"}
+    calls = _가짜_가게(monkeypatch)
+    k = client.get("/api/trip", params=dict(q, kfood=1)).json()
+    f = k["stops"][0]["near"]["food"]
+    assert k["kfood"] and f["korean"] and f["korean_n"] == 15 and f["checked"] == 39 and len(f["items"]) == 4      # 40곳 중 쉬는 곳(한식) 1곳을 빼고 39곳을 봄 → 한식 15곳
+    assert all(x["kind"] in ("국수", "회", "해물,생선") for x in f["items"]) and len(calls) == 3                  # 한식만 고를 때는 3쪽까지 봄
+    _가짜_가게(monkeypatch, 한식_없음=True)
+    f0 = client.get("/api/trip", params=dict(q, kfood=1)).json()["stops"][0]["near"]["food"]
+    assert f0["korean"] and f0["korean_n"] == 0 and f0["items"] == [] and f0["total"] == 40                        # 한식이 없으면 없다고 (다른 음식으로 슬쩍 채우지 않음)
+    _가짜_가게(monkeypatch, 고장=True)
+    down = client.get("/api/trip", params=q).json()
+    assert down["success"] and "near" not in down["stops"][0] and len(down["legs"]) == 2                           # 근처 가게를 못 받아도 코스는 나옴
+    # 갈 곳을 안 넣었을 때: 한식당이 모인 거리가 없으면 종류 구분 없이 찾고 그렇다고 알려 줌 (시험 서버에는 음식점 자료가 없어 둘 다 못 찾음)
+    auto = client.get("/api/trip", params={"start": "제주시청", "start_xy": "33.499621,126.531188", "lang": "ko", "want": "sight,food", "kfood": 1}).json()
+    assert auto["success"] and auto["mode"] == "auto" and auto["kfood"] and auto["kfood_fallback"] and "food" in auto["missing"]
+    plain = client.get("/api/trip", params={"start": "제주시청", "start_xy": "33.499621,126.531188", "lang": "ko", "want": "sight,food"}).json()
+    assert plain["mode"] == "auto" and not plain["kfood"] and not plain["kfood_fallback"]
+    # 한식만 세어 모인 곳을 찾는 계산 (main._food_streets 의 only)
+    shops = [{"id": f"k{i}", "name": f"집{i}", "lat": 33.5 + 0.0001 * (i % 6), "lng": 126.53 + 0.0001 * (i // 6), "category": "국수" if i % 2 else "피자",
+              "kind": "음식점 › 한식 › 국수" if i % 2 else "음식점 › 양식 › 피자", "address": "제주 제주시 시험로 1"} for i in range(24)]
+    monkeypatch.setattr(main, "fetch_kakao_poi_worker", lambda la, ln, r, rule: (shops, False, True))
+    monkeypatch.setattr(main, "_landmarks_near", lambda la, ln: [])
+    main._new_kcache()
+    all_, n_all = main._food_streets(33.5, 126.53, 450)
+    kor, n_kor = main._food_streets(33.5, 126.53, 450, only=lambda p: "한식" in p["kind"])
+    assert n_all == 24 and n_kor == 12 and all_[0]["count_200m"] == 24 and kor[0]["count_200m"] == 12 and kor[0]["kinds"] == ["국수(12)"]

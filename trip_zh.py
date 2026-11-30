@@ -13,6 +13,10 @@
  - 제휴 가게는 '合作(제휴)' 표시를 붙여 동선 안에 넣음 (안전 점수·길 추천에는 여전히 섞지 않음)
  - 동네별 관광객 수(제주관광빅데이터플랫폼)로 '덜 붐비는 곳'을 먼저 고를 수 있음
  - 카카오에서 받은 검색·길찾기 결과는 이 요청에서만 쓰고 저장하지 않음
+[2026-11-30] 내가 갈 곳 직접 넣기 (my=성산일출봉,섭지코지): 그곳들로 코스를 짜고, 곳마다 500m 안의 음식점·카페를 가까운 순서로 보여 줌
+  - 순서는 가장 덜 돌아가게 바꿈 (keep=1 이면 넣은 순서 그대로). 5곳까지. 못 찾은 곳·제주 밖·배를 타야 하는 곳은 빼고 무엇을 뺐는지 알려 줌
+  - 근처 가게는 별점이 아니라 '가까운 순서'. 제휴(광고) 가게를 앞에 넣지 않음
+  - kfood=1 이면 음식점을 한식만 (카카오 분류가 '음식점 > 한식'인 곳). 갈 곳을 안 넣었을 때는 한식당이 모인 거리를 추천하고, 없으면 종류 구분 없이 추천하며 그렇다고 알려 줌
 
 요금 근거 (바뀌면 아래 숫자만 고치면 됨):
  - 버스: 간선·지선·순환 1,150원(카드), 급행 2,000~3,000원, 공항리무진(600번) 4,500~5,500원 — 2026년 1월 기준
@@ -21,6 +25,7 @@
 """
 import math
 import os
+import re
 import threading
 from datetime import datetime, timezone, timedelta
 from itertools import permutations
@@ -108,6 +113,32 @@ NIGHT_RETURN_BETAS = (1.0, 3.0)      # 숙소로 돌아가는 밝은 길을 자�
 
 HOME_SKIP_M = 150.0       # 출발지에서 이 거리 안의 구경거리는 코스에 넣지 않음 (이미 그 자리에 있음)
 
+# [2026-11-30] 내가 갈 곳 직접 넣기
+MY_MAX = 5                # 직접 넣는 곳은 5곳까지 (가장 덜 돌아가는 순서를 다 따져 보는데, 5곳이면 120가지)
+MY_NAME_MAX = 40          # 한 곳 이름의 글자 수 한도
+MY_TEXT_MAX = 400         # 받는 글 전체의 글자 수 한도
+MY_SAME_M = 100.0         # 넣은 두 곳이 이 거리 안이면 같은 곳으로 봄
+NEAR_R_M = 500            # '근처'의 범위 (걸어서 7~8분)
+NEAR_SHOW = 4             # 근처 가게를 몇 곳까지 보여 줄지
+KOREAN_FOOD = "한식"       # 카카오 분류 '음식점 > 한식'
+NEAR_BUDGET_S = 4.0       # 근처 가게 찾기를 기다리는 시간 한도. 넘으면 그 칸만 빼고 코스는 그대로 보여 줌
+NEAR_DAILY_LIMIT = int(os.environ.get("TRIP_NEAR_DAILY_LIMIT", "20000"))   # 근처 가게 찾기로 하루에 카카오를 부르는 횟수 한도 (누가 마구 불러도 다른 기능이 멈추지 않게)
+_near_quota = {"day": None, "count": 0}
+
+
+def split_my(text):
+    """'성산일출봉, 섭지코지' → (['성산일출봉', '섭지코지'], 넘친 것들). 쉼표·줄바꿈·、·；·→ 로 나누고, 같은 말은 한 번만, MY_MAX 곳까지"""
+    out = []
+    for part in re.split(r"[,\n\r|;，、；→]+", str(text or "")[:MY_TEXT_MAX]):
+        nm = re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]", " ", part)).strip()[:MY_NAME_MAX].strip()
+        if nm and nm not in out: out.append(nm)
+    return out[:MY_MAX], out[MY_MAX:]
+
+
+def is_korean_food(path):
+    """카카오 분류 조각 목록(['음식점', '한식', '국수'])이 한식인지"""
+    return len(path) > 1 and path[0] == "음식점" and path[1] == KOREAN_FOOD
+
 
 def _kst_now():
     return datetime.now(timezone(timedelta(hours=9)))
@@ -120,6 +151,16 @@ def _car_quota_ok():
         if _car_quota["day"] != today: _car_quota.update(day=today, count=0)
         if _car_quota["count"] >= CAR_DAILY_LIMIT: return False
         _car_quota["count"] += 1
+        return True
+
+
+def _near_quota_ok():
+    if NEAR_DAILY_LIMIT <= 0: return False
+    today = _kst_now().strftime("%Y-%m-%d")
+    with _car_lock:
+        if _near_quota["day"] != today: _near_quota.update(day=today, count=0)
+        if _near_quota["count"] >= NEAR_DAILY_LIMIT: return False
+        _near_quota["count"] += 1
         return True
 
 
@@ -295,7 +336,8 @@ def register(app, M):
 
     @app.get("/api/trip")
     def trip(request: Request, start: str = Query(""), start_xy: str = Query(None), want: str = Query("sight,food,cafe"),
-             pace: str = Query("half"), quiet: int = Query(0), lang: str = Query("zh"), prefer: int = Query(1)):
+             pace: str = Query("half"), quiet: int = Query(0), lang: str = Query("zh"), prefer: int = Query(1),
+             my: str = Query(None), keep: int = Query(0), kfood: int = Query(0)):
         """숙소(출발지) 근처 하루·반나절 동선. 화면(/zh 중국어, /trip 한국어)이 풀어서 보여 줌.
         [2026-11-27] lang=ko 이면 가게 종류·출발지 이름을 한국어로, 지도 링크도 한국어 지도로 줌 (고르는 방법은 두 언어가 같음)"""
         ko = (str(lang or "").strip().lower() == "ko")
@@ -305,7 +347,10 @@ def register(app, M):
         M._req_state.rules = {}
         try:
             wants = {w.strip() for w in str(want or "").split(",") if w.strip()} & {"sight", "sea", "food", "cafe", "halal", "shop"}
-            if not wants:
+            my_names, my_over = split_my(my)                     # [2026-11-30] 내가 갈 곳을 직접 넣었으면 그곳들로 코스를 짬
+            korean = bool(kfood)
+            korean_miss = []                                     # 한식당이 모인 거리를 못 찾아 종류 구분 없이 추천했으면 여기에 표시가 들어감
+            if not wants and not my_names:
                 return {"success": False, "code": "no_want"}
             sxy = M._parse_xy(start_xy) if start_xy else None
             if sxy:
@@ -327,6 +372,202 @@ def register(app, M):
             day = (pace == "day")
             R_sight = 8000 if day else 4500
 
+            def finish(order, missing, extra):
+                """[2026-11-30] 고른 곳들(order)을 이어 구간별 가는 방법·차비·돌아오는 밝은 길을 붙이고 응답을 만듦.
+                우리가 골라 준 코스와 내가 직접 넣은 코스가 이 부분을 함께 씀 (예전에는 아래쪽에 한 덩어리로 있었음)"""
+                # [2026-11-28 바꿈] 제휴 가게는 코스에 넣지 않음. 광고는 그냥 광고일 뿐이고, 추천 코스는 광고와 상관없이 고름.
+                #  (전에는 숙소에서 3km 안에 제휴 가게가 있으면 식사 한 자리를 그 가게로 채웠음 → 동문시장에서 출발해도 버스로 2.6km 가서 먹으라고 나왔고,
+                #   반나절 코스는 식사가 한 번이라 추천 음식점 거리가 아예 빠졌음. 실제 사이트에서 코스 33개 중 5개가 그랬음)
+                #  → 가장 가까운 제휴 가게 한 곳을 응답의 'ad' 에 따로 담고, 화면은 코스 아래에 '광고' 딱지를 붙여 따로 보여 줌
+                ad = None
+                for p in M._load_partners():
+                    d = hav(lat, lng, float(p["lat"]), float(p["lng"]))
+                    if d > 3000: continue
+                    kinds = p.get("kinds") or []
+                    k = "cafe" if "카페" in kinds else ("food" if "음식점" in kinds else None)
+                    if not k or (ad and ad["dist_m"] <= d): continue
+                    sfx = "" if ko else ("_en" if en else "_zh")
+                    ad = {"pid": p.get("id"), "kind": k, "name": p["name"], "lat": float(p["lat"]), "lng": float(p["lng"]), "dist_m": int(d),
+                          "address": p.get("address") or None, "intro": p.get("intro" + sfx) or None, "offer": p.get("offer" + sfx) or None,
+                          "phone": p.get("phone") or None, "url": p.get("url") or None, "menu_zh": bool(p.get("menu_zh")), "halal": bool(p.get("halal"))}
+                # ── 구간마다 가는 방법 ──
+                now = _kst_now()
+                hour = now.hour
+                night = hour >= 18 or hour < 5
+                pts = [home] + order + [home]
+                pairs = [(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
+                straight = [hav(a["lat"], a["lng"], b["lat"], b["lng"]) for a, b in pairs]
+                ride_idx = [i for i, d in enumerate(straight) if d > WALK_LEG_M]
+                cars = M._parallel([(lambda i=i: car_leg(*pairs[i])) for i in ride_idx]) if ride_idx else []
+                car_by = dict(zip(ride_idx, cars or []))
+                base = (M.PUBLIC_BASE_URL or "")
+                from urllib.parse import urlencode
+                lang_q = {} if (ko or en) else {"lang": "zh"}
+                legs = []
+                for i, (a, b) in enumerate(pairs):
+                    d0 = straight[i]
+                    xy = {"start": a["name"], "start_xy": f"{a['lat']:.6f},{a['lng']:.6f}", "end": b["name"], "end_xy": f"{b['lat']:.6f},{b['lng']:.6f}"}
+                    if d0 <= WALK_LEG_M:
+                        road = int(d0 * 1.25)
+                        last = (i == len(pairs) - 1)
+                        wl = {"mode": "walk", "dist_m": road, "min": max(1, int(round(road / 67.0))),
+                              "map_url": f"{base}/map?" + urlencode({**lang_q, **xy, "purpose": ("밝은 길" if (night or last) else "빠른 길")})}
+                        if last and len(pairs) > 1:                           # 숙소로 돌아가는 마지막 구간: 밝은 길을 미리 재서 보여 줌
+                            nr = night_return(a, b)
+                            if nr:
+                                wl["night_return"] = nr
+                                wl["dist_m"], wl["min"] = nr["short_dist_m"], nr["short_min"]      # 이 구간의 거리·시간도 어림값(직선×1.25) 대신 실제 길로
+                        legs.append(wl)
+                        continue
+                    got_car = car_by.get(i)
+                    road, sec = (got_car if got_car else (int(d0 * ROAD_FACTOR), None))
+                    lo, hi, tnight = taxi_fare(road, hour)
+                    leg = {"mode": "ride", "dist_m": int(road), "road_exact": bool(got_car),
+                           "taxi": {"low": lo, "high": hi, "night": tnight, "min": (max(1, int(round(sec / 60.0))) if sec else None)},
+                           "map_url": f"{base}/map?" + urlencode({**lang_q, "mode": "bus", **xy})}
+                    try:
+                        opts = bus.plan(a["lat"], a["lng"], b["lat"], b["lng"], max_options=1) if bus.BUS.get("ready") else []
+                    except Exception:
+                        opts = []
+                    # [2026-11-26] 걸어가는 것보다 느리거나 지금 다니지 않는 버스는 보여 주지 않음 (5km 구간에 '버스 80~94분'이 나왔음)
+                    if opts and (opts[0].get("off_hours") or opts[0]["cost"] >= road / 67.0):
+                        opts = []
+                    if opts:
+                        o = opts[0]
+                        fare = BUS_FARE.get(o.get("kind"))
+                        bn, an = bus.stop_names(o["board"].get("id")), bus.stop_names(o["alight"].get("id"))
+                        leg["bus"] = {"no": o["route"]["no"], "kind": o.get("kind"), "min": int(round(o["cost"])),
+                                      "board": o["board"]["name"], "board_zh": bn.get("zh"), "alight": o["alight"]["name"], "alight_zh": an.get("zh"),
+                                      "board_en": bn.get("en"), "alight_en": an.get("en"),
+                                      "walk_m": int(o.get("walk1_m", 0) + o.get("walk2_m", 0)), "wait_min": o.get("wait_min"),
+                                      "fare": (list(fare) if fare else None)}
+                        # [2026-11-27] 걷는 시간의 60%보다 오래 걸리는 버스는 숨기지 않고 '느리다'고 알려 줌 (4.8km 구간에 '버스 66분'이 나왔음: 차로 11분, 걸어서 72분.
+                        #  차가 없는 외국인은 그래도 버스를 탈 수 있으니 번호·정류장은 그대로 보여 주고, 걸어서 걸리는 시간을 옆에 적음)
+                        if o["cost"] > road / 67.0 * 0.6:
+                            leg["bus"]["slow"] = True; leg["bus"]["walk_min"] = int(round(road / 67.0))
+                    legs.append(leg)
+
+                if ad and ad.get("pid"): M._ad_count(ad["pid"], "shown")      # 광고가 화면에 나갔으면 '보임' 1번 (가게 번호만 셈)
+                fields = ("kind", "name", "asked", "near", "korean", "name_zh", "name_en", "shop_type", "lat", "lng", "partner", "pid", "address", "intro_zh", "offer_zh", "intro", "offer", "intro_en", "offer_en", "phone", "url", "menu_zh", "halal",
+                        "count", "kinds", "examples", "landmark", "category", "night_view", "crowd", "meal", "adm", "fdong", "popular", "popular_with")
+                stops = [{k: c[k] for k in fields if c.get(k) not in (None, "", [])} for c in order]
+                total_m = sum(l["dist_m"] for l in legs)
+                return {"success": True, "start": home, "pace": ("day" if day else "half"), "wants": sorted(wants), "quiet": bool(quiet),
+                        "ad": ({k: v for k, v in ad.items() if v not in (None, "", False)} if ad else None),
+                        "prefer": prefer_on, "audience": ("domestic" if ko else "foreign"), "lang": ("ko" if ko else ("en" if en else "zh")),
+                        "prefer_hit": bool(prefer_on and any(c.get("popular") for c in order)),      # 실제로 '많이 가는 곳'이 코스에 들어갔는지 (안내 문구를 보여 줄지)
+                        "aud_basis": {"sight_year": AUD["sights_meta"].get("year"), "sight_top": AUD["sights_meta"].get("top_n"), "sights": AUD["sights_meta"].get("ranked"),
+                                      "dong_top": AUD["dongs_meta"].get("top_n"), "dongs": AUD["dongs_meta"].get("n"),
+                                      "months": [(AUD["dongs_meta"].get("months") or [None])[0], (AUD["dongs_meta"].get("months") or [None])[-1]],
+                                      "china_share_pct": AUD["dongs_meta"].get("china_share_pct"),
+                                      "rentcar_pct": (AUD["survey_2025"].get("domestic_transport_pct") or {}).get("렌터카"),
+                                      "f_taxi_pct": (AUD["survey_2025"].get("foreign_transport_pct") or {}).get("택시"),
+                                      "f_bus_pct": (AUD["survey_2025"].get("foreign_transport_pct") or {}).get("버스"),
+                                      "f_shop_street_pct": (AUD["survey_2025"].get("foreign_shopping_place_pct") or {}).get("시내 상점가"),
+                                      "f_shop_dutyfree_pct": (AUD["survey_2025"].get("foreign_shopping_place_pct") or {}).get("면세점")},
+                        "night": night, "time": now.strftime("%H:%M"), "stops": stops, "legs": legs, "total_m": int(total_m),
+                        "missing": sorted(set(missing)),
+                        "fare_basis": {"bus_asof": BUS_FARE_ASOF, "taxi_asof": TAXI_ASOF, "taxi_base": TAXI_BASE, "taxi_base_m": TAXI_BASE_M,
+                                       "taxi_step_m": TAXI_STEP_M, "taxi_step_won": TAXI_STEP_WON},
+                        **extra}
+
+
+            def near_shops(p_lat, p_lng, kind):
+                """[2026-11-30] 내가 넣은 곳 근처(NEAR_R_M)의 음식점·카페를 '가까운 순서'로. 별점으로 고르지 않고, 제휴 가게를 앞에 두지 않음.
+                카카오 카테고리 검색(거리순)을 이 요청에서만 쓰고 저장하지 않음. 못 받으면 None (화면은 그 칸을 보여 주지 않음)
+                total = 반경 안 전체 수(카카오가 알려 준 값), checked = 실제로 살펴본 가까운 곳 수, more = 살펴보지 못한 곳이 더 있음"""
+                if not M.KAKAO_API_KEY: return None
+                only_korean = korean and kind == "food"
+                docs, total, is_end = [], None, True
+                try:
+                    for page in ((1, 2, 3) if only_korean else (1, 2)):
+                        if not _near_quota_ok():
+                            if page == 1: return None
+                            is_end = False; break
+                        rr = M._HTTP.get("https://dapi.kakao.com/v2/local/search/category.json", timeout=3,
+                                         headers={"Authorization": f"KakaoAK {M.KAKAO_API_KEY}"},
+                                         params={"category_group_code": ("CE7" if kind == "cafe" else "FD6"), "x": f"{p_lng:.6f}", "y": f"{p_lat:.6f}",
+                                                 "radius": NEAR_R_M, "sort": "distance", "size": 15, "page": page})
+                        if rr.status_code != 200:
+                            if page == 1: return None
+                            is_end = False; break
+                        js = rr.json() or {}
+                        meta = js.get("meta") or {}
+                        if total is None and isinstance(meta.get("total_count"), int): total = meta["total_count"]
+                        docs += js.get("documents") or []
+                        is_end = bool(meta.get("is_end", True))
+                        if is_end: break
+                except Exception as ex:
+                    print(f"⚠️ [하루 동선] 근처 가게 찾기 실패 (그냥 넘어감): {type(ex).__name__}: {ex}")
+                    if not docs: return None
+                    is_end = False
+                seen, shops = set(), []
+                for doc in docs:
+                    try:
+                        s_lat, s_lng = float(doc["y"]), float(doc["x"])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    nm = str(doc.get("place_name") or "").strip()
+                    if not nm or doc.get("id") in seen or M._closed_name(nm): continue      # 이름 없는 곳·같은 곳·'(휴업중)' 표시가 붙은 곳은 뺌
+                    seen.add(doc.get("id"))
+                    d = hav(p_lat, p_lng, s_lat, s_lng)
+                    if d > NEAR_R_M + 50: continue
+                    path = [x.strip() for x in str(doc.get("category_name") or "").split(">") if x.strip()]
+                    shops.append({"name": nm, "path": path, "lat": s_lat, "lng": s_lng, "dist_m": int(d), "url": M._place_link(doc)})
+                shops.sort(key=lambda x: x["dist_m"])
+                checked = len(shops)
+                if only_korean: shops = [x for x in shops if is_korean_food(x["path"])]
+                def label(path):
+                    """가게 종류 한 낱말: 우리가 번역해 둔 낱말 중 가장 자세한 것 (맨 끝 조각은 '스타벅스' 같은 상표일 때가 있음)"""
+                    k = next((x for x in reversed(path[1:]) if x in KIND_ZH), path[1] if len(path) > 1 else None)
+                    if not k: return None
+                    return k if ko else (KIND_EN.get(k, k) if en else KIND_ZH.get(k, k))
+                out = {"radius_m": NEAR_R_M, "total": max(int(total or 0), checked), "checked": checked, "more": not is_end,
+                       "items": [{"name": x["name"], "kind": label(x["path"]), "dist_m": x["dist_m"], "lat": round(x["lat"], 6), "lng": round(x["lng"], 6),
+                                  "url": x["url"]} for x in shops[:NEAR_SHOW]]}
+                if only_korean: out.update(korean=True, korean_n=len(shops))
+                return out
+
+            # ── [2026-11-30] 내가 갈 곳을 직접 넣었을 때: 그곳들로 코스를 짜고, 곳마다 근처 음식점·카페를 붙임 ──
+            if my_names:
+                def find_place(q):
+                    try:
+                        return M.search_kakao_place(q) or (M.search_place_candidates(q, limit=1) or [None])[0]
+                    except Exception as ex:
+                        print(f"⚠️ [하루 동선] 넣은 곳 찾기 실패 (그냥 넘어감): {type(ex).__name__}: {ex}")
+                        return None
+                found = M._parallel([(lambda q=q: find_place(q)) for q in my_names])
+                home_isl = M._island_of(lat, lng)[0]
+                mine, skipped = [], []
+                for q, c in zip(my_names, found or []):
+                    if not c: skipped.append({"name": q, "why": "not_found"}); continue
+                    try:
+                        c_lat, c_lng = float(c["lat"]), float(c["lng"])
+                    except (KeyError, TypeError, ValueError):
+                        skipped.append({"name": q, "why": "not_found"}); continue
+                    if c.get("out_of_jeju") or not M.is_in_jeju(c_lat, c_lng): skipped.append({"name": q, "why": "out_of_jeju"}); continue
+                    if M._island_of(c_lat, c_lng)[0] != home_isl: skipped.append({"name": q, "why": "island"}); continue      # 배를 타야 하는 곳
+                    d = hav(lat, lng, c_lat, c_lng)
+                    if d < HOME_SKIP_M: skipped.append({"name": q, "why": "at_start"}); continue                              # 출발지 바로 그 자리
+                    if any(hav(c_lat, c_lng, m["lat"], m["lng"]) < MY_SAME_M for m in mine): skipped.append({"name": q, "why": "same"}); continue
+                    nm = str(c.get("name") or q)
+                    mine.append({"kind": "my", "name": nm, "asked": (q if q != nm else None), "lat": c_lat, "lng": c_lng, "d0": d,
+                                 "address": c.get("address"), "meal": False, "crowd": crowd_of(c_lat, c_lng),
+                                 "name_zh": KO2ZH.get(nm) or KO2ZH_MORE.get(nm), "name_en": KO2EN.get(nm)})
+                skipped += [{"name": q, "why": "too_many"} for q in my_over]
+                if not mine:
+                    return {"success": False, "code": "my_not_found", "start": home, "my_skipped": skipped}
+                order = list(mine) if keep else best_order(home, mine)
+                near_kinds = [k for k in ("food", "cafe") if k in wants] or ["food", "cafe"]
+                jobs = [(m, k) for m in order for k in near_kinds]
+                # 시간 한도(NEAR_BUDGET_S) 안에 온 것만 씀. _parallel 은 일이 하나뿐이면 한도를 보지 않아서, 빈 일을 하나 더해 한도가 걸리게 함
+                for (m, k), r in zip(jobs, M._parallel([(lambda m=m, k=k: near_shops(m["lat"], m["lng"], k)) for m, k in jobs] + [lambda: None],
+                                                    deadline=NEAR_BUDGET_S, fail=None) or []):
+                    if r: m.setdefault("near", {})[k] = r
+                return finish(order, [], {"mode": "my", "my_skipped": skipped, "keep": bool(keep), "kfood": korean, "near_kinds": near_kinds,
+                                          "reordered": [m["name"] for m in order] != [m["name"] for m in mine]})
+
+
             # ── 후보 모으기 (한꺼번에) ──
             def sights():
                 return [{"kind": "sight", "name": nm, "lat": la, "lng": ln, "d0": d}
@@ -335,8 +576,13 @@ def register(app, M):
                 return [{"kind": "sea", "name": nm, "lat": la, "lng": ln, "d0": d, "night_view": bool(view)}
                         for d, nm, la, ln, region, view, sea in M._coast_near(lat, lng, R_sight * 1.5) if sea]
             def streets(code, kind):
-                got, total = M._food_streets(lat, lng, 1200, code=code)
-                return [{"kind": kind, "name": s["name"], "lat": s["lat"], "lng": s["lng"], "d0": hav(lat, lng, s["lat"], s["lng"]),
+                # [2026-11-30] '한식만': 카카오 분류가 '음식점 > 한식'인 가게만 세어 모인 곳을 찾음. 그런 거리가 없으면 종류 구분 없이 찾고 그렇다고 알려 줌
+                only = (lambda p: is_korean_food([x.strip() for x in str(p.get("kind") or "").split("›") if x.strip()])) if (korean and kind == "food") else None
+                got, total = M._food_streets(lat, lng, 1200, code=code, only=only)
+                if only and not got:
+                    korean_miss.append(1); only = None
+                    got, total = M._food_streets(lat, lng, 1200, code=code)
+                return [{"kind": kind, "name": s["name"], "lat": s["lat"], "lng": s["lng"], "d0": hav(lat, lng, s["lat"], s["lng"]), "korean": (True if only else None),
                          "count": s.get("count_200m"), "kinds": (list(s.get("kinds") or []) if ko else (en_kinds(s.get("kinds")) if en else zh_kinds(s.get("kinds")))), "examples": s.get("examples") or [],
                          "landmark": s.get("landmark")} for s in got]
             def halals():
@@ -410,22 +656,6 @@ def register(app, M):
                     c["crowd"] = crowd_of(c["lat"], c["lng"])
                     who_of(c, ko, prefer_on, POP_MAX_M["day" if day else "half"])
 
-            # [2026-11-28 바꿈] 제휴 가게는 코스에 넣지 않음. 광고는 그냥 광고일 뿐이고, 추천 코스는 광고와 상관없이 고름.
-            #  (전에는 숙소에서 3km 안에 제휴 가게가 있으면 식사 한 자리를 그 가게로 채웠음 → 동문시장에서 출발해도 버스로 2.6km 가서 먹으라고 나왔고,
-            #   반나절 코스는 식사가 한 번이라 추천 음식점 거리가 아예 빠졌음. 실제 사이트에서 코스 33개 중 5개가 그랬음)
-            #  → 가장 가까운 제휴 가게 한 곳을 응답의 'ad' 에 따로 담고, 화면은 코스 아래에 '광고' 딱지를 붙여 따로 보여 줌
-            ad = None
-            for p in M._load_partners():
-                d = hav(lat, lng, float(p["lat"]), float(p["lng"]))
-                if d > 3000: continue
-                kinds = p.get("kinds") or []
-                k = "cafe" if "카페" in kinds else ("food" if "음식점" in kinds else None)
-                if not k or (ad and ad["dist_m"] <= d): continue
-                sfx = "" if ko else ("_en" if en else "_zh")
-                ad = {"pid": p.get("id"), "kind": k, "name": p["name"], "lat": float(p["lat"]), "lng": float(p["lng"]), "dist_m": int(d),
-                      "address": p.get("address") or None, "intro": p.get("intro" + sfx) or None, "offer": p.get("offer" + sfx) or None,
-                      "phone": p.get("phone") or None, "url": p.get("url") or None, "menu_zh": bool(p.get("menu_zh")), "halal": bool(p.get("halal"))}
-
             # ── 무엇을 몇 곳 넣을지 ──
             view_kinds = [k for k in ("sight", "sea") if k in wants]
             meal_kind = "halal" if "halal" in wants else ("food" if "food" in wants else None)
@@ -456,85 +686,7 @@ def register(app, M):
                 c["name_en"] = KO2EN.get(c["name"]) or (_sh[4] if _sh else None)
             order = best_order(home, chosen)
 
-            # ── 구간마다 가는 방법 ──
-            now = _kst_now()
-            hour = now.hour
-            night = hour >= 18 or hour < 5
-            pts = [home] + order + [home]
-            pairs = [(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
-            straight = [hav(a["lat"], a["lng"], b["lat"], b["lng"]) for a, b in pairs]
-            ride_idx = [i for i, d in enumerate(straight) if d > WALK_LEG_M]
-            cars = M._parallel([(lambda i=i: car_leg(*pairs[i])) for i in ride_idx]) if ride_idx else []
-            car_by = dict(zip(ride_idx, cars or []))
-            base = (M.PUBLIC_BASE_URL or "")
-            from urllib.parse import urlencode
-            lang_q = {} if (ko or en) else {"lang": "zh"}
-            legs = []
-            for i, (a, b) in enumerate(pairs):
-                d0 = straight[i]
-                xy = {"start": a["name"], "start_xy": f"{a['lat']:.6f},{a['lng']:.6f}", "end": b["name"], "end_xy": f"{b['lat']:.6f},{b['lng']:.6f}"}
-                if d0 <= WALK_LEG_M:
-                    road = int(d0 * 1.25)
-                    last = (i == len(pairs) - 1)
-                    wl = {"mode": "walk", "dist_m": road, "min": max(1, int(round(road / 67.0))),
-                          "map_url": f"{base}/map?" + urlencode({**lang_q, **xy, "purpose": ("밝은 길" if (night or last) else "빠른 길")})}
-                    if last and len(pairs) > 1:                           # 숙소로 돌아가는 마지막 구간: 밝은 길을 미리 재서 보여 줌
-                        nr = night_return(a, b)
-                        if nr:
-                            wl["night_return"] = nr
-                            wl["dist_m"], wl["min"] = nr["short_dist_m"], nr["short_min"]      # 이 구간의 거리·시간도 어림값(직선×1.25) 대신 실제 길로
-                    legs.append(wl)
-                    continue
-                got_car = car_by.get(i)
-                road, sec = (got_car if got_car else (int(d0 * ROAD_FACTOR), None))
-                lo, hi, tnight = taxi_fare(road, hour)
-                leg = {"mode": "ride", "dist_m": int(road), "road_exact": bool(got_car),
-                       "taxi": {"low": lo, "high": hi, "night": tnight, "min": (max(1, int(round(sec / 60.0))) if sec else None)},
-                       "map_url": f"{base}/map?" + urlencode({**lang_q, "mode": "bus", **xy})}
-                try:
-                    opts = bus.plan(a["lat"], a["lng"], b["lat"], b["lng"], max_options=1) if bus.BUS.get("ready") else []
-                except Exception:
-                    opts = []
-                # [2026-11-26] 걸어가는 것보다 느리거나 지금 다니지 않는 버스는 보여 주지 않음 (5km 구간에 '버스 80~94분'이 나왔음)
-                if opts and (opts[0].get("off_hours") or opts[0]["cost"] >= road / 67.0):
-                    opts = []
-                if opts:
-                    o = opts[0]
-                    fare = BUS_FARE.get(o.get("kind"))
-                    bn, an = bus.stop_names(o["board"].get("id")), bus.stop_names(o["alight"].get("id"))
-                    leg["bus"] = {"no": o["route"]["no"], "kind": o.get("kind"), "min": int(round(o["cost"])),
-                                  "board": o["board"]["name"], "board_zh": bn.get("zh"), "alight": o["alight"]["name"], "alight_zh": an.get("zh"),
-                                  "board_en": bn.get("en"), "alight_en": an.get("en"),
-                                  "walk_m": int(o.get("walk1_m", 0) + o.get("walk2_m", 0)), "wait_min": o.get("wait_min"),
-                                  "fare": (list(fare) if fare else None)}
-                    # [2026-11-27] 걷는 시간의 60%보다 오래 걸리는 버스는 숨기지 않고 '느리다'고 알려 줌 (4.8km 구간에 '버스 66분'이 나왔음: 차로 11분, 걸어서 72분.
-                    #  차가 없는 외국인은 그래도 버스를 탈 수 있으니 번호·정류장은 그대로 보여 주고, 걸어서 걸리는 시간을 옆에 적음)
-                    if o["cost"] > road / 67.0 * 0.6:
-                        leg["bus"]["slow"] = True; leg["bus"]["walk_min"] = int(round(road / 67.0))
-                legs.append(leg)
-
-            if ad and ad.get("pid"): M._ad_count(ad["pid"], "shown")      # 광고가 화면에 나갔으면 '보임' 1번 (가게 번호만 셈)
-            keep = ("kind", "name", "name_zh", "name_en", "shop_type", "lat", "lng", "partner", "pid", "address", "intro_zh", "offer_zh", "intro", "offer", "intro_en", "offer_en", "phone", "url", "menu_zh", "halal",
-                    "count", "kinds", "examples", "landmark", "category", "night_view", "crowd", "meal", "adm", "fdong", "popular", "popular_with")
-            stops = [{k: c[k] for k in keep if c.get(k) not in (None, "", [])} for c in order]
-            total_m = sum(l["dist_m"] for l in legs)
-            return {"success": True, "start": home, "pace": ("day" if day else "half"), "wants": sorted(wants), "quiet": bool(quiet),
-                    "ad": ({k: v for k, v in ad.items() if v not in (None, "", False)} if ad else None),
-                    "prefer": prefer_on, "audience": ("domestic" if ko else "foreign"), "lang": ("ko" if ko else ("en" if en else "zh")),
-                    "prefer_hit": bool(prefer_on and any(c.get("popular") for c in order)),      # 실제로 '많이 가는 곳'이 코스에 들어갔는지 (안내 문구를 보여 줄지)
-                    "aud_basis": {"sight_year": AUD["sights_meta"].get("year"), "sight_top": AUD["sights_meta"].get("top_n"), "sights": AUD["sights_meta"].get("ranked"),
-                                  "dong_top": AUD["dongs_meta"].get("top_n"), "dongs": AUD["dongs_meta"].get("n"),
-                                  "months": [(AUD["dongs_meta"].get("months") or [None])[0], (AUD["dongs_meta"].get("months") or [None])[-1]],
-                                  "china_share_pct": AUD["dongs_meta"].get("china_share_pct"),
-                                  "rentcar_pct": (AUD["survey_2025"].get("domestic_transport_pct") or {}).get("렌터카"),
-                                  "f_taxi_pct": (AUD["survey_2025"].get("foreign_transport_pct") or {}).get("택시"),
-                                  "f_bus_pct": (AUD["survey_2025"].get("foreign_transport_pct") or {}).get("버스"),
-                                  "f_shop_street_pct": (AUD["survey_2025"].get("foreign_shopping_place_pct") or {}).get("시내 상점가"),
-                                  "f_shop_dutyfree_pct": (AUD["survey_2025"].get("foreign_shopping_place_pct") or {}).get("면세점")},
-                    "night": night, "time": now.strftime("%H:%M"), "stops": stops, "legs": legs, "total_m": int(total_m),
-                    "missing": sorted(set(missing)),
-                    "fare_basis": {"bus_asof": BUS_FARE_ASOF, "taxi_asof": TAXI_ASOF, "taxi_base": TAXI_BASE, "taxi_base_m": TAXI_BASE_M,
-                                   "taxi_step_m": TAXI_STEP_M, "taxi_step_won": TAXI_STEP_WON}}
+            return finish(order, missing, {"mode": "auto", "kfood": korean, "kfood_fallback": bool(korean_miss)})
         except Exception as e:
             print(f"⚠️ [하루 동선] 계산 실패: {type(e).__name__}: {e}")
             return {"success": False, "code": "error"}

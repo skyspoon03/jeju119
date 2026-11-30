@@ -50,6 +50,17 @@
   .go:disabled { opacity: .6; cursor: default; }
   .hint { font-size: 12.5px; color: var(--sub); margin-top: 8px; }
   .hint a { color: var(--sea-deep); }
+  /* [2026-11-30] 내가 갈 곳 직접 넣기: 넣는 칸, 곳마다 붙는 '근처 음식점·카페' */
+  .field > input[type=text] { width: 100%; }
+  .near { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 14px; }
+  .near ul { list-style: none; margin-top: 4px; }
+  .near li { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; }
+  .near li a, .near li span.nm { color: var(--sea-deep); overflow-wrap: anywhere; min-width: 0; }
+  .near li small { flex: none; margin-left: auto; color: var(--sub); font-size: 12.5px; white-space: nowrap; }
+  .near p.sub { margin-top: 4px; }
+  .pin.dot { width: 13px; height: 13px; background: var(--lamp); box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+  .pin.dot.cafe { background: var(--store); }
+  .off { opacity: .4; }      /* 내가 갈 곳을 적었을 때는 쓰이지 않는 고르기 */
 
   #msg { margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-size: 14.5px; display: none; }
   #msg.loading { display: block; background: var(--sea-soft); color: var(--sea-deep); }
@@ -141,6 +152,12 @@
         <button type="button" class="chip" data-q="제주공항">Jeju Airport</button>
       </div>
     </div>
+    <div class="field" id="myField">
+      <label for="my">Places you want to visit (optional)</label>
+      <input type="text" id="my" maxlength="200" placeholder="e.g. Seongsan Ilchulbong, Seopjikoji" enterkeyhint="go">
+      <label class="check" style="margin-top:6px"><input type="checkbox" id="keep"> Keep the order I typed</label>
+      <p class="hint">Separate with commas, up to 5. If you fill this in, the route uses only these places and shows restaurants and cafes near each one. Leave it empty and we will pick places for you.</p>
+    </div>
     <div class="field">
       <span class="lab">What would you like to do? (pick any)</span>
       <div class="chips" id="wants" role="group" aria-label="What to do">
@@ -162,6 +179,7 @@
     <div class="field">
       <label class="check"><input type="checkbox" id="prefer" checked> Put places popular with international visitors first</label>
       <label class="check"><input type="checkbox" id="quiet"> Avoid areas crowded with tourists</label>
+      <label class="check"><input type="checkbox" id="kfood"> Korean restaurants only</label>
     </div>
     <button class="go" id="go" type="submit">Plan my route</button>
     <p class="hint">No sign-up needed. Your location is used only for this calculation and is not saved. <a href="/zh">中文</a> · <a href="/trip">한국어</a></p>
@@ -205,6 +223,61 @@
                 no_want: 'Pick at least one thing to do.', error: 'Something went wrong while planning. Please try again shortly.' };
   let hereXY = null, last = null;
 
+  // [2026-11-30] 내가 갈 곳 직접 넣기 · 한식만. 글자는 이 묶음(T) 하나에 모음 — 한국어·영어 페이지는 tools/build_trip_ko.py·build_trip_en.py 가 이 묶음을 통째로 바꿈
+  const T = {
+    nameKey: 'name_en', showBtn: 'Show to driver', mapBtn: 'Open in Kakao Map', sep: ', ',
+    myKind: 'My place',
+    nearFood: 'Restaurants nearby', nearKfood: 'Korean restaurants nearby', nearCafe: 'Cafes nearby',
+    nearCount: (r, n) => `about ${n} within ${r} m`,
+    kfoodCount: (checked, k) => `${k} Korean among the ${checked} nearest restaurants`,
+    nearNone: 'None found nearby.', kfoodNone: 'No Korean restaurant among the nearest ones.',
+    nearHow: 'Listed by distance, not by rating. No ads in this list.',
+    dist: m => `about ${km(m)}`,
+    skip: (name, why) => `${name} (${why})`,
+    why: { not_found: 'not found', out_of_jeju: 'outside Jeju', island: 'needs a ferry', at_start: 'same as your start', same: 'same as another place', too_many: 'up to 5 places' },
+    noteSkipped: 'Not included in the route: ',
+    noteReorder: 'Reordered for the shortest trip. Tick "Keep the order I typed" to keep your own order.',
+    noteMy: 'This route uses only the places you entered. No extra sights were added.',
+    noteKfoodFallback: 'No street with a cluster of Korean restaurants was found nearby, so this recommends where restaurants of any kind cluster.',
+    koreanStreet: 'Only Korean restaurants were counted here (Kakao category "Korean").',
+    errMy: 'Could not plan a route with the places you entered. Try another name, the Korean name or an address.',
+    fineNear: '"Restaurants / cafes nearby" are shops within 500 m of that place, listed by distance (Kakao place search), not by rating. "Korean" means restaurants in the Kakao category "Korean".',
+  };
+  KIND.my = T.myKind; ERR.my_not_found = T.errMy;
+  const skippedText = (d, safe) => (d.my_skipped || []).map(x => T.skip(safe ? esc(x.name) : x.name, T.why[x.why] || T.why.not_found)).join(T.sep);
+  function myNotes(d) {
+    let n = '';
+    if (d.mode === 'my') {
+      n += `<p class="note">${T.noteMy}</p>`;
+      if (d.my_skipped && d.my_skipped.length) n += `<p class="note">${T.noteSkipped}<span class="ko">${skippedText(d, true)}</span></p>`;
+      if (d.reordered) n += `<p class="note">${T.noteReorder}</p>`;
+    }
+    if (d.kfood_fallback && d.stops.some(s => s.kind === 'food')) n += `<p class="note">${T.noteKfoodFallback}</p>`;
+    return n;
+  }
+  function nearHTML(r, kind) {
+    if (!r) return '';
+    const kf = !!r.korean, title = kind === 'cafe' ? T.nearCafe : (kf ? T.nearKfood : T.nearFood);
+    let h = `<div class="near"><b>${kind === 'cafe' ? '☕' : '🍚'} ${title}</b> · <span class="num">${kf ? T.kfoodCount(r.checked, r.korean_n) : T.nearCount(r.radius_m, r.total)}</span>`;
+    if (!r.items || !r.items.length) return h + `<p class="sub">${kf ? T.kfoodNone : T.nearNone}</p></div>`;
+    h += '<ul>' + r.items.map(x => '<li>' + (/^https:\/\//.test(x.url || '') ? `<a class="ko" target="_blank" rel="noopener" href="${esc(x.url)}">${esc(x.name)}</a>` : `<span class="nm ko">${esc(x.name)}</span>`)
+      + `<small>${x.kind ? esc(x.kind) + ' · ' : ''}<span class="num">${T.dist(x.dist_m)}</span></small></li>`).join('') + '</ul>';
+    return h + `<p class="sub">${T.nearHow}</p></div>`;
+  }
+  // 내가 넣은 곳 한 칸: 이름, 붐비는 정도, 근처 음식점·카페
+  function myStopHTML(s, i) {
+    const local = T.nameKey ? s[T.nameKey] : null;
+    const head = local || (T.nameKey && s.asked && !/[가-힣]/.test(s.asked) ? s.asked : s.name);
+    let h = `<li class="stop"><div class="n num">${i + 1}</div><div class="body"><h3${head === s.name ? ' class="ko"' : ''}>${esc(head)}</h3>`;
+    if (head !== s.name) h += `<div class="kname ko">${esc(s.name)}</div>`;
+    h += `<div class="tags"><span class="tag pop">${T.myKind}</span>${crowdTag(s.crowd)}</div>`;
+    if (s.address) h += '<p class="sub ko">' + esc(s.address) + '</p>';
+    h += '<div class="acts">' + (T.showBtn ? `<button type="button" data-show="${i}">${T.showBtn}</button>` : '')
+       + `<a target="_blank" rel="noopener" href="https://map.kakao.com/link/map/${encodeURIComponent(s.name)},${s.lat},${s.lng}">${T.mapBtn}</a></div>`;
+    Object.keys(s.near || {}).forEach(k => { h += nearHTML(s.near[k], k); });
+    return h + '</div></li>';
+  }
+
   // 고르기 단추
   $('wants').addEventListener('click', e => {
     const b = e.target.closest('.chip'); if (!b) return;
@@ -226,6 +299,13 @@
     $('start').value = b.dataset.q; hereXY = null;
   });
   $('start').addEventListener('input', () => { hereXY = null; });
+  // [2026-11-30] 내가 갈 곳을 적으면, 그때는 쓰이지 않는 고르기(볼거리·바다·쇼핑·할랄, 시간, 많이 가는 곳·붐비는 곳)를 흐리게 보여 줌 (누를 수는 있음)
+  const dimUnused = () => {
+    const on = !!$('my').value.trim();
+    [...$('wants').querySelectorAll('[data-w=sight],[data-w=sea],[data-w=shop],[data-w=halal]'), $('pace').closest('.field'), $('prefer').closest('label'), $('quiet').closest('label')]
+      .forEach(el => el.classList.toggle('off', on));
+  };
+  $('my').addEventListener('input', dimUnused);
   $('here').addEventListener('click', () => {
     if (!navigator.geolocation) return msg('error', 'This browser cannot get your location. Please type a place.');
     msg('loading', 'Getting your location…');
@@ -241,14 +321,17 @@
     e.preventDefault();
     const wants = [...$('wants').querySelectorAll('[aria-pressed=true]')].map(b => b.dataset.w);
     const start = $('start').value.trim();
-    if (!wants.length) return msg('error', ERR.no_want);
+    const my = $('my').value.trim();
+    if (!wants.length && !my) return msg('error', ERR.no_want);
     if (!start && !hereXY) return msg('error', ERR.no_start);
     const q = new URLSearchParams({ start, want: wants.join(','), pace: $('pace').querySelector('[aria-pressed=true]').dataset.p, quiet: $('quiet').checked ? '1' : '0', prefer: $('prefer').checked ? '1' : '0', lang: 'en' });
     if (hereXY) q.set('start_xy', hereXY);
+    if (my) { q.set('my', my); if ($('keep').checked) q.set('keep', '1'); }      // [2026-11-30] 내가 갈 곳 직접 넣기
+    if ($('kfood').checked) q.set('kfood', '1');
     $('go').disabled = true; $('result').style.display = 'none'; msg('loading', 'Planning your route… (a few seconds)');
     try {
       const d = await (await fetch('/api/trip?' + q.toString())).json();
-      if (!d.success) { msg('error', ERR[d.code] || ERR.error); return; }
+      if (!d.success) { msg('error', (ERR[d.code] || ERR.error) + (d.code === 'my_not_found' ? ' ' + skippedText(d, false) : '')); return; }
       msg(); last = d; render(d);
     } catch (err) { msg('error', ERR.error); }
     finally { $('go').disabled = false; }
@@ -268,6 +351,7 @@
     return t;
   }
   function stopHTML(s, i) {
+    if (s.kind === 'my') return myStopHTML(s, i);      // [2026-11-30] 내가 넣은 곳
     const street = (s.kind === 'food' || s.kind === 'cafe') && !s.partner;      // 가게 한 곳이 아니라 '가게가 모인 거리'
     const head = s.name_en ? esc(s.name_en) : street ? esc(KIND[s.kind]) : `<span class="ko">${esc(s.name)}</span>`;
     let h = `<li class="stop"><div class="n num">${i + 1}</div><div class="body"><h3>${head}</h3>`;
@@ -286,6 +370,7 @@
       h += `<p><b class="num">${esc(s.count)}</b> ${s.kind === 'cafe' ? 'cafes' : 'restaurants'} within 200 m` + (s.kinds && s.kinds.length ? `: ${esc(s.kinds.join(', '))}` : '') + '</p>';
       if (s.examples && s.examples.length) h += `<p class="sub">e.g. <span class="ko">${esc(s.examples.slice(0, 3).join(', '))}</span></p>`;
       h += '<p class="sub">Chosen by how many places are clustered together, not by ratings. Pick one you like when you get there.</p>';
+      if (s.korean) h += `<p class="sub">${T.koreanStreet}</p>`;
     }
     if (s.kind === 'halal' && !s.partner) h += '<p class="sub">Found by searching restaurant names. Please check halal certification with the restaurant.</p>';
     if (s.address) h += `<p class="sub ko">${esc(s.address)}</p>`;
@@ -348,6 +433,7 @@
     if (d.missing && d.missing.length) notes += `<p class="note">Not enough found nearby: ${esc(d.missing.map(k => KIND[k] || k).join(', '))}.</p>`;
     if (d.quiet) notes += '<p class="note">Areas with fewer tourists were chosen first.</p>';
     if (d.prefer_hit) notes += '<p class="note">Sights popular with international visitors were put first (you can turn this off above).</p>';
+    notes += myNotes(d);
     $('notes').innerHTML = notes;
     howShown = false;
     let h = `<li class="stop home"><div class="n">Start</div><div class="body"><h3 class="ko">${esc(d.start.name)}</h3></div></li>`;
@@ -374,6 +460,7 @@
       'Places and routes are looked up fresh each time. Your location and searches are not saved.',
       'Routes, times, fares and safety information are calculated from public data for reference only and do not guarantee safety. Check conditions on site. In an emergency call 112 (police) or 119 (ambulance, fire).',
     ].filter(Boolean).map(t => `<li>${t}</li>`).join('');
+    if (d.mode === 'my') $('fine').insertAdjacentHTML('afterbegin', `<li>${T.fineNear}</li>`);
     // [2026-11-28] 제휴 가게는 코스에 넣지 않고, 코스 아래에 '광고'로 따로 보여 줌 (광고가 추천을 바꾸지 않게)
     const ad = d.ad, adEl = $('ad');
     adEl.hidden = !ad;
@@ -410,7 +497,7 @@
     $('fb').querySelectorAll('button').forEach(x => { x.setAttribute('aria-pressed', x === b); x.disabled = true; });
     try {
       await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rating: b.dataset.r, reasons: [], mode: 'trip', lang: 'en', themes: (last.wants || []).join('+') + ' ' + last.pace }) });
+        body: JSON.stringify({ rating: b.dataset.r, reasons: [], mode: 'trip', lang: 'en', themes: (last.wants || []).join('+') + ' ' + last.pace + (last.mode === 'my' ? ' my' : '') }) });
       $('fbDone').textContent = 'Thank you for your feedback!';
     } catch (err) { $('fbDone').textContent = ''; }
   });
@@ -443,12 +530,20 @@
       const pin = (p, label, cls) => { const el = document.createElement('div'); el.className = 'pin num ' + (cls || ''); el.textContent = label;
         const o = new kakao.maps.CustomOverlay({ position: LL(p), content: el, yAnchor: .5, xAnchor: .5 }); o.setMap(map); drawn.push(o); bounds.extend(LL(p)); };
       pin(d.start, 'S', 'home'); d.stops.forEach((s, i) => pin(s, String(i + 1)));
+      // [2026-11-30] 내가 넣은 곳 근처의 음식점(주황)·카페(초록)를 작은 점으로
+      d.stops.forEach(s => Object.keys(s.near || {}).forEach(k => (s.near[k].items || []).forEach(x => {
+        const el = document.createElement('div'); el.className = 'pin dot' + (k === 'cafe' ? ' cafe' : ''); el.title = x.name;
+        const o = new kakao.maps.CustomOverlay({ position: LL(x), content: el, yAnchor: .5, xAnchor: .5, zIndex: 0 }); o.setMap(map); drawn.push(o);
+      })));
       map.relayout(); map.setBounds(bounds, 40, 40, 40, 40);
     } catch (err) { $('kmap').style.display = 'none'; }
   }
 
   // 주소에 start 가 있으면 바로 계산 (숙소 QR 등에서 열 때)
   const u = new URLSearchParams(location.search);
+  if (u.get('my')) { $('my').value = u.get('my').slice(0, 200); dimUnused(); }
+  if (u.get('kfood') === '1') $('kfood').checked = true;
+  if (u.get('keep') === '1') $('keep').checked = true;
   if (u.get('start')) { $('start').value = u.get('start'); if (u.get('start_xy')) hereXY = u.get('start_xy'); $('f').requestSubmit(); }
 })();
 </script>

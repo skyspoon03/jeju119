@@ -5161,8 +5161,9 @@ def _how_to_get(s_lat, s_lng, lat, lng):
 
 SUGGEST_POI_BUDGET_S = float(os.environ.get("SUGGEST_POI_BUDGET_S", "2.0"))   # [추가 2026-10-24] 음식점 거리 찾기 검색 시간 한도
 
-def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3):
-    """반경 안을 촘촘히 훑어서 음식점(카페)이 가장 많이 모인 곳 k군데"""
+def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3, only=None):
+    """반경 안을 촘촘히 훑어서 음식점(카페)이 가장 많이 모인 곳 k군데
+    [2026-11-30] only = 가게 하나를 받아 True/False 를 돌려주는 함수. 주면 그 조건에 맞는 가게만 세어 모인 곳을 찾음 (하루 코스의 '한식만')"""
     step, r = 420.0, 300
     pts = []
     n = int(radius_m // step)
@@ -5179,6 +5180,7 @@ def _food_streets(c_lat, c_lng, radius_m, code="FD6", k=3):
         for p in pois:
             places.setdefault(p["id"], p)
     items = [p for p in places.values() if haversine_distance(c_lat, c_lng, p["lat"], p["lng"]) <= radius_m + 300]
+    if only: items = [p for p in items if only(p)]
     if len(items) < 5: return [], len(items)
     xy = np.array([to_meters(p["lat"], p["lng"]) for p in items])
     tree = cKDTree(xy)
