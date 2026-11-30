@@ -241,7 +241,7 @@
     noteKfoodFallback: 'No street with a cluster of Korean restaurants was found nearby, so this recommends where restaurants of any kind cluster.',
     koreanStreet: 'Only Korean restaurants were counted here (Kakao category "Korean").',
     errMy: 'Could not plan a route with the places you entered. Try another name, the Korean name or an address.',
-    fineNear: '"Restaurants / cafes nearby" are shops within 500 m of that place, listed by distance (Kakao place search), not by rating. "Korean" means restaurants in the Kakao category "Korean".',
+    fineNear: '"Restaurants / cafes nearby" are shops within 500 m of that place (1 km when fewer than 3 are found), listed by distance (Kakao place search), not by rating. "Korean" means restaurants in the Kakao category "Korean".',
   };
   KIND.my = T.myKind; ERR.my_not_found = T.errMy;
   const skippedText = (d, safe) => (d.my_skipped || []).map(x => T.skip(safe ? esc(x.name) : x.name, T.why[x.why] || T.why.not_found)).join(T.sep);

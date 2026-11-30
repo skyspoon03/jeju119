@@ -227,7 +227,7 @@
     noteKfoodFallback: '근처에 한식당이 모인 거리를 찾지 못해, 종류를 가리지 않고 음식점이 모인 곳을 추천했어요.',
     koreanStreet: "한식당만 세었어요 (카카오 분류가 '한식'인 곳).",
     errMy: '적어 주신 곳으로 코스를 짜지 못했어요. 다른 이름이나 주소로 적어 주세요.',
-    fineNear: "'근처 음식점·카페'는 그곳에서 500m 안의 가게를 가까운 순서로 보여 줘요 (카카오 장소 검색). 별점으로 추천하는 게 아니에요. '한식'은 카카오 분류가 '한식'인 음식점이에요.",
+    fineNear: "'근처 음식점·카페'는 그곳에서 500m 안(3곳도 안 되면 1km 안)의 가게를 가까운 순서로 보여 줘요 (카카오 장소 검색). 별점으로 추천하는 게 아니에요. '한식'은 카카오 분류가 '한식'인 음식점이에요.",
   };
   KIND.my = T.myKind; ERR.my_not_found = T.errMy;
   const skippedText = (d, safe) => (d.my_skipped || []).map(x => T.skip(safe ? esc(x.name) : x.name, T.why[x.why] || T.why.not_found)).join(T.sep);

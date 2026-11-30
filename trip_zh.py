@@ -64,6 +64,8 @@ KO2ZH = {
     "성산일출봉": "城山日出峰", "섭지코지": "涉地可支", "우도": "牛岛", "비자림": "榧子林", "카멜리아힐": "山茶花之丘",
     "이호테우해변": "梨湖海边", "삼양해수욕장": "三阳海水浴场", "중문색달해변": "中文穑达海边", "김녕해수욕장": "金宁海水浴场",
     "금능해수욕장": "金陵海水浴场", "표선해수욕장": "表善海水浴场", "서귀포매일올레시장": "西归浦每日偶来市场",
+    # [2026-11-30] 내가 갈 곳으로 자주 넣을 만한 곳 (카카오에 등록된 이름 그대로)
+    "제주동문시장": "济州东门市场", "제주국제공항": "济州国际机场", "제주시청": "济州市厅",
 }
 KIND_ZH = {"한식": "韩餐", "중식": "中餐", "일식": "日料", "양식": "西餐", "분식": "小吃", "치킨": "炸鸡", "술집": "酒馆",
            "카페": "咖啡", "육류,고기": "烤肉", "해물,생선": "海鲜", "국수": "面", "패스트푸드": "快餐", "간식": "点心",
@@ -90,6 +92,7 @@ KO2EN = {
     "서귀포자연휴양림": "Seogwipo Natural Recreation Forest", "제주현대미술관": "Jeju Museum of Contemporary Art",
     "제주절물자연휴양림": "Jeolmul Natural Recreation Forest", "서복전시관": "Seobok Exhibition Hall",
     "오설록티뮤지엄": "Osulloc Tea Museum", "에코랜드 테마파크": "Ecoland Theme Park",
+    "제주동문시장": "Jeju Dongmun Market", "제주국제공항": "Jeju International Airport", "제주시청": "Jeju City Hall",
 }
 KIND_EN = {"한식": "Korean", "중식": "Chinese", "일식": "Japanese", "양식": "Western", "분식": "Snacks (gimbap, tteokbokki)", "치킨": "Fried chicken", "술집": "Bar",
            "카페": "Cafe", "육류,고기": "BBQ / meat", "해물,생선": "Seafood", "국수": "Noodles", "패스트푸드": "Fast food", "간식": "Snacks",
@@ -119,6 +122,8 @@ MY_NAME_MAX = 40          # 한 곳 이름의 글자 수 한도
 MY_TEXT_MAX = 400         # 받는 글 전체의 글자 수 한도
 MY_SAME_M = 100.0         # 넣은 두 곳이 이 거리 안이면 같은 곳으로 봄
 NEAR_R_M = 500            # '근처'의 범위 (걸어서 7~8분)
+NEAR_WIDE_M = 1000        # [2026-11-30] 그 안에 가게가 NEAR_FEW 곳도 안 되면 이만큼 넓혀 한 번 더 찾음
+NEAR_FEW = 3              #  (실제 사이트에서 보니 성산일출봉은 카카오 좌표가 봉우리 쪽이라 500m 안에 음식점 1곳·카페 0곳, 섭지코지는 0곳이었음)
 NEAR_SHOW = 4             # 근처 가게를 몇 곳까지 보여 줄지
 KOREAN_FOOD = "한식"       # 카카오 분류 '음식점 > 한식'
 NEAR_BUDGET_S = 4.0       # 근처 가게 찾기를 기다리는 시간 한도. 넘으면 그 칸만 빼고 코스는 그대로 보여 줌
@@ -478,51 +483,64 @@ def register(app, M):
                 total = 반경 안 전체 수(카카오가 알려 준 값), checked = 실제로 살펴본 가까운 곳 수, more = 살펴보지 못한 곳이 더 있음"""
                 if not M.KAKAO_API_KEY: return None
                 only_korean = korean and kind == "food"
-                docs, total, is_end = [], None, True
-                try:
-                    for page in ((1, 2, 3) if only_korean else (1, 2)):
-                        if not _near_quota_ok():
-                            if page == 1: return None
-                            is_end = False; break
-                        rr = M._HTTP.get("https://dapi.kakao.com/v2/local/search/category.json", timeout=3,
-                                         headers={"Authorization": f"KakaoAK {M.KAKAO_API_KEY}"},
-                                         params={"category_group_code": ("CE7" if kind == "cafe" else "FD6"), "x": f"{p_lng:.6f}", "y": f"{p_lat:.6f}",
-                                                 "radius": NEAR_R_M, "sort": "distance", "size": 15, "page": page})
-                        if rr.status_code != 200:
-                            if page == 1: return None
-                            is_end = False; break
-                        js = rr.json() or {}
-                        meta = js.get("meta") or {}
-                        if total is None and isinstance(meta.get("total_count"), int): total = meta["total_count"]
-                        docs += js.get("documents") or []
-                        is_end = bool(meta.get("is_end", True))
-                        if is_end: break
-                except Exception as ex:
-                    print(f"⚠️ [하루 동선] 근처 가게 찾기 실패 (그냥 넘어감): {type(ex).__name__}: {ex}")
-                    if not docs: return None
-                    is_end = False
-                seen, shops = set(), []
-                for doc in docs:
+                def fetch(radius):
+                    """반경 안의 가게를 거리순으로 → (가게들, 카카오가 알려 준 전체 수, 더 못 본 곳이 있는지). 못 받으면 None"""
+                    docs, total, is_end = [], None, True
                     try:
-                        s_lat, s_lng = float(doc["y"]), float(doc["x"])
-                    except (KeyError, TypeError, ValueError):
-                        continue
-                    nm = str(doc.get("place_name") or "").strip()
-                    if not nm or doc.get("id") in seen or M._closed_name(nm): continue      # 이름 없는 곳·같은 곳·'(휴업중)' 표시가 붙은 곳은 뺌
-                    seen.add(doc.get("id"))
-                    d = hav(p_lat, p_lng, s_lat, s_lng)
-                    if d > NEAR_R_M + 50: continue
-                    path = [x.strip() for x in str(doc.get("category_name") or "").split(">") if x.strip()]
-                    shops.append({"name": nm, "path": path, "lat": s_lat, "lng": s_lng, "dist_m": int(d), "url": M._place_link(doc)})
-                shops.sort(key=lambda x: x["dist_m"])
+                        for page in ((1, 2, 3) if only_korean else (1, 2)):
+                            if not _near_quota_ok():
+                                if page == 1: return None
+                                is_end = False; break
+                            rr = M._HTTP.get("https://dapi.kakao.com/v2/local/search/category.json", timeout=3,
+                                             headers={"Authorization": f"KakaoAK {M.KAKAO_API_KEY}"},
+                                             params={"category_group_code": ("CE7" if kind == "cafe" else "FD6"), "x": f"{p_lng:.6f}", "y": f"{p_lat:.6f}",
+                                                     "radius": radius, "sort": "distance", "size": 15, "page": page})
+                            if rr.status_code != 200:
+                                if page == 1: return None
+                                is_end = False; break
+                            js = rr.json() or {}
+                            meta = js.get("meta") or {}
+                            if total is None and isinstance(meta.get("total_count"), int): total = meta["total_count"]
+                            docs += js.get("documents") or []
+                            is_end = bool(meta.get("is_end", True))
+                            if is_end: break
+                    except Exception as ex:
+                        print(f"⚠️ [하루 동선] 근처 가게 찾기 실패 (그냥 넘어감): {type(ex).__name__}: {ex}")
+                        if not docs: return None
+                        is_end = False
+                    seen, got = set(), []
+                    for doc in docs:
+                        try:
+                            s_lat, s_lng = float(doc["y"]), float(doc["x"])
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                        nm = str(doc.get("place_name") or "").strip()
+                        if not nm or doc.get("id") in seen or M._closed_name(nm): continue      # 이름 없는 곳·같은 곳·'(휴업중)' 표시가 붙은 곳은 뺌
+                        seen.add(doc.get("id"))
+                        d = hav(p_lat, p_lng, s_lat, s_lng)
+                        if d > radius + 50: continue
+                        path = [x.strip() for x in str(doc.get("category_name") or "").split(">") if x.strip()]
+                        got.append({"name": nm, "path": path, "lat": s_lat, "lng": s_lng, "dist_m": int(d), "url": M._place_link(doc)})
+                    got.sort(key=lambda x: x["dist_m"])
+                    return got, int(total or 0), not is_end
+                def usable(got):
+                    return [x for x in got if is_korean_food(x["path"])] if only_korean else got
+                radius = NEAR_R_M
+                res = fetch(radius)
+                if res is None: return None
+                if len(usable(res[0])) < NEAR_FEW:                 # 너무 적으면 한 번만 넓혀서 다시 (넓힌 쪽을 못 받으면 좁은 쪽 결과를 그대로 씀)
+                    wide = fetch(NEAR_WIDE_M)
+                    if wide is not None and len(usable(wide[0])) > len(usable(res[0])): radius, res = NEAR_WIDE_M, wide
+                shops, total, cut = res
                 checked = len(shops)
-                if only_korean: shops = [x for x in shops if is_korean_food(x["path"])]
+                shops = usable(shops)
                 def label(path):
                     """가게 종류 한 낱말: 우리가 번역해 둔 낱말 중 가장 자세한 것 (맨 끝 조각은 '스타벅스' 같은 상표일 때가 있음)"""
                     k = next((x for x in reversed(path[1:]) if x in KIND_ZH), path[1] if len(path) > 1 else None)
                     if not k: return None
                     return k if ko else (KIND_EN.get(k, k) if en else KIND_ZH.get(k, k))
-                out = {"radius_m": NEAR_R_M, "total": max(int(total or 0), checked), "checked": checked, "more": not is_end,
+                total = max(total, checked)
+                out = {"radius_m": radius, "total": total, "checked": checked, "more": bool(cut or total > checked),
                        "items": [{"name": x["name"], "kind": label(x["path"]), "dist_m": x["dist_m"], "lat": round(x["lat"], 6), "lng": round(x["lng"], 6),
                                   "url": x["url"]} for x in shops[:NEAR_SHOW]]}
                 if only_korean: out.update(korean=True, korean_n=len(shops))

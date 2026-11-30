@@ -228,7 +228,7 @@ def test_내가_갈_곳을_넣으면_그곳들로_코스를_짜고_근처_가게
     assert d["near_kinds"] == ["food", "cafe"]                                          # 음식점·카페를 따로 고르지 않았으면 둘 다
     for s in d["stops"]:
         f, c = s["near"]["food"], s["near"]["cafe"]
-        assert f["radius_m"] == 500 and f["total"] == 40 and f["more"] and len(f["items"]) == 4 and "korean" not in f
+        assert f["radius_m"] == 500 and f["total"] == 40 and f["more"] and f["checked"] == 29 and len(f["items"]) == 4 and "korean" not in f
         assert [x["dist_m"] for x in f["items"]] == sorted(x["dist_m"] for x in f["items"])          # 가까운 순서
         assert all(x["dist_m"] <= 550 and x["url"].startswith("https://place.map.kakao.com/") for x in f["items"])
         assert not any("휴업" in x["name"] for x in f["items"])                          # 쉬는 가게는 빼고
@@ -281,6 +281,19 @@ def test_한식만_고르기와_근처_가게를_못_받았을_때(client, monke
     _가짜_가게(monkeypatch, 고장=True)
     down = client.get("/api/trip", params=q).json()
     assert down["success"] and "near" not in down["stops"][0] and len(down["legs"]) == 2                           # 근처 가게를 못 받아도 코스는 나옴
+    # 근처에 가게가 3곳도 안 되면 1km 로 넓혀 한 번 더 찾음 (성산일출봉은 500m 안에 음식점이 1곳뿐이었음). 넓혀도 더 없으면 좁은 쪽 그대로
+    def sparse(url, **kw):
+        p = kw.get("params") or {}
+        if "category.json" in url and p.get("sort") == "distance":
+            lat, lng, r = float(p["y"]), float(p["x"]), float(p["radius"])
+            ds = [100, 600, 700, 800, 900] if p["category_group_code"] == "FD6" else [300]
+            docs = [{"id": f"w{m}", "place_name": f"먼집{m}", "category_name": "음식점 > 한식", "y": str(lat + m / 111320.0), "x": str(lng), "place_url": ""} for m in ds if m <= r]
+            return Fake.R({"documents": docs, "meta": {"is_end": True, "total_count": len(docs)}})
+        return Fake.get(url, **kw)
+    monkeypatch.setattr(main._HTTP, "get", sparse)
+    w = client.get("/api/trip", params=dict(q, want="food,cafe")).json()["stops"][0]["near"]
+    assert w["food"]["radius_m"] == 1000 and w["food"]["total"] == 5 and [x["name"] for x in w["food"]["items"]] == ["먼집100", "먼집600", "먼집700", "먼집800"]
+    assert w["cafe"]["radius_m"] == 500 and w["cafe"]["total"] == 1 and not w["cafe"]["more"]
     # 갈 곳을 안 넣었을 때: 한식당이 모인 거리가 없으면 종류 구분 없이 찾고 그렇다고 알려 줌 (시험 서버에는 음식점 자료가 없어 둘 다 못 찾음)
     auto = client.get("/api/trip", params={"start": "제주시청", "start_xy": "33.499621,126.531188", "lang": "ko", "want": "sight,food", "kfood": 1}).json()
     assert auto["success"] and auto["mode"] == "auto" and auto["kfood"] and auto["kfood_fallback"] and "food" in auto["missing"]

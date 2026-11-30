@@ -241,7 +241,7 @@
     noteKfoodFallback: '附近没有找到韩餐聚集的街，所以不分种类推荐了餐厅聚集的地方。',
     koreanStreet: '这里只统计了韩餐（Kakao 分类为“韩食”的餐厅）。',
     errMy: '无法按您填写的地方安排路线。请换一个名称，或输入韩文名称、地址。',
-    fineNear: '“附近的餐厅 / 咖啡店”是该地点 500 米内的店铺，按距离近的顺序显示（Kakao 地点搜索），不是按评分推荐。“韩餐”指 Kakao 分类为“韩食”的餐厅。',
+    fineNear: '“附近的餐厅 / 咖啡店”是该地点 500 米内（不到 3 家时扩大到 1 公里）的店铺，按距离近的顺序显示（Kakao 地点搜索），不是按评分推荐。“韩餐”指 Kakao 分类为“韩食”的餐厅。',
   };
   KIND.my = T.myKind; ERR.my_not_found = T.errMy;
   const skippedText = (d, safe) => (d.my_skipped || []).map(x => T.skip(safe ? esc(x.name) : x.name, T.why[x.why] || T.why.not_found)).join(T.sep);
