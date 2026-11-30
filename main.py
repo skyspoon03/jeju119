@@ -5030,6 +5030,50 @@ def _dish_shops(dish, c_lat, c_lng, radius_m, k, ref_name):
 
 SUN_WORDS = ("노을", "일몰", "석양", "해넘이", "일출", "해돋이", "해 지는", "해지는", "해 뜨는", "해뜨는")
 
+# [추가 2026-11-30] 넓은 말('실내 데이트', '아이랑 갈 곳', '비 올 때') — 가게 종류가 아니라 분위기·상황을 뜻해서 지도 분류로는 못 찾음
+#  예전: '실내' → 실내포장마차, '데이트' → 근처 식당 아무 곳, '아이랑 갈 곳' → 못 찾음
+#  이제: ① AI에게 "웹에서 찾아 장소 이름을 골라 오라"고 안내 → ② AI가 '확인: 이름1, 이름2'로 다시 부르면 지도에서 실제로 있는지 확인
+#        → ③ 확인된 곳만, 왜 골랐는지(글·링크)와 함께 추천. 우리 서버는 블로그를 직접 검색하지 않음
+#        (카카오 답변: 다음 검색 결과를 외부 AI로 보내는 것은 제한 — devtalk 151770, 2026-09-21)
+BROAD_WORDS = ("데이트", "실내", "아이랑", "아이와", "아이들", "아기랑", "애기랑", "애들", "비 올", "비올", "비 오는", "비오는", "비 와", "비와도",
+               "조용", "한적", "힐링", "이색", "핫플", "인생샷", "놀거리", "놀 거리", "커플", "혼자", "친구랑", "친구들", "가족", "분위기", "감성")
+_BROAD_STOP = {"갈", "곳", "데", "때", "한", "할", "만한", "좋은", "수", "있는", "볼", "놀", "쉴", "거", "것", "뭐", "어디", "추천", "장소", "코스", "스팟",
+               "하기", "하는", "가기", "갈만한", "가볼", "가볼만한", "이랑", "에서", "뭐가", "있어", "있을까", "해줘", "알려줘", "즐길", "거리", "즐길거리",
+               "할만한", "같이", "함께", "하기에", "하기좋은", "갈까", "어때", "제주", "제주도"}
+
+def _broad_rest(want):
+    """(넓은 말이 들어 있었는지, 넓은 말을 빼고 남는 구체적인 말). 예: '아이랑 갈 키즈카페' → (True, '키즈카페'), '실내 데이트' → (True, '')"""
+    w = str(want or "")
+    if not any(b in w for b in BROAD_WORDS): return False, w
+    for b in sorted(BROAD_WORDS, key=len, reverse=True): w = w.replace(b, " ")
+    toks = [t for t in re.split(r"\s+", _OTHER_FILLER.sub(" ", w)) if len(t) >= 2 and t not in _BROAD_STOP]
+    return True, " ".join(toks)
+
+def _web_hint(want, s_info, area_q):
+    region = area_q or ("서귀포" if s_info["lat"] < 33.37 else "제주시")
+    return {"query": f"{region} {str(want).strip()}" if region.startswith("제주") else f"제주 {region} {str(want).strip()}",
+            "verify": "확인: 이름1, 이름2, 이름3"}
+
+_VERIFY_RE = re.compile(r"^\s*(확인|검증|verify|确认)\s*[:：]\s*(.+)$", re.I | re.S)
+
+def _verify_places(names, c_lat, c_lng):
+    """AI가 웹에서 찾아 온 장소 이름을 지도에서 확인. (확인된 후보, 못 찾은 이름, 보낸 이름 수)
+    이름이 통째로 맞는 곳만 받음 — AI가 지어낸 이름이나 문 닫은 곳이 추천으로 나가지 않게"""
+    names = [n.strip() for n in re.split(r"[,，、|/\n]", str(names or "")) if n.strip()][:6]
+    found = _parallel([(lambda q=n: search_place_candidates(q, limit=5)) for n in names])
+    cands, missing = [], []
+    for nm, lst in zip(names, found):
+        lst = [c for c in (lst or []) if c.get("category") not in ("주소", "버스 정류장")]
+        lst.sort(key=lambda c: (-_name_match_score(nm, c.get("name")), haversine_distance(c_lat, c_lng, c["lat"], c["lng"])))
+        if not lst or _name_match_score(nm, lst[0].get("name")) < 2:
+            missing.append(nm)
+            continue
+        c = lst[0]
+        if any(haversine_distance(c["lat"], c["lng"], q["lat"], q["lng"]) < 30 for q in cands): continue
+        cands.append({"name": c["name"], "type": c.get("category") or "장소", "address": c.get("address"), "lat": c["lat"], "lng": c["lng"],
+                      "url": c.get("url"), "asked": nm, "why": f"'{nm}'(으)로 찾아 지도에서 확인한 곳이에요"})
+    return cands, missing, len(names)
+
 def _want_kind(want):
     w = str(want or "")
     if _wants_lodging(w): return "숙소"
@@ -5322,11 +5366,30 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
         kind = _want_kind(want)
         c_lat, c_lng = c_info["lat"], c_info["lng"]
         cands, note = [], None
+        # [2026-11-30] '확인: 이름1, 이름2' → AI가 웹에서 찾아 온 이름을 지도에서 확인만 함
+        _vm = _VERIFY_RE.match(str(want or ""))
+        # 넓은 말: 구체적인 말이 함께 있으면 그 말로 찾고('아이랑 갈 키즈카페' → 키즈카페), 없으면 웹에서 찾아 오라고 안내
+        _orig_want, _hint, _broad_only = want, None, False
+        if kind == "기타" and not _vm and not end_xy:
+            _had, _rest = _broad_rest(want)
+            if _had and _rest: want = _rest
+            elif _had: _broad_only = True
 
-        _dish = _dish_word(want) if (kind in ("음식점", "기타") and not end_xy) else None
+        _dish = _dish_word(want) if (kind in ("음식점", "기타") and not end_xy and not _vm and not _broad_only) else None
         _dish_out = _dish_shops(_dish, c_lat, c_lng, radius_m or (3000 if not area_q else 4000), k,
                                 (c_info["name"] if area_q else "출발지")) if _dish else ([], None)
-        if kind in ("밤산책", "무장애"):
+        if _vm:
+            kind = "확인"
+            cands, _missing, _sent = _verify_places(_vm.group(2), c_lat, c_lng)
+            note = f"보낸 이름 {_sent}개 가운데 {len(cands)}개를 지도에서 확인했어요."
+            if _missing:
+                note += (f" 찾지 못한 이름: {', '.join(_short(m) for m in _missing)} — 이름이 다르거나 문을 닫았을 수 있어요. "
+                         "확인되지 않은 곳은 추천하지 마세요.")
+        elif _broad_only:
+            _hint = _web_hint(_orig_want, s_info, area_q)
+            note = (f"'{_short(want)}'처럼 분위기나 상황을 뜻하는 넓은 말은 지도 분류로 찾을 수 없어요. "
+                    "'박물관', '카페', '공원', '바다'처럼 장소 종류로 말해 주세요.")
+        elif kind in ("밤산책", "무장애"):
             cands, note = _data_spots(kind, c_lat, c_lng, s_info, area_q, radius_m, k, want=str(want))
         elif kind == "숙소":       # [2026-11-30] 숙소 찾기 (가격·후기 없이 위치·종류만)
             _R = int(radius_m or (2000 if area_q else 1500))
@@ -5453,6 +5516,14 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
             if not cands:
                 note = (f"근처에서 '{want}'에 맞는 곳을 찾지 못했어요. "
                         "'공원', '박물관', '바다', '시장', '약국'처럼 장소 종류로 말해 주세요.")
+            if kind == "기타" and not exy2 and (not cands or _mode == "name"):      # 지도로는 확실하지 않음 → 웹에서 찾아 확인하는 길도 안내
+                _hint = _web_hint(_orig_want, s_info, area_q)
+            if cands and want != _orig_want:
+                note = f"'{_short(_orig_want)}' 가운데 지도에서 찾을 수 있는 '{want}'(으)로 찾았어요. " + (note or "")
+            # '실내 관광지', '아이랑 갈 볼거리': 관광지는 보여 주되 '실내'·'아이랑'은 지도로 가릴 수 없음 → 웹에서 더 찾는 길도 안내
+            if kind == "관광지" and cands and not exy2 and any(b in str(_orig_want) for b in BROAD_WORDS):
+                _hint = _web_hint(_orig_want, s_info, area_q)
+                note = ((note + " ") if note else "") + "'실내'·'아이랑' 같은 조건은 지도 자료로 가릴 수 없어서, 가까운 관광지를 그대로 보여 드려요."
             if cands and kind == "바다" and any(x in str(want) for x in SUN_WORDS):
                 note = ("노을·일출 명소 자료는 따로 없어서 가까운 바닷가를 보여 드려요. "
                         "해가 뜨고 지는 방향과 시각은 직접 확인해 주세요." + (" " + note if note else ""))
@@ -5461,7 +5532,7 @@ def suggest(start: str = Query(...), want: str = Query(...), area: str = Query(N
             c["how"] = _how_to_get(s_info["lat"], s_info["lng"], c["lat"], c["lng"])
         return {"success": bool(cands), "kind": kind, "want": want, "start": s_info["name"],
                 "start_xy": f"{s_info['lat']:.6f},{s_info['lng']:.6f}", "area": (c_info["name"] if area_q else None),
-                "candidates": cands, "note": note, "error": (note if not cands else None),
+                "candidates": cands, "note": note, "error": (note if not cands else None), "web_hint": _hint,
                 "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
     finally:
         _new_kcache()

@@ -57,6 +57,23 @@ SUGGEST_REPLY_GUIDE = (
     "경로 종류는 선택지를 보여 주고 사용자가 고르게 하세요. 들를 곳을 찾은 경우 고른 곳들을 stops_xy·stops_name 에 넣으세요.")
 
 
+# [추가 2026-11-30] 넓은 말('실내 데이트', '아이랑 갈 곳'): AI가 웹에서 찾고 → 우리가 지도에서 확인 → 확인된 곳만 근거와 함께 추천
+#  우리 서버는 블로그를 직접 검색하지 않음 (카카오 다음 검색 결과는 외부 AI로 보낼 수 없다는 답변이 있음)
+def _web_hint_text(h, also=False):
+    head = ("\n\n💬 위 후보가 맞지 않으면 이렇게 더 찾을 수 있어요:" if also
+            else "\n\n💬 이 말은 지도 분류로는 못 찾아요. 이렇게 이어 가세요:")
+    return (head +
+            f"\n   1) 웹 검색 도구가 있으면 '{h.get('query')}'(으)로 검색해서, 여러 글에 함께 나오는 장소 이름 3~5곳을 고르세요 (협찬·광고 글에만 나오는 곳은 빼기)."
+            f"\n   2) 고른 이름을 suggest_places(start=같은 출발지, want='{h.get('verify')}') 로 다시 불러 지도에서 확인하세요. 확인되지 않은 곳은 추천하지 마세요."
+            "\n   3) 추천할 때 왜 골랐는지(어느 글에 나왔는지와 그 링크)를 붙이세요. 별점·가격·영업시간은 글에 적힌 것만 전하고 지어내지 마세요."
+            "\n   웹 검색 도구가 없으면 장소를 지어내지 말고, '박물관·카페·공원·바다'처럼 장소 종류를 골라 달라고 사용자에게 물어보세요.")
+
+VERIFY_REPLY_GUIDE = (
+    "\n\n💬 답하는 법: 지도에서 확인된 곳만 추천하세요. 후보마다 왜 골랐는지(웹에서 찾은 글의 제목과 링크)와 가는 방법을 한 줄씩 붙이고 "
+    "\"어디로 갈까요?\"라고 한 번만 물으세요. 별점·가격·영업시간은 글이나 카카오맵 링크에 적힌 것만 전하고 지어내지 마세요. "
+    "고르면 걸어서는 calculate_context_route(end=후보 이름, end_xy=후보 xy, start_xy=위 start_xy), 버스는 plan_bus_trip(같은 값).")
+
+
 # [수정 2026-10-15 #33] 처음 쓰는 사람(평가자 등)에게 서비스를 소개하는 도구
 SERVICE_INTRO = """제주 SAFE-119 소개 (사용자에게 3~5줄로 쉽게 풀어서 전하세요. 표나 긴 목록은 쓰지 마세요)
 
@@ -588,7 +605,7 @@ def suggest_places(start: Annotated[str, Field(description="Start (hotel, school
         res = _get(f"{FASTAPI_BASE_URL}/api/suggest", params=params, timeout=90).json()
         took = time.time() - t_start
         if not res.get("success"):
-            return f"🔎 {res.get('error') or '후보를 찾지 못했어요.'}"
+            return f"🔎 {res.get('error') or '후보를 찾지 못했어요.'}" + (_web_hint_text(res["web_hint"]) if res.get("web_hint") else "")
         head = f"🔎 {res['start']}에서 '{res['want']}'" + (f" ({res['area']} 쪽)" if res.get("area") else "") + " 후보 (start_xy=" + res["start_xy"] + f", 처리 {took:.1f}초)\n"
         lines = []
         for i, c in enumerate(res["candidates"], 1):
@@ -599,6 +616,8 @@ def suggest_places(start: Annotated[str, Field(description="Start (hotel, school
             if c.get("url"): line += f"\n   카카오맵: {c['url']}"
             if c.get("detour_m") is not None: line += f"\n   들렀다 가면 약 {c['detour_m']:,}m 더 걸어요"
             lines.append(line)
+        if res.get("kind") == "확인":      # [2026-11-30] AI가 웹에서 찾아 온 이름을 지도에서 확인한 결과
+            return head + "\n".join(lines) + (f"\n\nℹ️ {res['note']}" if res.get("note") else "") + VERIFY_REPLY_GUIDE
         if res.get("kind") == "숙소":      # [2026-11-30] 숙소는 '어디로 갈까요'가 아니라 '어디에 묵을까요'
             return (head + "\n".join(lines) + (f"\n\nℹ️ {res['note']}" if res.get("note") else "") +
                     "\n\n💬 답하는 법: 후보를 종류(호텔·펜션·게스트하우스 등)와 함께 한 줄씩 보여 주고, 카카오맵 링크를 붙이세요. "
@@ -606,6 +625,8 @@ def suggest_places(start: Annotated[str, Field(description="Start (hotel, school
                     "사용자가 숙소를 고르면 그 숙소를 출발지(start=숙소 이름, start_xy=그 후보의 xy)로 해서 "
                     "suggest_places(want='음식점'·'바다'·'밤 산책')나 calculate_context_route(해변·식당까지 가는 길, 밤 산책)를 제안하세요.")
         out = head + "\n".join(lines) + (f"\n\nℹ️ {res['note']}" if res.get("note") else "") + SUGGEST_REPLY_GUIDE
+        if res.get("web_hint"):          # 지도로는 확실하지 않은 말: 웹에서 찾아 확인하는 길도 함께 안내
+            out += _web_hint_text(res["web_hint"], also=True)
         if res.get("kind") in ("음식점", "카페"):
             out += ("\n   음식점·카페는 가게 하나가 아니라 가게가 몰려 있는 거리예요 (별점은 쓰지 않는다고 솔직하게 말하기). "
                     "도착해서 둘러보고 싶다면 그 거리에서 출발하는 20~30분 산책(calculate_context_route, end 비우고 minutes)도 할 수 있다고 알려 주세요.")

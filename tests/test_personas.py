@@ -214,8 +214,8 @@ def test_suggest_other_and_dish_use_the_new_picking(client, monkeypatch):
             return [_row("대춘해장국", "음식점 > 한식 > 해장국", 0.001), _row("광양해장국", "음식점 > 한식 > 해장국", 0.003)]
         if word == "약국":
             return [_row("온누리약국", "의료,건강 > 약국", 0.001), _row("시청약국", "의료,건강 > 약국", 0.002)]
-        if word == "실내":
-            return [_row("실내골프연습장", "스포츠,레저 > 골프 > 골프연습장", 0.002)]
+        if word == "풍경":
+            return [_row("풍경소리", "서비스,산업 > 사무실", 0.002)]
         return []
     monkeypatch.setattr(main, "_kakao_keyword_wide", wide)
     q = {"start": "제주시청", "start_xy": "33.4996,126.5312"}
@@ -224,8 +224,8 @@ def test_suggest_other_and_dish_use_the_new_picking(client, monkeypatch):
     j = client.get("/api/suggest", params={**q, "want": "해장국 맛집"}).json()
     assert j["kind"] == "음식종류" and ("해장국", "FD6") in calls and [c["name"] for c in j["candidates"]] == ["대춘해장국", "광양해장국"]
     assert "별점이나 후기로 고른 것이 아니에요" in j["note"] and all(c.get("url") for c in j["candidates"])
-    j = client.get("/api/suggest", params={**q, "want": "실내"}).json()
-    assert j["success"] and "그 말로 검색된 곳" in j["note"]                    # 확실하지 않으면 그렇다고 말함
+    j = client.get("/api/suggest", params={**q, "want": "풍경"}).json()
+    assert j["success"] and "그 말로 검색된 곳" in j["note"] and j["web_hint"]          # 확실하지 않으면 그렇다고 말하고, 웹에서 찾는 길도 안내
     j = client.get("/api/suggest", params={**q, "want": "조용한 곳"}).json()
     assert not j["success"] and "장소 종류로 말해 주세요" in j["error"]
 
@@ -261,3 +261,58 @@ def test_lodging_hotel_includes_resorts_and_dish_puts_direct_matches_first(clien
         _row("시청삼겹살", "음식점 > 한식 > 육류,고기 > 삼겹살", 0.0005), _row("광양해장국집", "음식점 > 한식 > 해장국", 0.002), _row("만성복해장국", "음식점 > 일식 > 복어", 0.003)])
     j = client.get("/api/suggest", params={"start": "제주시청", "start_xy": "33.4996,126.5312", "want": "해장국"}).json()
     assert [x["name"] for x in j["candidates"]] == ["광양해장국집", "만성복해장국", "시청삼겹살"]
+
+
+# [2026-11-30] 넓은 말: AI가 웹에서 찾고 → 우리가 지도에서 확인 → 확인된 곳만 추천
+def test_broad_words_are_split_from_concrete_ones():
+    assert main._broad_rest("실내 데이트") == (True, "")
+    assert main._broad_rest("비 올 때 갈 곳") == (True, "")
+    assert main._broad_rest("아이랑 갈 곳 추천해줘") == (True, "")
+    assert main._broad_rest("아이랑 갈 키즈카페") == (True, "키즈카페")
+    assert main._broad_rest("혼자 갈 술집") == (True, "술집")
+    assert main._broad_rest("약국") == (False, "약국")
+
+
+def test_broad_want_gives_a_web_hint_instead_of_a_random_place(client, monkeypatch):
+    called = []
+    monkeypatch.setattr(main, "_kakao_keyword_wide", lambda word, lat, lng, radius_m=0, code=None: called.append(word) or
+                        ([_row("블럭키즈카페", "서비스,산업 > 키즈카페", 0.002)] if word == "키즈카페" else [_row("실내포장마차", "음식점 > 술집 > 실내포장마차", 0.001)]))
+    q = {"start": "제주시청", "start_xy": "33.4996,126.5312"}
+    j = client.get("/api/suggest", params={**q, "want": "실내 데이트"}).json()
+    assert not j["success"] and not j["candidates"] and called == []                     # 실내포장마차를 추천하지 않음 (지도 검색도 안 함)
+    assert j["web_hint"]["query"] == "제주시 실내 데이트" and j["web_hint"]["verify"].startswith("확인:")
+    j = client.get("/api/suggest", params={**q, "want": "아이랑 갈 키즈카페"}).json()
+    assert j["success"] and [c["name"] for c in j["candidates"]] == ["블럭키즈카페"] and "키즈카페" in j["note"] and not j["web_hint"]
+
+
+def test_verify_mode_only_returns_places_that_exist_on_the_map(client, monkeypatch):
+    def cands(query, limit=4):
+        book = {"아르떼뮤지엄": [{"name": "아르떼뮤지엄 제주", "category": "전시관", "address": "애월읍", "lat": 33.3968, "lng": 126.3451, "xy": "33.396800,126.345100", "url": "https://place.map.kakao.com/3"}],
+                "넥슨컴퓨터박물관": [{"name": "넥슨컴퓨터박물관", "category": "박물관", "address": "노형동", "lat": 33.4717, "lng": 126.4860, "xy": "33.471700,126.486000", "url": "https://place.map.kakao.com/4"}],
+                "제주실내데이트파크": [{"name": "제주시청", "category": "시청", "address": "이도이동", "lat": 33.4996, "lng": 126.5312, "xy": "33.499600,126.531200", "url": None}]}
+        return [dict(c) for c in book.get(query, [])]
+    monkeypatch.setattr(main, "search_place_candidates", cands)
+    j = client.get("/api/suggest", params={"start": "제주시청", "start_xy": "33.4996,126.5312",
+                                           "want": "확인: 아르떼뮤지엄, 넥슨컴퓨터박물관, 제주실내데이트파크, 없는곳"}).json()
+    assert j["success"] and j["kind"] == "확인"
+    assert [c["name"] for c in j["candidates"]] == ["아르떼뮤지엄 제주", "넥슨컴퓨터박물관"]      # 지어낸 이름은 다른 곳으로 바꿔치기하지 않고 뺌
+    assert "제주실내데이트파크" in j["note"] and "없는곳" in j["note"] and "추천하지 마세요" in j["note"]
+    assert all(c["xy"] and c["how"] for c in j["candidates"])
+
+
+def test_mcp_text_for_broad_and_verified_results(monkeypatch):
+    import mcp_server
+    fn = getattr(mcp_server.suggest_places, "fn", mcp_server.suggest_places)
+    class R:
+        def __init__(self, js): self._js = js
+        def json(self): return self._js
+    monkeypatch.setattr(mcp_server, "_get", lambda *a, **k: R({"success": False, "error": "넓은 말은 지도 분류로 찾을 수 없어요.",
+                                                             "web_hint": {"query": "제주시 실내 데이트", "verify": "확인: 이름1, 이름2, 이름3"}}))
+    out = fn(start="제주시청", want="실내 데이트")
+    assert "'제주시 실내 데이트'" in out and "want='확인: 이름1, 이름2, 이름3'" in out and "지어내지 말고" in out
+    monkeypatch.setattr(mcp_server, "_get", lambda *a, **k: R({"success": True, "kind": "확인", "want": "확인: 아르떼뮤지엄", "start": "제주시청",
+        "start_xy": "33.499600,126.531200", "area": None, "note": "보낸 이름 1개 가운데 1개를 지도에서 확인했어요.",
+        "candidates": [{"name": "아르떼뮤지엄 제주", "type": "전시관", "xy": "33.396800,126.345100", "address": "애월읍", "url": "https://place.map.kakao.com/3",
+                        "why": "'아르떼뮤지엄'(으)로 찾아 지도에서 확인한 곳이에요", "how": {"text": "직선 20.6km — 버스 추천"}}]}))
+    out = fn(start="제주시청", want="확인: 아르떼뮤지엄")
+    assert "아르떼뮤지엄 제주 [전시관]" in out and "지도에서 확인된 곳만 추천" in out and "링크" in out
