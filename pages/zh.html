@@ -247,6 +247,7 @@
     trBus: (no, from, to, n, m) => `${no} 路：${from} 上车 → ${to} 下车（${n} 站，约 ${m} 分钟）`,
     trWalk: (m, min) => `步行约 ${m} 米（约 ${min} 分钟）`,
     trSlow: w => `这条公交路线比较慢（步行约 ${w} 分钟）`,
+    trFoot: n => `其中步行约 ${n} 分钟`,
     trSrc: '这是 Kakao 地图公交路线查询的结果，实际时间可能不同。', trOpen: '在 Kakao 地图中查看',
     skip: (name, why) => `${name}（${why}）`,
     why: { not_found: '没有找到', out_of_jeju: '不在济州', island: '需要坐船', at_start: '就是出发地', same: '和另一个地方是同一处', too_many: '最多 5 个' },
@@ -426,6 +427,7 @@
     const nos = rides.map(s => '<span class="num ko">' + esc(s.no) + '</span>').join(' → ');
     let h = `<div class="line"><span class="ic">🚌</span><div><b>${T.trTitle(nos, x.transfers)}</b> · ${T.trMin('<span class="num">' + x.min + '</span>')}`
       + (x.fare ? ` · <b class="num">${T.trFare(won(x.fare))}</b>` : '')
+      + (x.foot_min >= 5 ? ` · ${T.trFoot('<span class="num">' + x.foot_min + '</span>')}` : '')
       + (x.slow ? `<small>${T.trSlow('<span class="num">' + x.walk_min + '</span>')}</small>` : '');
     x.steps.forEach(s => {
       h += '<small>' + (s.type === 'bus'

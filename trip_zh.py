@@ -135,6 +135,7 @@ def _transit_quota_ok():
 
 
 TRANSIT_NEAR_BEST_MIN = 10       # 가장 빠른 길보다 이만큼(분)까지 느린 길 가운데 가장 싼 길을 고름
+TRANSIT_XFER_WON = 2500        # 길을 고를 때 갈아타기 한 번을 이만큼의 요금으로 침 (낯선 곳에서 갈아타는 것은 관광객에게 부담이라서)
 
 
 NIGHT_BUS_DAY = (5 * 60, 21 * 60)   # 이름에 '심야'가 붙었는데 첫차·막차를 모르는 버스는 05:00~21:00 에는 안 다닌다고 봄
@@ -158,7 +159,7 @@ def bus_not_now(name, now_min=None):
 
 def parse_transit(js, walk_min_limit=None, skip_nos=(), not_now=None):
     """카카오 '대중교통 경로 조회' 응답 → 화면에 보여 줄 한 가지 길. 쓸 만한 길이 없으면 None
-    고르는 법: 가장 빠른 길보다 10분 안으로 느린 길들 가운데 가장 싼 길 → 갈아타는 횟수가 적은 길 → 빠른 길.
+    고르는 법: 가장 빠른 길보다 10분 안으로 느린 길들 가운데 '요금 + 갈아타는 횟수 × 2,500원'이 가장 작은 길 → 빠른 길.
       (실제 사이트에서 공항 → 시내 구간에 5,000원짜리 시티투어 버스(1111번)가 먼저 나왔음. 비슷하게 빠른 일반 버스가 있으면 그쪽을 보여 줌)
     walk_min_limit(분)보다 오래 걸리는 길, skip_nos(운행을 멈춘 번호)·not_now(번호 → 지금 못 타면 True)에 걸리는 버스를 타는 길은 쓰지 않음"""
     if not isinstance(js, dict) or js.get("status") != "OK": return None
@@ -182,7 +183,8 @@ def parse_transit(js, walk_min_limit=None, skip_nos=(), not_now=None):
                     cars = [c for c in cars if str(c["name"]).strip() not in skip] if skip else cars
                     if not_now: cars = [c for c in cars if not not_now(str(c["name"]).strip())]
                     if not cars or len(names) < 2: raise ValueError("버스 번호나 정류장이 없음")
-                    steps.append({"type": "bus", "no": str(cars[0]["name"]).strip()[:20], "also": [str(c["name"]).strip()[:20] for c in cars[1:4]],
+                    nos = list(dict.fromkeys(str(c["name"]).strip()[:20] for c in cars))      # 같은 번호가 여러 번 오면 한 번만 ('300 · 300 · 300'으로 보였음)
+                    steps.append({"type": "bus", "no": nos[0], "also": nos[1:4],
                                   "kind": (str(cars[0].get("type") or "").strip()[:10] or None), "board": names[0][:60], "alight": names[-1][:60],
                                   "n_stops": len(names) - 1, "min": mins, "m": dist})
             rides = [x for x in steps if x["type"] == "bus"]
@@ -190,7 +192,10 @@ def parse_transit(js, walk_min_limit=None, skip_nos=(), not_now=None):
             if not rides or total <= 0: continue
             if walk_min_limit is not None and total >= walk_min_limit: continue
             fare = (pr.get("fare") or {}).get("value")
-            cands.append({"src": "kakao", "min": total, "transfers": max(0, len(rides) - 1), "dist_m": int(float(pr.get("totalDistance") or 0)),
+            # 카카오의 전체 시간에는 정류장까지 걷는 시간이 들어 있는데 걷는 구간은 따로 안 올 때가 많음 → 전체에서 버스 타는 시간을 빼서 '걷기 약 N분'으로 알려 줌
+            #  (실제 사이트: 표선해수욕장 → 섭지코지가 '78분, 201번 24분'으로만 보였음. 카카오맵 화면은 '1시간 18분, 도보 54분')
+            foot = max(0, total - sum(x["min"] for x in rides))
+            cands.append({"src": "kakao", "min": total, "foot_min": foot, "transfers": max(0, len(rides) - 1), "dist_m": int(float(pr.get("totalDistance") or 0)),
                           "fare": int(fare) if isinstance(fare, (int, float)) and fare > 0 else None,
                           "walk_m": sum(x["m"] for x in steps if x["type"] == "walk"), "steps": steps})
         except (TypeError, ValueError, KeyError, AttributeError):      # 문서와 모양이 다른 응답은 버리고 다음 길을 봄
@@ -198,7 +203,9 @@ def parse_transit(js, walk_min_limit=None, skip_nos=(), not_now=None):
     if not cands: return None
     fastest = min(c["min"] for c in cands)
     pool = [c for c in cands if c["min"] <= fastest + TRANSIT_NEAR_BEST_MIN]
-    best = min(pool, key=lambda c: (c["fare"] if c["fare"] else 10 ** 9, c["transfers"], c["min"]))
+    # [2026-12-02] 갈아타기 한 번은 TRANSIT_XFER_WON 원만큼 비싼 것으로 쳐서 고름
+    #  (실제 사이트: 공항 → 성산일출봉에 '810-1 → 212, 오름 정류장에서 갈아타기, 112분 1,150원'이 나왔음. 카카오맵 첫 줄은 한 번에 가는 111번 110분 3,000원)
+    best = min(pool, key=lambda c: ((c["fare"] if c["fare"] else 10 ** 9) + c["transfers"] * TRANSIT_XFER_WON, c["min"]))
     # 걷는 시간의 60%보다 오래 걸리면 '오래 걸린다'고 알려 줌 (우리 계산의 버스와 같은 기준)
     if walk_min_limit is not None and best["min"] > walk_min_limit * 0.6:
         best["slow"] = True; best["walk_min"] = int(round(walk_min_limit))

@@ -247,6 +247,7 @@
     trBus: (no, from, to, n, m) => `Bus ${no}: ${from} → ${to} (${n} stop${n > 1 ? 's' : ''}, about ${m} min)`,
     trWalk: (m, min) => `walk about ${m} m (about ${min} min)`,
     trSlow: w => `This bus route is slow (walking takes about ${w} min)`,
+    trFoot: n => `incl. about ${n} min on foot`,
     trSrc: 'From Kakao Map transit directions. Actual times may differ.', trOpen: 'Open in Kakao Map',
     skip: (name, why) => `${name} (${why})`,
     why: { not_found: 'not found', out_of_jeju: 'outside Jeju', island: 'needs a ferry', at_start: 'same as your start', same: 'same as another place', too_many: 'up to 5 places' },
@@ -424,6 +425,7 @@
     const nos = rides.map(s => '<span class="num ko">' + esc(s.no) + '</span>').join(' → ');
     let h = `<div class="line"><span class="ic">🚌</span><div><b>${T.trTitle(nos, x.transfers)}</b> · ${T.trMin('<span class="num">' + x.min + '</span>')}`
       + (x.fare ? ` · <b class="num">${T.trFare(won(x.fare))}</b>` : '')
+      + (x.foot_min >= 5 ? ` · ${T.trFoot('<span class="num">' + x.foot_min + '</span>')}` : '')
       + (x.slow ? `<small>${T.trSlow('<span class="num">' + x.walk_min + '</span>')}</small>` : '');
     x.steps.forEach(s => {
       h += '<small>' + (s.type === 'bus'

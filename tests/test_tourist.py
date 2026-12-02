@@ -449,6 +449,15 @@ def test_버스_길은_카카오_대중교통_결과를_먼저_쓴다(client, mo
     assert pick(rt("3004(심야)", 20 * 60, 1150), rt("315", 40 * 60, 1150), not_now=낮)["steps"][0]["no"] == "315"
     assert pick(rt("3004(심야)", 20 * 60, 1150), not_now=낮) is None                                       # 남는 길이 없으면 우리 계산으로 넘어감
     assert pick(rt("3004(심야)", 20 * 60, 1150), rt("315", 40 * 60, 1150), not_now=밤)["steps"][0]["no"] == "3004(심야)"
+    # 한 번에 가는 길과 갈아타는 길이 비슷하게 빠르면: 갈아타기 한 번을 2,500원으로 쳐서 고름 (공항 → 성산: 111번 110분 3,000원 / 810-1 → 212 112분 1,150원)
+    two = lambda a, b, sec, fare: {"properties": {"totalTime": sec, "fare": {"value": fare}}, "steps": [rt(a, sec // 2, 0)["steps"][0], rt(b, sec // 2 - 300, 0)["steps"][0]]}
+    assert pick(rt("111", 110 * 60, 3000), two("810-1", "212", 112 * 60, 1150))["transfers"] == 0
+    assert pick(rt("1111", 35 * 60, 5000), two("315", "316", 40 * 60, 1150))["transfers"] == 1          # 한 번에 가도 훨씬 비싸면 갈아타는 쪽
+    # 전체 시간에서 버스 타는 시간을 뺀 것이 걷는 시간. 같은 번호가 여러 번 오면 한 번만
+    f = pick(two("810-1", "212", 112 * 60, 1150))
+    assert f["foot_min"] == 112 - 56 - 51 and f["min"] == 112
+    dup = rt("300", 46 * 60, 1150); dup["steps"][0]["properties"]["vehicles"] = [{"name": n} for n in ("300", "300", "301", "300")]
+    assert (pick(dup)["steps"][0]["no"], pick(dup)["steps"][0]["also"]) == ("300", ["301"])
     slow = pick(rt("295", 73 * 60, 1150), walk_min_limit=84)
     assert slow["slow"] and slow["walk_min"] == 84 and "slow" not in pick(rt("295", 30 * 60, 1150), walk_min_limit=84)   # 걷는 시간의 60%를 넘으면 '오래 걸린다'고 알려 줌
     for bad in (None, {}, {"status": "OK"}, {"status": "OK", "routes": [{"properties": {"totalTime": "x"}, "steps": "?"}]},
