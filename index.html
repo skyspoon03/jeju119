@@ -113,6 +113,15 @@
   .pageLinks { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 14px 22px 22px; font-size: 13px; }   /* [2026-11-27] 링크가 늘어 한 줄에 안 들어가면 다음 줄로 */
   .pageLinks a { color: var(--sub); text-decoration: none; }
   .pageLinks a:hover { color: var(--ink); text-decoration: underline; }
+  /* [2026-12-02] 하루 코스 입구 */
+  .tripEntry { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; text-decoration: none;
+               background: var(--lamp-soft, #FBE3C9); color: var(--ink); border: 1px solid transparent; }
+  .tripEntry:hover, .tripEntry:focus-visible { border-color: var(--lamp, #EE7A1A); }
+  .tripEntry .ic { flex: none; width: 36px; height: 36px; border-radius: 50%; background: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+  .tripEntry .tx { flex: 1; min-width: 0; }
+  .tripEntry b { display: block; font-size: 15.5px; font-weight: 800; letter-spacing: -.2px; }
+  .tripEntry small { display: block; font-size: 12.5px; color: var(--sub); margin-top: 1px; word-break: keep-all; overflow-wrap: anywhere; }
+  .tripEntry .ar { flex: none; font-size: 22px; font-weight: 700; color: var(--lamp, #EE7A1A); }
   #helpBtn, #langBtn { flex: none; border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 6px 12px;
              font-size: 13px; color: var(--sub); cursor: pointer; }
   #helpBtn:hover, #langBtn:hover { color: var(--ink); border-color: var(--faint); }
@@ -543,6 +552,12 @@
       </div>
     </div>
     <div class="block" id="searchBlock">
+      <!-- [2026-12-02] 하루 코스로 가는 입구. 전에는 맨 아래 작은 글자 링크뿐이라 눈에 띄지 않았음 -->
+      <a class="tripEntry" id="tripEntry" href="/trip" target="_blank" data-zh-href="/zh">
+        <span class="ic" aria-hidden="true">🧭</span>
+        <span class="tx"><b data-zh="一日路线">하루 코스 짜기</b><small data-zh="输入住宿地点，安排附近的景点、美食和晚上回来的亮路">숙소만 적으면 볼거리·맛집·밤에 돌아오는 밝은 길까지 한 번에</small></span>
+        <span class="ar" aria-hidden="true">›</span>
+      </a>
       <form id="searchForm" autocomplete="off">
         <div class="seg" role="group" aria-label="안내 방식" data-zh-aria-label="导航方式">
           <button type="button" data-mode="route" aria-pressed="true" data-zh="导航" data-zh-title="路线导航">길안내</button>

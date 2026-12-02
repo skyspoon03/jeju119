@@ -461,7 +461,7 @@
       '“Busy / fewer tourists” comes from monthly average visitors per neighbourhood (Jeju Tourism Big Data Platform, mobile-phone data). It is not live crowd information.',
       `“Popular with international visitors” = the top ${d.aud_basis.sight_top} sights by international admissions in ${d.aud_basis.sight_year} (Jeju Province admission statistics, ${d.aud_basis.sights} ticketed sights). “Area with many international visitors” = the top ${d.aud_basis.dong_top} of ${d.aud_basis.dongs} neighbourhoods by international visitors (mobile-phone data, monthly average ${esc(d.aud_basis.months[0])} to ${esc(d.aud_basis.months[1])}; small-area figures for international visitors are less precise). Free places such as beaches and markets have no admission count.`,
       `There is no public data on which individual shops visitors from each country go to, so we only tell places apart at the level of sights and neighbourhoods.`,
-      '“Partner (ad)” marks a shop that partners with this service. It is shown separately below the route, is never placed in the recommended route, and does not affect route safety scores.',
+      (d.ad ? '“Partner (ad)” marks a shop that partners with this service. It is shown separately below the route, is never placed in the recommended route, and does not affect route safety scores.' : ''),      // [2026-12-02] 광고 칸이 나갔을 때만 이 설명을 보여 줌
       'Places and routes are looked up fresh each time. Your location and searches are not saved.',
       'Routes, times, fares and safety information are calculated from public data for reference only and do not guarantee safety. Check conditions on site. In an emergency call 112 (police) or 119 (ambulance, fire).',
     ].filter(Boolean).map(t => `<li>${t}</li>`).join('');

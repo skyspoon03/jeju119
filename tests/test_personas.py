@@ -100,11 +100,19 @@ def test_night_return_carries_facility_name():
     assert "Jeju International Airport" in open("pages/en.html", encoding="utf-8").read()
 
 
-def test_partner_shop_is_never_a_course_stop(client):
+def test_partner_shop_is_never_a_course_stop(client, monkeypatch):
     """[2026-11-28] 광고는 그냥 광고일 뿐, 추천 코스에는 넣지 않음. 전에는 숙소 3km 안에 제휴 가게가 있으면 식사 자리를 그 가게로 채웠음
     (동문시장에서 출발해도 버스로 2.6km 가서 먹으라고 나옴). 이제는 코스 아래에 '광고'로 따로 보여 줌"""
+    import trip_zh
     main._AD_MEM.clear(); main._AD_PENDING.clear()
     partner = main._load_partners()[0]
+    # [2026-12-02] 하루 코스 아래의 광고 칸은 꺼 둠 (지도 '장소 찾기'의 광고 칸은 그대로). 꺼져 있으면 광고를 보내지도, 나간 횟수를 세지도 않음
+    off = client.get("/api/trip", params={"start": "제주시청", "want": "sight,food,cafe", "pace": "half", "lang": "ko"}).json()
+    assert off["success"] and off["ad"] is None and not trip_zh.TRIP_AD_ON
+    assert not [p for p in client.get("/api/ads/stats").json()["partners"] if p["id"] == partner["id"] and p["shown"]]
+    assert client.get("/api/search", params={"q": "제주시청 주변 음식점"}).json()["ad"]["label"] == "광고"      # 지도 쪽 광고 칸은 그대로
+    main._AD_MEM.clear(); main._AD_PENDING.clear()
+    monkeypatch.setattr(trip_zh, "TRIP_AD_ON", True)                            # 아래는 다시 켰을 때의 동작
     for lang in ("zh", "ko", "en"):
         for pace in ("half", "day"):
             js = client.get("/api/trip", params={"start": "제주시청", "want": "sight,food,cafe", "pace": pace, "lang": lang}).json()

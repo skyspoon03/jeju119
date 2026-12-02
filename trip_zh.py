@@ -115,6 +115,8 @@ SHOP_SPOTS = [
 NIGHT_RETURN_BETAS = (1.0, 3.0)      # 숙소로 돌아가는 밝은 길을 자체 엔진으로 잴 때 써 볼 어두움 벌점 (지도 화면의 실험값과 같음)
 
 HOME_SKIP_M = 150.0       # 출발지에서 이 거리 안의 구경거리는 코스에 넣지 않음 (이미 그 자리에 있음)
+# [2026-12-02] 하루 코스 아래의 광고 칸을 끔 (지도 '장소 찾기'의 광고 칸과 광고 안내 페이지는 그대로). 다시 켜려면 서버 설정에 TRIP_AD=1
+TRIP_AD_ON = os.environ.get("TRIP_AD", "0").strip() == "1"
 
 # [2026-11-30] 내가 갈 곳 직접 넣기
 MY_MAX = 5                # 직접 넣는 곳은 5곳까지 (가장 덜 돌아가는 순서를 다 따져 보는데, 5곳이면 120가지)
@@ -388,7 +390,7 @@ def register(app, M):
                 #   반나절 코스는 식사가 한 번이라 추천 음식점 거리가 아예 빠졌음. 실제 사이트에서 코스 33개 중 5개가 그랬음)
                 #  → 가장 가까운 제휴 가게 한 곳을 응답의 'ad' 에 따로 담고, 화면은 코스 아래에 '광고' 딱지를 붙여 따로 보여 줌
                 ad = None
-                for p in M._load_partners():
+                for p in (M._load_partners() if TRIP_AD_ON else []):
                     d = hav(lat, lng, float(p["lat"]), float(p["lng"]))
                     if d > 3000: continue
                     kinds = p.get("kinds") or []
