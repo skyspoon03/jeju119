@@ -134,10 +134,17 @@ def _transit_quota_ok():
         return True
 
 
-def parse_transit(js, walk_min_limit=None):
+TRANSIT_NEAR_BEST_MIN = 10       # 가장 빠른 길보다 이만큼(분)까지 느린 길 가운데 가장 싼 길을 고름
+
+
+def parse_transit(js, walk_min_limit=None, skip_nos=()):
     """카카오 '대중교통 경로 조회' 응답 → 화면에 보여 줄 한 가지 길. 쓸 만한 길이 없으면 None
-    버스를 타는 길 중 맨 앞(카카오가 먼저 권하는 것)을 고름. walk_min_limit(분)보다 오래 걸리면 쓰지 않음 (걷는 게 빠른 길)"""
+    고르는 법: 가장 빠른 길보다 10분 안으로 느린 길들 가운데 가장 싼 길 → 갈아타는 횟수가 적은 길 → 빠른 길.
+      (실제 사이트에서 공항 → 시내 구간에 5,000원짜리 시티투어 버스(1111번)가 먼저 나왔음. 비슷하게 빠른 일반 버스가 있으면 그쪽을 보여 줌)
+    walk_min_limit(분)보다 오래 걸리는 길, skip_nos(운행을 멈춘 번호)를 타는 길은 쓰지 않음"""
     if not isinstance(js, dict) or js.get("status") != "OK": return None
+    skip = {str(x) for x in skip_nos}
+    cands = []
     for r in js.get("routes") or []:
         try:
             pr = r.get("properties") or {}
@@ -153,21 +160,29 @@ def parse_transit(js, walk_min_limit=None):
                     names = [str(x.get("name") or "").strip() for x in (sp.get("stops") or []) if isinstance(x, dict)]
                     names = [x for x in names if x]
                     cars = [x for x in (sp.get("vehicles") or []) if isinstance(x, dict) and str(x.get("name") or "").strip()]
+                    cars = [c for c in cars if str(c["name"]).strip() not in skip] if skip else cars
                     if not cars or len(names) < 2: raise ValueError("버스 번호나 정류장이 없음")
                     steps.append({"type": "bus", "no": str(cars[0]["name"]).strip()[:20], "also": [str(c["name"]).strip()[:20] for c in cars[1:4]],
                                   "kind": (str(cars[0].get("type") or "").strip()[:10] or None), "board": names[0][:60], "alight": names[-1][:60],
                                   "n_stops": len(names) - 1, "min": mins, "m": dist})
-            rides = [s for s in steps if s["type"] == "bus"]
+            rides = [x for x in steps if x["type"] == "bus"]
             total = int(round(float(pr.get("totalTime") or 0) / 60.0))
             if not rides or total <= 0: continue
             if walk_min_limit is not None and total >= walk_min_limit: continue
             fare = (pr.get("fare") or {}).get("value")
-            return {"src": "kakao", "min": total, "transfers": max(0, len(rides) - 1), "dist_m": int(float(pr.get("totalDistance") or 0)),
-                    "fare": int(fare) if isinstance(fare, (int, float)) and fare > 0 else None,
-                    "walk_m": sum(s["m"] for s in steps if s["type"] == "walk"), "steps": steps}
+            cands.append({"src": "kakao", "min": total, "transfers": max(0, len(rides) - 1), "dist_m": int(float(pr.get("totalDistance") or 0)),
+                          "fare": int(fare) if isinstance(fare, (int, float)) and fare > 0 else None,
+                          "walk_m": sum(x["m"] for x in steps if x["type"] == "walk"), "steps": steps})
         except (TypeError, ValueError, KeyError, AttributeError):      # 문서와 모양이 다른 응답은 버리고 다음 길을 봄
             continue
-    return None
+    if not cands: return None
+    fastest = min(c["min"] for c in cands)
+    pool = [c for c in cands if c["min"] <= fastest + TRANSIT_NEAR_BEST_MIN]
+    best = min(pool, key=lambda c: (c["fare"] if c["fare"] else 10 ** 9, c["transfers"], c["min"]))
+    # 걷는 시간의 60%보다 오래 걸리면 '오래 걸린다'고 알려 줌 (우리 계산의 버스와 같은 기준)
+    if walk_min_limit is not None and best["min"] > walk_min_limit * 0.6:
+        best["slow"] = True; best["walk_min"] = int(round(walk_min_limit))
+    return best
 
 
 # [2026-12-02] 하루 코스 아래의 광고 칸을 끔 (지도 '장소 찾기'의 광고 칸과 광고 안내 페이지는 그대로). 다시 켜려면 서버 설정에 TRIP_AD=1
@@ -518,7 +533,7 @@ def register(app, M):
                     # [2026-11-26] 걸어가는 것보다 느리거나 지금 다니지 않는 버스는 보여 주지 않음 (5km 구간에 '버스 80~94분'이 나왔음)
                     # [2026-12-02] 카카오 대중교통 길을 받았으면 그것을 보여 주고(여러 번 갈아타는 길 포함), 못 받았을 때만 아래 우리 계산을 씀
                     t_js, t_url = transit_by.get(i) or (None, None)
-                    tr = parse_transit(t_js, walk_min_limit=road / 67.0)
+                    tr = parse_transit(t_js, walk_min_limit=road / 67.0, skip_nos=bus.DISCONTINUED)
                     if tr:
                         if t_url: tr["url"] = t_url
                         leg["transit"] = tr

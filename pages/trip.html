@@ -232,6 +232,7 @@
     trFare: w => `${w}원`,
     trBus: (no, from, to, n, m) => `${no}번: ${from}에서 타서 ${to}에서 내려요 (${n}정류장, 약 ${m}분)`,
     trWalk: (m, min) => `걸어서 약 ${m}m (약 ${min}분)`,
+    trSlow: w => `이 버스 길은 오래 걸려요 (걸어가면 약 ${w}분)`,
     trSrc: '카카오맵 대중교통 길찾기 결과예요. 실제 시간은 달라질 수 있어요.', trOpen: '카카오맵에서 보기',
     skip: (name, why) => `${name}(${why})`,
     why: { not_found: '찾지 못함', out_of_jeju: '제주 밖', island: '배를 타야 하는 곳', at_start: '출발지와 같은 곳', same: '다른 곳과 같은 곳', too_many: '5곳까지만 넣을 수 있음' },
@@ -397,7 +398,8 @@
     const rides = x.steps.filter(s => s.type === 'bus');
     const nos = rides.map(s => '<span class="num ko">' + esc(s.no) + '</span>').join(' → ');
     let h = `<div class="line"><span class="ic">🚌</span><div><b>${T.trTitle(nos, x.transfers)}</b> · ${T.trMin('<span class="num">' + x.min + '</span>')}`
-      + (x.fare ? ` · <b class="num">${T.trFare(won(x.fare))}</b>` : '');
+      + (x.fare ? ` · <b class="num">${T.trFare(won(x.fare))}</b>` : '')
+      + (x.slow ? `<small>${T.trSlow('<span class="num">' + x.walk_min + '</span>')}</small>` : '');
     x.steps.forEach(s => {
       h += '<small>' + (s.type === 'bus'
         ? T.trBus('<span class="ko">' + esc(s.no) + (s.also && s.also.length ? ' · ' + esc(s.also.join(' · ')) : '') + '</span>', '<span class="ko">' + esc(s.board) + '</span>', '<span class="ko">' + esc(s.alight) + '</span>', s.n_stops, s.min)

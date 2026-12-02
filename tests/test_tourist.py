@@ -434,6 +434,14 @@ def test_버스_길은_카카오_대중교통_결과를_먼저_쓴다(client, mo
     # 걷는 것보다 오래 걸리는 길, 모양이 다른 응답은 쓰지 않음
     js = {"status": "OK", "routes": [{"properties": {"totalTime": 3600, "fare": {"value": 1150}}, "steps": [{"properties": {"type": "BUS", "time": 600, "distance": 3000, "stops": [{"name": "가"}, {"name": "나"}], "vehicles": [{"name": "1"}]}}]}]}
     assert trip_zh.parse_transit(js)["min"] == 60 and trip_zh.parse_transit(js, walk_min_limit=50) is None
+    # 여러 길이 오면: 가장 빠른 길보다 10분 안으로 느린 길 가운데 가장 싼 길 (5,000원짜리 시티투어 버스보다 비슷하게 빠른 일반 버스)
+    rt = lambda no, sec, fare: {"properties": {"totalTime": sec, "fare": {"value": fare}}, "steps": [{"properties": {"type": "BUS", "time": sec, "distance": 5000, "stops": [{"name": "가"}, {"name": "나"}], "vehicles": [{"name": no}]}}]}
+    pick = lambda *rs, **kw: trip_zh.parse_transit({"status": "OK", "routes": list(rs)}, **kw)
+    assert pick(rt("1111", 35 * 60, 5000), rt("315", 41 * 60, 1150))["steps"][0]["no"] == "315"          # 6분 느리지만 훨씬 쌈
+    assert pick(rt("1111", 35 * 60, 5000), rt("315", 50 * 60, 1150))["steps"][0]["no"] == "1111"         # 15분이나 느리면 빠른 쪽
+    assert pick(rt("1112", 20 * 60, 1150), rt("315", 40 * 60, 1150), skip_nos={"1112"})["steps"][0]["no"] == "315"   # 운행을 멈춘 번호는 쓰지 않음
+    slow = pick(rt("295", 73 * 60, 1150), walk_min_limit=84)
+    assert slow["slow"] and slow["walk_min"] == 84 and "slow" not in pick(rt("295", 30 * 60, 1150), walk_min_limit=84)   # 걷는 시간의 60%를 넘으면 '오래 걸린다'고 알려 줌
     for bad in (None, {}, {"status": "OK"}, {"status": "OK", "routes": [{"properties": {"totalTime": "x"}, "steps": "?"}]},
                 {"status": "OK", "routes": [{"properties": {"totalTime": 600}, "steps": [{"properties": {"type": "BUS", "stops": [{"name": "가"}], "vehicles": []}}]}]}):
         assert trip_zh.parse_transit(bad) is None
