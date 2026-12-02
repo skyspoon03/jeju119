@@ -227,6 +227,12 @@
     xferMin: m => `약 ${m}분 (걷기·기다리기·갈아타기 포함)`,
     xferLeg: (no, from, to) => `${no}번: ${from}에서 타서 ${to}에서 내려요`,
     xferWalk: m => `갈아탈 때 약 ${m}m 걸어요`,
+    trTitle: (nos, n) => `${nos}번 버스` + (n ? ` (갈아타기 ${n}번)` : ''),
+    trMin: m => `약 ${m}분`,
+    trFare: w => `${w}원`,
+    trBus: (no, from, to, n, m) => `${no}번: ${from}에서 타서 ${to}에서 내려요 (${n}정류장, 약 ${m}분)`,
+    trWalk: (m, min) => `걸어서 약 ${m}m (약 ${min}분)`,
+    trSrc: '카카오맵 대중교통 길찾기 결과예요. 실제 시간은 달라질 수 있어요.', trOpen: '카카오맵에서 보기',
     skip: (name, why) => `${name}(${why})`,
     why: { not_found: '찾지 못함', out_of_jeju: '제주 밖', island: '배를 타야 하는 곳', at_start: '출발지와 같은 곳', same: '다른 곳과 같은 곳', too_many: '5곳까지만 넣을 수 있음' },
     noteSkipped: '코스에 넣지 못한 곳: ',
@@ -386,6 +392,20 @@
       + `<small>${r.dark_n ? `이 길에도 어두운 구간이 <span class="num">${r.dark_n}</span>곳 있어요 (모두 약 ${km(r.dark_m)})` : '이 길에는 어두운 구간이 없어요'}`
       + `${r.short_dark_m > r.dark_m ? `. 가장 짧은 길은 약 ${km(r.short_dark_m)}가 어두워서 이 길을 추천해요` : ''}. ‘어두운 구간’은 200m 안에 가로등이 5개보다 적은 곳이고, 공공 가로등 자료로 계산한 참고 정보예요 (리조트·시설이 따로 단 조명은 자료에 없어요).</small></div></div>`;
   }
+  // [2026-12-02] 카카오맵 대중교통 길찾기 결과: 버스 번호들, 전체 시간·요금, 구간마다 타고 내리는 정류장
+  function transitHTML(x) {
+    const rides = x.steps.filter(s => s.type === 'bus');
+    const nos = rides.map(s => '<span class="num ko">' + esc(s.no) + '</span>').join(' → ');
+    let h = `<div class="line"><span class="ic">🚌</span><div><b>${T.trTitle(nos, x.transfers)}</b> · ${T.trMin('<span class="num">' + x.min + '</span>')}`
+      + (x.fare ? ` · <b class="num">${T.trFare(won(x.fare))}</b>` : '');
+    x.steps.forEach(s => {
+      h += '<small>' + (s.type === 'bus'
+        ? T.trBus('<span class="ko">' + esc(s.no) + (s.also && s.also.length ? ' · ' + esc(s.also.join(' · ')) : '') + '</span>', '<span class="ko">' + esc(s.board) + '</span>', '<span class="ko">' + esc(s.alight) + '</span>', s.n_stops, s.min)
+        : T.trWalk(Math.round(s.m / 10) * 10, s.min)) + '</small>';
+    });
+    h += `<small>${T.trSrc}` + (/^https:\/\//.test(x.url || '') ? ` <a target="_blank" rel="noopener" href="${esc(x.url)}">${T.trOpen}</a>` : '') + '</small>';
+    return h + busHow() + '</div></div>';
+  }
   // [2026-12-02] 한 번에 가는 버스가 없을 때: 한 번 갈아타는 방법 (첫 버스 → 두 번째 버스)
   function xferHTML(x) {
     const sfx = T.nameKey ? T.nameKey.replace('name', '') : '';      // '_zh' / '_en' / ''
@@ -402,7 +422,9 @@
            + `<small><a href="${esc(l.map_url)}">${(night || l.night_return) ? '밝은 길로 가는 길 보기' : '걷는 길 보기'}</a></small></div></div>` + nightReturn(l) + '</li>';
     }
     let h = '<li class="leg">' + carHTML(l);
-    if (l.bus) {
+    if (l.transit) {
+      h += transitHTML(l.transit);      // [2026-12-02] 카카오맵 대중교통 길 (여러 번 갈아타는 길 포함)
+    } else if (l.bus) {
       const b = l.bus, fare = b.fare ? (b.fare[0] === b.fare[1] ? won(b.fare[0]) : won(b.fare[0]) + '~' + won(b.fare[1])) + '원' : '';
       h += `<div class="line"><span class="ic">버스</span><div><b><span class="num">${esc(b.no)}</span>번 버스</b> · 약 <span class="num">${b.min}</span>분 (걷기·기다리는 시간 포함)`
          + (fare ? ` · <b class="num">${fare}</b>` : '')
@@ -438,11 +460,13 @@
     $('tl').innerHTML = h;
     const rides = d.legs.filter(l => l.mode === 'ride');
     // [2026-11-27] 버스로 다닐 때 / 택시로 다닐 때 차비를 나란히 (실태조사: 외국인 불만 3위가 '음식 가격', 주 교통수단이 택시·버스)
-    const busLegs = rides.filter(l => l.bus && l.bus.fare);
-    const bLo = busLegs.reduce((a, l) => a + l.bus.fare[0], 0), bHi = busLegs.reduce((a, l) => a + l.bus.fare[1], 0);
+    // 구간의 버스 요금: 카카오 대중교통 길이면 그 요금(갈아타기 포함), 아니면 우리 계산의 한 번에 가는 버스 요금
+    const fareOf = l => (l.transit && l.transit.fare) ? [l.transit.fare, l.transit.fare] : ((l.bus && l.bus.fare) || null);
+    const busLegs = rides.filter(fareOf);
+    const bLo = busLegs.reduce((a, l) => a + fareOf(l)[0], 0), bHi = busLegs.reduce((a, l) => a + fareOf(l)[1], 0);
     let cost = rides.length ? `차를 타는 구간을 모두 택시로 가면 대략 <b class="num">${won(rides.reduce((a, l) => a + l.taxi.low, 0))}~${won(rides.reduce((a, l) => a + l.taxi.high, 0))}</b>원 (차 한 대)` : '모두 걸어서 갈 수 있어요.';
     if (rides.length && busLegs.length === rides.length) cost += `<br>모두 버스로 가면 한 사람에 대략 <b class="num">${bLo === bHi ? won(bLo) : won(bLo) + '~' + won(bHi)}</b>원`;
-    else if (rides.length && busLegs.length) cost += `<br>차를 타는 <span class="num">${rides.length}</span>구간 중 <span class="num">${busLegs.length}</span>구간은 한 번에 가는 버스가 있어요 (한 사람에 대략 <span class="num">${bLo === bHi ? won(bLo) : won(bLo) + '~' + won(bHi)}</span>원). 나머지는 갈아타거나 택시를 타야 해요`;
+    else if (rides.length && busLegs.length) cost += `<br>차를 타는 <span class="num">${rides.length}</span>구간 중 <span class="num">${busLegs.length}</span>구간은 버스로 갈 수 있어요 (한 사람에 대략 <span class="num">${bLo === bHi ? won(bLo) : won(bLo) + '~' + won(bHi)}</span>원). 나머지는 갈아타거나 택시를 타야 해요`;
     $('total').innerHTML = cost;
     const fb = d.fare_basis;
     $('fine').innerHTML = [

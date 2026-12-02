@@ -386,3 +386,57 @@ def test_한_번에_가는_버스가_없으면_갈아타는_방법을_보여_준
     for p in ("/zh", "/trip", "/en"):
         h = client.get(p).text
         assert "function xferHTML" in h and "l.bus2" in h, p
+
+
+def _카카오_대중교통(monkeypatch, 상태="OK", 고장=False):
+    """카카오 '대중교통 경로 조회'를 가짜로: 문서에 나온 모양 그대로 (걷기 → 버스 → 걷기 → 버스 → 버스 → 걷기, 두 번 갈아탐)"""
+    calls = []
+    def get(url, **kw):
+        if "routing/publictraffic" in url:
+            calls.append(dict(kw.get("params") or {}))
+            if 고장: return Fake.R({}, 500)
+            bus_step = lambda no, typ, stops, sec, m: {"properties": {"guidance": "", "type": "BUS", "distance": m, "time": sec, "stops": [{"name": s} for s in stops],
+                                                                   "vehicles": [{"name": no, "type": typ}]}, "path": {"points": []}}
+            walk = lambda m, sec: {"properties": {"guidance": "", "type": "WALKING", "distance": m, "time": sec, "stops": [], "vehicles": []}, "path": {"points": []}}
+            return Fake.R({"status": 상태, "properties": {"total": 1, "bus": 1, "subway": 0, "busAndSubway": 0, "landingURL": "https://map.kakao.com/link/by/traffic/x"},
+                           "routes": [{"properties": {"type": "BUS", "totalDistance": 23000, "totalTime": 63 * 60, "transfers": 2, "fare": {"value": 1150}},
+                                       "steps": [walk(20, 20), bus_step("820-2", "순환", ["산양 큰엉곶 입구", "조롱물", "테디밸리"], 23 * 60, 14000), walk(250, 240),
+                                                 bus_step("282", "간선", ["테디밸리", "동광", "중문관광단지"], 13 * 60, 7000), bus_step("510", "간선", ["중문관광단지", "중문색달해수욕장 입구"], 4 * 60, 1500), walk(400, 360)]}]} if 상태 == "OK" else {"status": 상태})
+        return Fake.get(url, **kw)
+    monkeypatch.setattr(main._HTTP, "get", get)
+    return calls
+
+
+def test_버스_길은_카카오_대중교통_결과를_먼저_쓴다(client, monkeypatch):
+    """[2026-12-02] 네이버 지도처럼 여러 번 갈아타는 길과 실제에 가까운 시간을 보여 주려고, 카카오맵 '대중교통 경로 조회'를 먼저 쓰고 못 받으면 우리 계산을 씀"""
+    import trip_zh
+    q = {"start": "산양큰엉곶", "start_xy": "33.290923,126.250631", "my": "중문색달해수욕장", "want": "food", "lang": "ko"}
+    calls = _카카오_대중교통(monkeypatch)
+    trip_zh._transit_quota.update(day=None, count=0, last_error=None)
+    d = client.get("/api/trip", params=q).json()
+    t = d["legs"][0]["transit"]
+    assert d["success"] and t["src"] == "kakao" and t["min"] == 63 and t["transfers"] == 2 and t["fare"] == 1150 and t["url"].startswith("https://map.kakao.com/")
+    assert [s["no"] for s in t["steps"] if s["type"] == "bus"] == ["820-2", "282", "510"]
+    b0 = next(s for s in t["steps"] if s["type"] == "bus")
+    assert b0["board"] == "산양 큰엉곶 입구" and b0["alight"] == "테디밸리" and b0["n_stops"] == 2 and b0["min"] == 23
+    assert [s["m"] for s in t["steps"] if s["type"] == "walk"] == [250, 400] and t["walk_m"] == 650        # 30m 안 되는 걷기는 뺌
+    assert "bus" not in d["legs"][0] and "bus2" not in d["legs"][0] and d["legs"][0]["taxi"]["low"] > 0      # 택시 요금은 그대로 함께 보여 줌
+    assert d["transit_info"] == {"on": True, "used": 2, "error": None} and len(calls) == 2                   # 가는 길·돌아오는 길 한 번씩만 부름
+    assert set(calls[0]) == {"start_x", "start_y", "end_x", "end_y"}                                         # 좌표만 보냄 (이름은 보내지 않음)
+    # 못 받으면(오류·결과 없음·하루 한도) 우리 계산으로
+    for kw in ({"고장": True}, {"상태": "NO_RESULTS"}):
+        _카카오_대중교통(monkeypatch, **kw)
+        f = client.get("/api/trip", params=q).json()
+        assert f["success"] and "transit" not in f["legs"][0] and f["transit_info"]["used"] == 0 and f["transit_info"]["error"]
+    c2 = _카카오_대중교통(monkeypatch)
+    monkeypatch.setattr(trip_zh, "TRANSIT_DAILY_LIMIT", 0)
+    assert "transit" not in client.get("/api/trip", params=q).json()["legs"][0] and not c2                    # 한도를 다 쓰면 부르지 않음
+    # 걷는 것보다 오래 걸리는 길, 모양이 다른 응답은 쓰지 않음
+    js = {"status": "OK", "routes": [{"properties": {"totalTime": 3600, "fare": {"value": 1150}}, "steps": [{"properties": {"type": "BUS", "time": 600, "distance": 3000, "stops": [{"name": "가"}, {"name": "나"}], "vehicles": [{"name": "1"}]}}]}]}
+    assert trip_zh.parse_transit(js)["min"] == 60 and trip_zh.parse_transit(js, walk_min_limit=50) is None
+    for bad in (None, {}, {"status": "OK"}, {"status": "OK", "routes": [{"properties": {"totalTime": "x"}, "steps": "?"}]},
+                {"status": "OK", "routes": [{"properties": {"totalTime": 600}, "steps": [{"properties": {"type": "BUS", "stops": [{"name": "가"}], "vehicles": []}}]}]}):
+        assert trip_zh.parse_transit(bad) is None
+    for p in ("/zh", "/trip", "/en"):
+        h = client.get(p).text
+        assert "function transitHTML" in h and "l.transit" in h and "fareOf" in h, p

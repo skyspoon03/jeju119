@@ -115,6 +115,61 @@ SHOP_SPOTS = [
 NIGHT_RETURN_BETAS = (1.0, 3.0)      # 숙소로 돌아가는 밝은 길을 자체 엔진으로 잴 때 써 볼 어두움 벌점 (지도 화면의 실험값과 같음)
 
 HOME_SKIP_M = 150.0       # 출발지에서 이 거리 안의 구경거리는 코스에 넣지 않음 (이미 그 자리에 있음)
+# [2026-12-02] 버스 길: 카카오맵 '대중교통 경로 조회'(2026-07-21 공개, 심사 없이 하루 1,000건 무료)를 먼저 씀.
+#  왜: 우리 계산은 한 번 갈아타기까지만 찾고 타는 시간도 어림값이라, 네이버 지도·카카오맵과 차이가 컸음
+#      (산양큰엉곶 → 중문색달해수욕장: 네이버 63분·두 번 갈아탐, 우리 143분). 못 받으면(한도·오류) 예전처럼 우리 계산을 씀.
+#  받은 결과는 그 요청에서만 쓰고 저장하지 않음. 끄려면 서버 설정에 TRIP_TRANSIT=0
+TRANSIT_ON = os.environ.get("TRIP_TRANSIT", "1").strip() != "0"
+TRANSIT_DAILY_LIMIT = int(os.environ.get("TRIP_TRANSIT_DAILY_LIMIT", "900"))
+_transit_quota = {"day": None, "count": 0, "last_error": None}
+
+
+def _transit_quota_ok():
+    if TRANSIT_DAILY_LIMIT <= 0: return False
+    today = _kst_now().strftime("%Y-%m-%d")
+    with _car_lock:
+        if _transit_quota["day"] != today: _transit_quota.update(day=today, count=0)
+        if _transit_quota["count"] >= TRANSIT_DAILY_LIMIT: return False
+        _transit_quota["count"] += 1
+        return True
+
+
+def parse_transit(js, walk_min_limit=None):
+    """카카오 '대중교통 경로 조회' 응답 → 화면에 보여 줄 한 가지 길. 쓸 만한 길이 없으면 None
+    버스를 타는 길 중 맨 앞(카카오가 먼저 권하는 것)을 고름. walk_min_limit(분)보다 오래 걸리면 쓰지 않음 (걷는 게 빠른 길)"""
+    if not isinstance(js, dict) or js.get("status") != "OK": return None
+    for r in js.get("routes") or []:
+        try:
+            pr = r.get("properties") or {}
+            steps = []
+            for st in r.get("steps") or []:
+                sp = (st.get("properties") if isinstance(st, dict) else None) or {}
+                typ = str(sp.get("type") or "").upper()
+                mins = max(1, int(round(float(sp.get("time") or 0) / 60.0)))
+                dist = int(float(sp.get("distance") or 0))
+                if typ == "WALKING":
+                    if dist >= 30: steps.append({"type": "walk", "m": dist, "min": mins})
+                elif typ in ("BUS", "SUBWAY"):
+                    names = [str(x.get("name") or "").strip() for x in (sp.get("stops") or []) if isinstance(x, dict)]
+                    names = [x for x in names if x]
+                    cars = [x for x in (sp.get("vehicles") or []) if isinstance(x, dict) and str(x.get("name") or "").strip()]
+                    if not cars or len(names) < 2: raise ValueError("버스 번호나 정류장이 없음")
+                    steps.append({"type": "bus", "no": str(cars[0]["name"]).strip()[:20], "also": [str(c["name"]).strip()[:20] for c in cars[1:4]],
+                                  "kind": (str(cars[0].get("type") or "").strip()[:10] or None), "board": names[0][:60], "alight": names[-1][:60],
+                                  "n_stops": len(names) - 1, "min": mins, "m": dist})
+            rides = [s for s in steps if s["type"] == "bus"]
+            total = int(round(float(pr.get("totalTime") or 0) / 60.0))
+            if not rides or total <= 0: continue
+            if walk_min_limit is not None and total >= walk_min_limit: continue
+            fare = (pr.get("fare") or {}).get("value")
+            return {"src": "kakao", "min": total, "transfers": max(0, len(rides) - 1), "dist_m": int(float(pr.get("totalDistance") or 0)),
+                    "fare": int(fare) if isinstance(fare, (int, float)) and fare > 0 else None,
+                    "walk_m": sum(s["m"] for s in steps if s["type"] == "walk"), "steps": steps}
+        except (TypeError, ValueError, KeyError, AttributeError):      # 문서와 모양이 다른 응답은 버리고 다음 길을 봄
+            continue
+    return None
+
+
 # [2026-12-02] 하루 코스 아래의 광고 칸을 끔 (지도 '장소 찾기'의 광고 칸과 광고 안내 페이지는 그대로). 다시 켜려면 서버 설정에 TRIP_AD=1
 TRIP_AD_ON = os.environ.get("TRIP_AD", "0").strip() == "1"
 
@@ -228,6 +283,25 @@ def register(app, M):
             return (d, t) if d > 0 else None
         except Exception:
             return None
+
+    def transit_leg(a, b):
+        """카카오 '대중교통 경로 조회'로 두 점 사이 버스 길을 받음 → (응답, 카카오맵에서 보는 주소). 못 받으면 (None, None).
+        좌표만 보내고(이름은 보내지 않음), 받은 값은 저장하지 않음"""
+        if not TRANSIT_ON or not M.KAKAO_API_KEY or not _transit_quota_ok(): return None, None
+        try:
+            rr = M._HTTP.get("https://dapi.kakao.com/v2/routing/publictraffic", timeout=4,
+                             headers={"Authorization": f"KakaoAK {M.KAKAO_API_KEY}"},
+                             params={"start_x": f"{a['lng']:.6f}", "start_y": f"{a['lat']:.6f}", "end_x": f"{b['lng']:.6f}", "end_y": f"{b['lat']:.6f}"})
+            if rr.status_code != 200:
+                _transit_quota["last_error"] = f"HTTP {rr.status_code}"
+                return None, None
+            js = rr.json() or {}
+            _transit_quota["last_error"] = None if js.get("status") == "OK" else str(js.get("status"))[:40]
+            url = str(((js.get("properties") or {}).get("landingURL")) or "")
+            return js, (url if url.startswith("https://") else None)
+        except Exception as ex:
+            _transit_quota["last_error"] = type(ex).__name__
+            return None, None
 
     AUD = tourism_data.audience()
     for _s in AUD["sights"].values():
@@ -408,8 +482,10 @@ def register(app, M):
                 pairs = [(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
                 straight = [hav(a["lat"], a["lng"], b["lat"], b["lng"]) for a, b in pairs]
                 ride_idx = [i for i, d in enumerate(straight) if d > WALK_LEG_M]
-                cars = M._parallel([(lambda i=i: car_leg(*pairs[i])) for i in ride_idx]) if ride_idx else []
-                car_by = dict(zip(ride_idx, cars or []))
+                # 차로 가는 거리(택시 요금용)와 버스 길(카카오 대중교통)을 한꺼번에 받음
+                both = M._parallel([(lambda i=i: car_leg(*pairs[i])) for i in ride_idx] + [(lambda i=i: transit_leg(*pairs[i])) for i in ride_idx]) if ride_idx else []
+                car_by = dict(zip(ride_idx, both[:len(ride_idx)]))
+                transit_by = dict(zip(ride_idx, both[len(ride_idx):]))
                 base = (M.PUBLIC_BASE_URL or "")
                 from urllib.parse import urlencode
                 lang_q = {} if (ko or en) else {"lang": "zh"}
@@ -440,6 +516,14 @@ def register(app, M):
                     except Exception:
                         opts = []
                     # [2026-11-26] 걸어가는 것보다 느리거나 지금 다니지 않는 버스는 보여 주지 않음 (5km 구간에 '버스 80~94분'이 나왔음)
+                    # [2026-12-02] 카카오 대중교통 길을 받았으면 그것을 보여 주고(여러 번 갈아타는 길 포함), 못 받았을 때만 아래 우리 계산을 씀
+                    t_js, t_url = transit_by.get(i) or (None, None)
+                    tr = parse_transit(t_js, walk_min_limit=road / 67.0)
+                    if tr:
+                        if t_url: tr["url"] = t_url
+                        leg["transit"] = tr
+                        legs.append(leg)
+                        continue
                     had_direct = bool(opts)
                     if opts and (opts[0].get("off_hours") or opts[0]["cost"] >= road / 67.0):
                         opts = []
@@ -495,6 +579,7 @@ def register(app, M):
                         "night": night, "time": now.strftime("%H:%M"), "stops": stops, "legs": legs, "total_m": int(total_m),
                         "missing": sorted(set(missing)),
                         "far": bool(extra.get("mode") == "my" and total_m >= MY_FAR_M),
+                        "transit_info": {"on": TRANSIT_ON, "used": sum(1 for l in legs if l.get("transit")), "error": _transit_quota["last_error"]},
                         "fare_basis": {"bus_asof": BUS_FARE_ASOF, "taxi_asof": TAXI_ASOF, "taxi_base": TAXI_BASE, "taxi_base_m": TAXI_BASE_M,
                                        "taxi_step_m": TAXI_STEP_M, "taxi_step_won": TAXI_STEP_WON},
                         **extra}
