@@ -409,7 +409,8 @@ def _카카오_대중교통(monkeypatch, 상태="OK", 고장=False):
 
 def test_버스_길은_카카오_대중교통_결과를_먼저_쓴다(client, monkeypatch):
     """[2026-12-02] 네이버 지도처럼 여러 번 갈아타는 길과 실제에 가까운 시간을 보여 주려고, 카카오맵 '대중교통 경로 조회'를 먼저 쓰고 못 받으면 우리 계산을 씀"""
-    import trip_zh
+    import bus, trip_zh
+    monkeypatch.setattr(bus, "_now_kst_min", lambda: 11 * 60)           # 오전 11시로 고정 (가짜 응답의 820-2번은 17:30 까지만 다녀서, 밤에 시험을 돌리면 걸러짐)
     q = {"start": "산양큰엉곶", "start_xy": "33.290923,126.250631", "my": "중문색달해수욕장", "want": "food", "lang": "ko"}
     calls = _카카오_대중교통(monkeypatch)
     trip_zh._transit_quota.update(day=None, count=0, last_error=None)
@@ -440,6 +441,14 @@ def test_버스_길은_카카오_대중교통_결과를_먼저_쓴다(client, mo
     assert pick(rt("1111", 35 * 60, 5000), rt("315", 41 * 60, 1150))["steps"][0]["no"] == "315"          # 6분 느리지만 훨씬 쌈
     assert pick(rt("1111", 35 * 60, 5000), rt("315", 50 * 60, 1150))["steps"][0]["no"] == "1111"         # 15분이나 느리면 빠른 쪽
     assert pick(rt("1112", 20 * 60, 1150), rt("315", 40 * 60, 1150), skip_nos={"1112"})["steps"][0]["no"] == "315"   # 운행을 멈춘 번호는 쓰지 않음
+    # 카카오는 출발 시각을 모르고 답하므로, 지금 안 다니는 버스(낮의 심야버스·운행을 멈춘 번호)는 우리 첫차·막차 표로 거름
+    낮, 밤 = (lambda n: trip_zh.bus_not_now(n, 12 * 60)), (lambda n: trip_zh.bus_not_now(n, 22 * 60 + 40))
+    assert 낮("3004(심야)") and 낮("3001") and 낮("3003 (심야)") and 낮("9999(심야)") and 낮("1112")
+    assert not 밤("3004(심야)") and not 밤("3001") and not 밤("9999(심야)") and 밤("1112")
+    assert not 낮("201") and not 낮("601") and not 낮("784-2") and not 낮("처음 보는 번호")              # 모르는 번호는 그대로 둠
+    assert pick(rt("3004(심야)", 20 * 60, 1150), rt("315", 40 * 60, 1150), not_now=낮)["steps"][0]["no"] == "315"
+    assert pick(rt("3004(심야)", 20 * 60, 1150), not_now=낮) is None                                       # 남는 길이 없으면 우리 계산으로 넘어감
+    assert pick(rt("3004(심야)", 20 * 60, 1150), rt("315", 40 * 60, 1150), not_now=밤)["steps"][0]["no"] == "3004(심야)"
     slow = pick(rt("295", 73 * 60, 1150), walk_min_limit=84)
     assert slow["slow"] and slow["walk_min"] == 84 and "slow" not in pick(rt("295", 30 * 60, 1150), walk_min_limit=84)   # 걷는 시간의 60%를 넘으면 '오래 걸린다'고 알려 줌
     for bad in (None, {}, {"status": "OK"}, {"status": "OK", "routes": [{"properties": {"totalTime": "x"}, "steps": "?"}]},
