@@ -440,8 +440,25 @@ def register(app, M):
                     except Exception:
                         opts = []
                     # [2026-11-26] 걸어가는 것보다 느리거나 지금 다니지 않는 버스는 보여 주지 않음 (5km 구간에 '버스 80~94분'이 나왔음)
+                    had_direct = bool(opts)
                     if opts and (opts[0].get("off_hours") or opts[0]["cost"] >= road / 67.0):
                         opts = []
+                    # [2026-12-02] 한 번에 가는 버스가 없으면 한 번 갈아타는 방법을 찾아 보여 줌 (산양큰엉곶 → 중문색달해수욕장처럼
+                    #  갈아타면 갈 수 있는데 '버스 없음'으로만 나왔음). 지금 안 다니는 버스가 끼었거나 걷는 것보다 느리면 보여 주지 않음
+                    if not had_direct:
+                        try:
+                            xf = bus.plan_transfer(a["lat"], a["lng"], b["lat"], b["lng"], max_options=1) if bus.BUS.get("ready") else []
+                        except Exception:
+                            xf = []
+                        if xf and not any(l.get("off_hours") for l in xf[0]["legs"]) and xf[0]["cost"] < road / 67.0:
+                            def _x(l):
+                                bn, an = bus.stop_names(l["board"].get("id")), bus.stop_names(l["alight"].get("id"))
+                                return {"no": l["route"]["no"], "kind": l.get("kind"), "ride_min": int(l["ride_min"]), "wait_min": l.get("wait_min"),
+                                        "board": l["board"]["name"], "board_zh": bn.get("zh"), "board_en": bn.get("en"),
+                                        "alight": l["alight"]["name"], "alight_zh": an.get("zh"), "alight_en": an.get("en")}
+                            leg["bus2"] = {"min": int(round(xf[0]["cost"])), "xfer_walk_m": int(xf[0].get("xfer_walk_m") or 0),
+                                           "walk_m": int(xf[0]["legs"][0].get("walk1_m", 0) + xf[0]["legs"][1].get("walk2_m", 0)),
+                                           "legs": [_x(l) for l in xf[0]["legs"]]}
                     if opts:
                         o = opts[0]
                         fare = BUS_FARE.get(o.get("kind"))

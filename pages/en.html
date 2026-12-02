@@ -236,6 +236,11 @@
     nearHow: 'Listed by distance, not by rating. No ads in this list.',
     dist: m => `about ${km(m)}`,
     walk: 'Brighter walk',
+    paren: s => ` (${s})`,
+    xferTitle: (a, b) => `Bus ${a} → Bus ${b} (1 transfer)`,
+    xferMin: m => `about ${m} min (incl. walking, waiting and the transfer)`,
+    xferLeg: (no, from, to) => `Bus ${no}: board at ${from} → get off at ${to}`,
+    xferWalk: m => `Walk about ${m} m to change buses`,
     skip: (name, why) => `${name} (${why})`,
     why: { not_found: 'not found', out_of_jeju: 'outside Jeju', island: 'needs a ferry', at_start: 'same as your start', same: 'same as another place', too_many: 'up to 5 places' },
     noteSkipped: 'Not included in the route: ',
@@ -406,6 +411,15 @@
       + `<small>${r.dark_n ? `This route still has <span class="num">${r.dark_n}</span> darker stretch(es), about ${km(r.dark_m)} in total` : 'No dark stretches on this route'}`
       + `${r.short_dark_m > r.dark_m ? `. The shortest way has about ${km(r.short_dark_m)} of dark road, so we suggest this one` : ''}. “Dark” means fewer than 5 street lights within 200 m, based on public street-light data (lights installed by resorts and other facilities are not in the data). For reference only.</small></div></div>`;
   }
+  // [2026-12-02] 한 번에 가는 버스가 없을 때: 한 번 갈아타는 방법 (첫 버스 → 두 번째 버스)
+  function xferHTML(x) {
+    const sfx = T.nameKey ? T.nameKey.replace('name', '') : '';      // '_zh' / '_en' / ''
+    const stop = (g, k) => `<span class="ko">${esc(g[k])}</span>` + (sfx && g[k + sfx] ? T.paren(esc(g[k + sfx])) : '');
+    const [a, b] = x.legs;
+    return `<div class="line"><span class="ic">🚌</span><div><b>${T.xferTitle('<span class="num ko">' + esc(a.no) + '</span>', '<span class="num ko">' + esc(b.no) + '</span>')}</b> · ${T.xferMin('<span class="num">' + x.min + '</span>')}`
+      + x.legs.map(g => `<small>${T.xferLeg('<span class="ko">' + esc(g.no) + '</span>', stop(g, 'board'), stop(g, 'alight'))}</small>`).join('')
+      + (x.xfer_walk_m > 30 ? `<small>${T.xferWalk('<span class="num">' + Math.round(x.xfer_walk_m / 10) * 10 + '</span>')}</small>` : '') + busHow() + '</div></div>';
+  }
   function carHTML(l) { return ''; }      // [2026-11-27] 한국어 페이지에서만 '차로 N분'을 먼저 보여 줌 (내국인은 렌터카를 주로 써서) — tools/build_trip_ko.py
   function legHTML(l, night) {
     if (l.mode === 'walk') {
@@ -419,6 +433,8 @@
          + (fare ? ` · <b class="num">${fare}</b>` : '')
          + (b.slow ? `<small>This bus is slow (walking takes about <span class="num">${b.walk_min}</span> min)</small>` : '')
          + `<small>Board at <span class="ko">${esc(b.board)}</span>${b.board_en ? ' (' + esc(b.board_en) + ')' : ''} → get off at <span class="ko">${esc(b.alight)}</span>${b.alight_en ? ' (' + esc(b.alight_en) + ')' : ''}</small>` + busHow() + '</div></div>';
+    } else if (l.bus2) {
+      h += xferHTML(l.bus2);      // [2026-12-02] 한 번 갈아타서 가는 방법
     } else {
       h += '<div class="line"><span class="ic">Bus</span><div>No direct bus found<small>You may need to transfer. See the link below</small></div></div>';
     }

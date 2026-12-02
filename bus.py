@@ -21,10 +21,7 @@ CACHE_DAYS = 3
 #  이 파일이 있으면 켤 때 TAGO 를 부르지 않음. 새로 만들기: python tools/save_bus_snapshot.py
 SNAPSHOT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "bus_routes.json")
 RETRY_MIN = 30          # 못 받았으면 이 시간(분)마다 다시 시도 (서버를 다시 켜지 않아도 돌아오게)
-# [수정 2026-10-30] 버스 종류마다 속도를 다르게 (예전엔 전부 20km/h 라 급행이 너무 오래 걸리게 나왔음. 공항→성산 111번이 155분)
-#  정류장 정차 포함 평균 속도의 어림값. 실제 운행 기록으로 맞춘 값이 아니라서 화면엔 '약 ○~○분' 범위로 보여 줌
-BUS_SPEED_KMH = {"급행": 32.0, "공항리무진": 32.0, "간선": 22.0, "지선": 18.0, "관광지순환": 18.0}
-BUS_SPEED_DEFAULT = 20.0
+# 타는 시간은 어림값이라(아래 RIDE_MIN_PER_KM 설명) 화면엔 '약 ○~○분' 범위로 보여 줌
 RIDE_RANGE = (0.8, 1.3)       # 어림값 범위 (빠르면 0.8배, 막히면 1.3배)
 WAIT_DEFAULT_MIN = 10         # 배차 간격을 모를 때 기다리는 시간(대략)
 NEAR_STOP_M = (500, 900, 1300)      # 출발지·목적지에서 이 거리 안의 정류장을 찾아봄 (없으면 더 넓게)
@@ -273,7 +270,7 @@ def _near(lat, lng, radius):
 
 def _ride_m(route, a, b):
     st = route["stops"]
-    return sum(_dist(st[i]["lat"], st[i]["lng"], st[i + 1]["lat"], st[i + 1]["lng"]) for i in range(a, b)) * 1.15
+    return sum(_dist(st[i]["lat"], st[i]["lng"], st[i + 1]["lat"], st[i + 1]["lng"]) for i in range(a, b)) * ROAD_FACTOR
 
 
 def kind_of(route_no):
@@ -295,10 +292,21 @@ def kind_of(route_no):
     return None
 
 
-def _speed_kmh(route, ride_m=None, n_stops=None):
-    """정류장 사이가 평균 2km 이상 벌어진 구간(공항 리무진처럼 띄엄띄엄 서는 버스)은 급행 속도로 봄"""
-    if ride_m and n_stops and ride_m / max(n_stops, 1) >= 2000: return BUS_SPEED_KMH["급행"]
-    return BUS_SPEED_KMH.get(kind_of(route.get("no")), BUS_SPEED_DEFAULT)
+# [2026-12-02] 타는 시간 어림을 '버스 종류별 속도'에서 '거리 + 정류장 수'로 바꿈.
+#  왜: 산양큰엉곶 → 동광환승정류장 820-2번(13정류장)이 63분으로 나왔는데 네이버 지도는 20분대였음.
+#      관광지순환을 시속 18km 로 봤기 때문인데, 시간표를 보면 정류장이 띄엄띄엄 있어 실제로는 훨씬 빠름.
+#  근거: 시간표가 있는 54개 노선에서 '시각이 적힌 정류장 사이'의 실제 시간 1,001개에 맞춤 (tools/fit_bus_ride.py)
+#        → 정류장 사이 직선거리 1km 마다 1.61분 + 정류장 하나마다 0.60분
+#        예전 방식은 실제의 1.18배(가운데 값)로 길게 봤고 오차가 35%, 새 방식은 1.00배·28%. 관광지순환은 1.30배·55% → 0.94배·40%
+#  그래도 어림값이라 화면에는 '약'과 범위로 보여 줌. 시간표가 있는 노선은 예전처럼 시간표의 시간을 씀
+RIDE_MIN_PER_KM = 1.61
+RIDE_MIN_PER_STOP = 0.60
+ROAD_FACTOR = 1.15            # _ride_m 이 직선거리 합에 곱하는 값 (길이 굽은 만큼)
+
+
+def _ride_min_est(ride_m, n_stops):
+    """타고 가는 시간(분) 어림. ride_m = _ride_m() 값(직선거리 합 × 1.15), n_stops = 지나는 정류장 수"""
+    return (ride_m / ROAD_FACTOR / 1000.0) * RIDE_MIN_PER_KM + max(0, n_stops) * RIDE_MIN_PER_STOP
 
 
 def _wait_min(route):
@@ -543,7 +551,7 @@ def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
                     ride = _ride_m(r, pa, pb)
                     # 걷는 시간(분속 67m) + 타고 가는 시간(버스 종류별 속도) + 기다림(배차 간격의 절반)
                     wait, _ = _wait_min(r)
-                    ride_t = ride / (_speed_kmh(r, ride, pb - pa) * 1000 / 60)
+                    ride_t = _ride_min_est(ride, pb - pa)
                     off = off_hours(r["no"])
                     bs = board_sched(r, pa, pb, after_min=w1 / 67.0) if has_tt else None
                     if bs:      # 시간표가 있으면 다음 버스까지 실제로 기다리는 시간과 시간표상 타는 시간
@@ -560,7 +568,7 @@ def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
         if best: break
     opts = sorted(best.values(), key=lambda o: o["rank"])[:max_options]
     for o in opts:
-        m = o["ride_m"] / (_speed_kmh(o["route"], o["ride_m"], o["n_stops"]) * 1000 / 60)
+        m = _ride_min_est(o["ride_m"], o["n_stops"])
         o["ride_min"] = max(1, int(round(m)))
         o["ride_min_range"] = [max(1, int(round(m * RIDE_RANGE[0]))), max(1, int(round(m * RIDE_RANGE[1])))]
         o["wait_min"], o["interval_text"] = _wait_min(o["route"])
@@ -598,7 +606,7 @@ def _leg(route, a, b, walk_before, walk_after, start_after_min=0.0):
     """노선 route 를 a 번째 정류장에서 타서 b 번째에서 내리는 한 구간 (plan() 결과와 같은 모양).
     start_after_min: 지금부터 이 구간의 출발 정류장으로 걸어가기 시작할 때까지 걸리는 시간 (갈아탈 때 두 번째 버스용)"""
     ride = _ride_m(route, a, b)
-    m = ride / (_speed_kmh(route, ride, b - a) * 1000 / 60)
+    m = _ride_min_est(ride, b - a)
     rng = [max(1, int(round(m * RIDE_RANGE[0]))), max(1, int(round(m * RIDE_RANGE[1])))]
     wait, iv = _wait_min(route)
     # [2026-11-02] 갈아탈 버스는 '지금'이 아니라 그 정류장에 도착할 무렵에 다니는지로 봄

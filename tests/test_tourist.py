@@ -331,3 +331,58 @@ def test_한식만_고르기와_근처_가게를_못_받았을_때(client, monke
     all_, n_all = main._food_streets(33.5, 126.53, 450)
     kor, n_kor = main._food_streets(33.5, 126.53, 450, only=lambda p: "한식" in p["kind"])
     assert n_all == 24 and n_kor == 12 and all_[0]["count_200m"] == 24 and kor[0]["count_200m"] == 12 and kor[0]["kinds"] == ["국수(12)"]
+
+
+def test_버스_타는_시간_어림은_시간표에_맞춘_값(monkeypatch):
+    """[2026-12-02] 산양큰엉곶 → 동광 820-2번이 63분으로 나왔음(네이버 지도 20분대). 관광지순환을 시속 18km 로 봤기 때문.
+    '거리 + 정류장 수'로 바꾸고, 두 숫자는 시간표가 있는 노선의 실제 시간에 맞춤. 숫자가 자료와 계속 맞는지 봄"""
+    import os, sys
+    import bus
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.join(root, "tools"))
+    import fit_bus_ride
+    monkeypatch.setattr(bus, "_weekend", lambda: False)                # 평일 시간표로 고정 (요일에 따라 결과가 흔들리지 않게)
+    bus._TT_DIR_CACHE.clear(); bus._TT_CACHE.clear()
+    try:
+        rows = fit_bus_ride.samples(bus)
+        assert len(rows) >= 800 and len({r[3] for r in rows}) >= 40
+        a, b = fit_bus_ride.fit(rows)
+        assert abs(a - bus.RIDE_MIN_PER_KM) <= 0.15 and abs(b - bus.RIDE_MIN_PER_STOP) <= 0.15, (a, b)   # 자료를 새로 받아 많이 달라졌으면 bus.py 의 숫자를 고칠 것
+        mid, err = fit_bus_ride.report(rows, bus.RIDE_MIN_PER_KM, bus.RIDE_MIN_PER_STOP)
+        assert 0.92 <= mid <= 1.08 and err <= 0.32, (mid, err)          # 길게 본 것과 짧게 본 것이 반반, 가운데 오차 30% 안팎
+        tour = [r for r in rows if r[4] == "관광지순환"]
+        mid_t, _ = fit_bus_ride.report(tour, bus.RIDE_MIN_PER_KM, bus.RIDE_MIN_PER_STOP)
+        old = sorted((km * bus.ROAD_FACTOR / 18.0 * 60) / t for km, n, t, *_ in tour)[len(tour) // 2]       # 예전: 시속 18km
+        assert abs(mid_t - 1) < abs(old - 1) and old > 1.2, (mid_t, old)                                  # 관광지순환은 예전보다 실제에 가까움
+    finally:
+        bus._TT_DIR_CACHE.clear(); bus._TT_CACHE.clear()
+    # 문제가 됐던 구간: 산양큰엉곶 → 중문색달해수욕장. 첫 버스(큰엉곶 → 동광) 타는 시간이 40분을 넘지 않음 (예전 63~67분)
+    xf = bus.plan_transfer(33.290923, 126.250631, 33.245038, 126.411499, max_options=3)
+    assert xf and all(c["legs"][0]["ride_min"] <= 40 for c in xf if c["legs"][0]["route"]["no"].startswith("820")), [(c["legs"][0]["route"]["no"], c["legs"][0]["ride_min"]) for c in xf]
+    assert bus._ride_min_est(0, 0) == 0 and 13 <= bus._ride_min_est(5000 * bus.ROAD_FACTOR, 12) <= 17      # 시내 5km·12정류장은 예전과 비슷한 15분쯤
+
+
+def test_한_번에_가는_버스가_없으면_갈아타는_방법을_보여_준다(client, monkeypatch):
+    """[2026-12-02] 산양큰엉곶 → 중문색달해수욕장은 갈아타면 갈 수 있는데 하루 코스에는 '버스 없음'으로만 나왔음"""
+    import bus
+    monkeypatch.setattr(bus, "_now_kst_min", lambda: 11 * 60)           # 평일 오전 11시로 고정 (820번은 17:30 까지만 다님)
+    monkeypatch.setattr(bus, "_weekend", lambda: False)
+    bus._TT_DIR_CACHE.clear(); bus._TT_CACHE.clear()
+    try:
+        q = {"start": "산양큰엉곶", "start_xy": "33.290923,126.250631", "my": "중문색달해수욕장", "want": "food"}
+        d = client.get("/api/trip", params=dict(q, lang="zh")).json()
+        assert d["success"] and d["mode"] == "my", d
+        leg = d["legs"][0]
+        assert leg["mode"] == "ride" and "bus" not in leg and leg["taxi"]["low"] > 0
+        x = leg["bus2"]
+        assert len(x["legs"]) == 2 and all(g["ride_min"] <= 40 for g in x["legs"])                                   # 버스 한 대를 타는 시간이 40분 안 (예전엔 첫 버스만 63~67분)
+        assert 60 <= x["min"] <= 160 and x["min"] < leg["dist_m"] / 67.0                                             # 전체(걷기·기다리기 포함)는 걷는 것보다 빠름
+        assert all(g["board"] and g["alight"] and g["ride_min"] >= 1 for g in x["legs"]) and x["xfer_walk_m"] <= 300
+        monkeypatch.setattr(bus, "_now_kst_min", lambda: 21 * 60)       # 밤 9시: 820번이 끊겼으면 갈아타는 방법도 보여 주지 않음
+        night = client.get("/api/trip", params=dict(q, lang="ko")).json()["legs"][0]
+        assert "bus2" not in night or not any(bus.off_hours(g["no"], 21 * 60) for g in night["bus2"]["legs"])
+    finally:
+        bus._TT_DIR_CACHE.clear(); bus._TT_CACHE.clear()
+    for p in ("/zh", "/trip", "/en"):
+        h = client.get(p).text
+        assert "function xferHTML" in h and "l.bus2" in h, p

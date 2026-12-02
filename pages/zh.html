@@ -236,6 +236,11 @@
     nearHow: '按距离近的顺序显示，不是按评分推荐，也不含广告。',
     dist: m => `约 ${km(m)}`,
     walk: '走亮的路',
+    paren: s => `（${s}）`,
+    xferTitle: (a, b) => `公交 ${a} 路 → ${b} 路（换乘 1 次）`,
+    xferMin: m => `约 ${m} 分钟（含步行、等车和换乘）`,
+    xferLeg: (no, from, to) => `${no} 路：${from} 上车 → ${to} 下车`,
+    xferWalk: m => `换乘时步行约 ${m} 米`,
     skip: (name, why) => `${name}（${why}）`,
     why: { not_found: '没有找到', out_of_jeju: '不在济州', island: '需要坐船', at_start: '就是出发地', same: '和另一个地方是同一处', too_many: '最多 5 个' },
     noteSkipped: '以下地方没有放进路线：',
@@ -408,6 +413,15 @@
       + `<small>${r.dark_n ? `这条路上还有 <span class="num">${r.dark_n}</span> 段较暗（共约 ${km(r.dark_m)}）` : '这条路上没有较暗的路段'}`
       + `${r.short_dark_m > r.dark_m ? `；最短的路有约 ${km(r.short_dark_m)} 较暗，所以推荐这条` : ''}。“较暗”指 200 米内路灯少于 5 盏，按公开的路灯数据计算（度假区等设施自己装的灯不在数据里），仅供参考。</small></div></div>`;
   }
+  // [2026-12-02] 한 번에 가는 버스가 없을 때: 한 번 갈아타는 방법 (첫 버스 → 두 번째 버스)
+  function xferHTML(x) {
+    const sfx = T.nameKey ? T.nameKey.replace('name', '') : '';      // '_zh' / '_en' / ''
+    const stop = (g, k) => `<span class="ko">${esc(g[k])}</span>` + (sfx && g[k + sfx] ? T.paren(esc(g[k + sfx])) : '');
+    const [a, b] = x.legs;
+    return `<div class="line"><span class="ic">🚌</span><div><b>${T.xferTitle('<span class="num ko">' + esc(a.no) + '</span>', '<span class="num ko">' + esc(b.no) + '</span>')}</b> · ${T.xferMin('<span class="num">' + x.min + '</span>')}`
+      + x.legs.map(g => `<small>${T.xferLeg('<span class="ko">' + esc(g.no) + '</span>', stop(g, 'board'), stop(g, 'alight'))}</small>`).join('')
+      + (x.xfer_walk_m > 30 ? `<small>${T.xferWalk('<span class="num">' + Math.round(x.xfer_walk_m / 10) * 10 + '</span>')}</small>` : '') + busHow() + '</div></div>';
+  }
   function carHTML(l) { return ''; }      // [2026-11-27] 한국어 페이지에서만 '차로 N분'을 먼저 보여 줌 (내국인은 렌터카를 주로 써서) — tools/build_trip_ko.py
   function legHTML(l, night) {
     if (l.mode === 'walk') {
@@ -421,6 +435,8 @@
          + (fare ? ` · <b class="num">${fare}</b>` : '')
          + (b.slow ? `<small>这班公交比较慢（步行约 <span class="num">${b.walk_min}</span> 分钟）</small>` : '')
          + `<small><span class="ko">${esc(b.board)}</span>${b.board_zh ? '（' + esc(b.board_zh) + '）' : ''} 上车 → <span class="ko">${esc(b.alight)}</span>${b.alight_zh ? '（' + esc(b.alight_zh) + '）' : ''} 下车</small>` + busHow() + '</div></div>';
+    } else if (l.bus2) {
+      h += xferHTML(l.bus2);      // [2026-12-02] 한 번 갈아타서 가는 방법
     } else {
       h += '<div class="line"><span class="ic">🚌</span><div>没有找到不用换乘的公交<small>可能需要换乘，请点下面的链接查看</small></div></div>';
     }
