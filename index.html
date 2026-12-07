@@ -2545,6 +2545,11 @@
       const b = { start: toKo($('startInput').value.trim()), end: toKo($('endInput').value.trim()) };
       if (!b.start) { showMsg('error', L('출발지를 적어 주세요.', '请输入出发地。')); $('startInput').focus(); return; }
       if (!b.end) { showMsg('error', L('도착지를 적어 주세요.', '请输入目的地。')); $('endInput').focus(); return; }
+      // [2026-12-07] '내 위치'로 잡은 정류장은 좌표를 함께 보냄. 걷기 길찾기에서는 보내고 있었는데 버스 찾기에서만 빠져서,
+      //  서버가 정류장 이름을 장소 검색으로 찾다가 "위치를 찾지 못했어요"가 나왔음 (실제 화면: 산천단 한국폴리텍대학[동] → 제주시청)
+      const typedA = $('startInput').value.trim();
+      if (hereStart && typedA === hereStart.name) b.start_xy = hereStart.xy;
+      else if (psFrom && typedA === psFrom.name) b.start_xy = psFrom.xy;
       runBus(b, $('searchBtn')); return;
     }
     if (mode === 'run') {

@@ -47,7 +47,7 @@ short_description: 가로등·안전시설·높낮이로 고른 제주 걷기 �
 | `data/` | 공공데이터와 우리가 만든 자료 (`data/tourism/audience.json` 은 `tools/build_audience_data.py` 가 만듦) |
 | `tools/` | 자료·페이지를 만드는 프로그램과, 누구나 다시 돌려 볼 수 있는 측정 (`sample_roads.py` 도로 표본 6,000구간, `bench_random_pairs.py` 무작위 1,200쌍, `sensitivity_dark.py` 기준 바꿔 재기, `satellite_night.js` 밤 위성 밝기) |
 | `data/verify/` | 위 측정의 결과 파일. 데이터 검증 탭의 숫자가 이 파일과 같은지 자동 시험이 지킴 |
-| `tests/` | 자동 시험 79개 |
+| `tests/` | 자동 시험 80개 |
 | `docs/운영설명서.md` | 올리는 법, 고장 났을 때 할 일, 발표 날 점검 |
 
 ## 내 컴퓨터에서 실행

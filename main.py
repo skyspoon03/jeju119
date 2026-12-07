@@ -1459,6 +1459,33 @@ def _ko_alias(query):
     return KO_PLACE_ALIAS.get(re.sub(r"\s+", "", str(query or "")), query)
 
 
+def _own_stop_place(query):
+    """[2026-12-07] 우리 버스정류장 목록에서 이름이 똑같은 정류장 {name, lat, lng}. 없으면 None.
+    왜: 지도의 '내 위치'는 가장 가까운 정류장 이름(예: '산천단 한국폴리텍대학[동]')을 출발지 칸에 넣는데,
+        그 이름을 좌표 없이 받으면 카카오 장소 검색으로만 찾아서 "위치를 찾지 못했어요"가 나왔음 (카카오에는 그 이름이 없음).
+        버스 찾기 화면과 AI 채팅에서 실제로 났던 문제. → 우리가 건넨 이름은 우리 목록에서 먼저 찾음"""
+    q = re.sub(r"\s+", " ", str(query or "")).strip()
+    q = re.sub(r"\s*정류장$", "", q)
+    if len(q) < 2: return None
+    try:
+        key = re.sub(r"\s+", "", q)
+        for p_ in _stop_items():
+            if re.sub(r"\s+", "", str(p_.get("name") or "")) == key:
+                return {"name": p_.get("name"), "lat": float(p_["lat"]), "lng": float(p_["lng"])}
+        if bus.BUS.get("ready"):
+            for v in bus.BUS["stops"].values():
+                if re.sub(r"\s+", "", str(v.get("name") or "")) == key and v.get("lat") and v.get("lng"):
+                    return {"name": v.get("name"), "lat": float(v["lat"]), "lng": float(v["lng"])}
+    except Exception:
+        pass
+    return None
+
+
+def _looks_like_stop_label(query):
+    """'○○[동]', '○○(광양방면)'처럼 정류장 목록에서만 쓰는 꼴의 이름인가"""
+    return bool(re.search(r"\[[^\]]{1,4}\]\s*$|\([^)]*방면\)\s*$", str(query or "").strip()))
+
+
 def search_place_candidates(query: str, limit: int = 4):
     """[수정 2026-10-14 #17] 같은 이름의 다른 장소가 많아서, 후보를 여러 개 돌려줘 사용자에게 확인받을 수 있게 함"""
     out, seen = [], set()
@@ -1472,6 +1499,9 @@ def search_place_candidates(query: str, limit: int = 4):
         out.append({"name": name, "address": address or "", "category": category or "", "lat": lat, "lng": lng,
                     "xy": f"{lat:.6f},{lng:.6f}", "kind": kind, "url": url})
     looks_like_address = bool(ADDRESS_PATTERN.search(str(query)))
+    if _looks_like_stop_label(query):       # [2026-12-07] 우리가 건넨 정류장 이름은 우리 목록에서 먼저
+        own = _own_stop_place(query)
+        if own: add(own["name"], "", "버스 정류장", own["lat"], own["lng"])
     if looks_like_address:
         hit = _kakao_address_lookup(query)
         if hit: add(hit["name"], hit["name"], "주소", hit["lat"], hit["lng"])
@@ -1495,6 +1525,9 @@ def search_place_candidates(query: str, limit: int = 4):
     if not out and not looks_like_address:
         hit = _kakao_address_lookup(query)
         if hit: add(hit["name"], hit["name"], "주소", hit["lat"], hit["lng"])
+    if not out:                             # [2026-12-07] 카카오에 없는 이름이 우리 정류장 이름과 같으면 그 정류장
+        own = _own_stop_place(query)
+        if own: add(own["name"], "", "버스 정류장", own["lat"], own["lng"])
     # [추가 2026-11-19] '용담'처럼 동네 이름만 쳤으면 그 동네 중심을 첫 후보로 (가게 '스테이용담'보다 먼저)
     dc = _dong_center(query)
     if dc and not any(haversine_distance(dc["lat"], dc["lng"], c["lat"], c["lng"]) < 150 for c in out):
@@ -2018,6 +2051,10 @@ def search_kakao_place(query: str):
             hit = bus.stop_from_foreign(query) or bus.stop_from_foreign(qs)
             if hit: return hit
             query = _ko_place_query(query)
+    if _looks_like_stop_label(query):      # [2026-12-07] '산천단 한국폴리텍대학[동]'처럼 우리가 건넨 정류장 이름은 우리 목록에서 먼저
+        own = _own_stop_place(query)
+        if own: return own
+    query0 = query
     # [추가 2026-11-19] '용담'처럼 동네 이름만 쳤으면 가게가 아니라 그 동네 중심으로
     dc = _dong_center(query)
     if dc: return dc
@@ -2031,7 +2068,7 @@ def search_kakao_place(query: str):
     if not looks_like_address:
         hit = _kakao_address_lookup(query)
         if hit: return hit
-    return outside
+    return _own_stop_place(query0) or outside      # [2026-12-07] 카카오에 없는 이름이 우리 정류장 이름과 같으면 그 정류장
 
 # ---------------------------------------------------------------------------
 # [수정 2026-10-14 #1] 테마별 장소 검색 규칙

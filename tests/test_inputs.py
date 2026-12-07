@@ -85,3 +85,20 @@ def test_갈아타기_계산이_느리지_않다():
     import time
     t0 = time.time(); bus.plan_transfer(33.499621, 126.531188, 33.499621, 126.531188); dt = time.time() - t0
     assert dt < 3.0, dt          # 고치기 전에는 같은 자리에서 1.4초, 느린 서버에서 20초가 넘었음
+
+
+def test_내_위치로_잡힌_정류장_이름은_좌표가_없어도_찾는다(client):
+    """[2026-12-07] 지도의 '내 위치'가 출발지 칸에 넣는 정류장 이름(예: '산천단 한국폴리텍대학[동]')은 카카오 장소 검색에 없음.
+    버스 찾기 화면이 좌표 없이 그 이름만 보내서 "출발지 '…'의 위치를 찾지 못했어요"가 나왔음 (본선 날 실제 화면)"""
+    import main
+    hit = main.search_kakao_place("산천단 한국폴리텍대학[동]")
+    assert hit and abs(hit["lat"] - 33.448) < 0.002 and abs(hit["lng"] - 126.5556) < 0.002
+    assert main.search_kakao_place("산천단한국폴리텍대학[동] 정류장")["name"] == "산천단 한국폴리텍대학[동]"      # 띄어쓰기·'정류장'이 붙어도
+    assert main.search_kakao_place("없는곳이름[동]") is None and main.search_place_candidates("없는곳이름[동]") == []   # 없는 이름은 그대로 못 찾음
+    c = main.search_place_candidates("산천단 한국폴리텍대학[동]")
+    assert c and c[0]["category"] == "버스 정류장"
+    r = client.get("/api/bus", params={"start": "산천단 한국폴리텍대학[동]", "end": "제주시청", "end_xy": "33.499534,126.531171"}).json()
+    assert r.get("success") is True, r.get("error")
+    # 지도 화면: 버스 찾기도 '내 위치'로 잡은 좌표를 함께 보냄
+    page = open("index.html", encoding="utf-8").read()
+    assert "if (hereStart && typedA === hereStart.name) b.start_xy = hereStart.xy;" in page
