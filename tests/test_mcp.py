@@ -25,6 +25,8 @@ def test_규격대로_답한다(client):
     assert _rpc(client, {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "no_such_tool", "arguments": {}}})[1]["result"]["isError"]
     code, js = _rpc(client, {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "service_intro", "arguments": {}}})
     assert js["result"]["isError"] is False and js["result"]["content"][0]["text"]
+    intro = js["result"]["content"][0]["text"]
+    assert intro.startswith("안심제주 소개") and "하루 코스" in intro and "{TRIP}" not in intro          # 소개 글은 지금 이름과 기능을 말함
 
 
 def test_장소를_못_찾으면_후보를_고르라고_하지_않는다(client, monkeypatch):
