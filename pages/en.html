@@ -571,10 +571,14 @@
       if (!map) map = new kakao.maps.Map($('kmap'), { center: LL(d.start), level: 5 });
       drawn.forEach(o => o.setMap(null)); drawn = [];
       const pts = [d.start, ...d.stops, d.start], bounds = new kakao.maps.LatLngBounds();
+      // [2026-12-07] 곳과 곳 사이를 직선으로 긋지 않고 서버가 준 실제 길(l.path)을 그림. 길을 못 받은 구간만 예전처럼 점선 직선
       d.legs.forEach((l, i) => {
-        const line = new kakao.maps.Polyline({ path: [LL(pts[i]), LL(pts[i + 1])], strokeWeight: 4, strokeColor: l.mode === 'walk' ? '#2272EB' : '#8B95A1',
-                                               strokeOpacity: .9, strokeStyle: l.mode === 'walk' ? 'solid' : 'shortdash' });
+        const real = Array.isArray(l.path) && l.path.length >= 2;
+        const path = real ? l.path.map(q => new kakao.maps.LatLng(q[0], q[1])) : [LL(pts[i]), LL(pts[i + 1])];
+        const line = new kakao.maps.Polyline({ path, strokeWeight: real ? 5 : 4, strokeColor: l.mode === 'walk' ? '#2272EB' : (real ? '#4E5968' : '#8B95A1'),
+                                               strokeOpacity: .85, strokeStyle: real ? 'solid' : 'shortdash' });
         line.setMap(map); drawn.push(line);
+        if (real) path.forEach(p => bounds.extend(p));
       });
       const pin = (p, label, cls) => { const el = document.createElement('div'); el.className = 'pin num ' + (cls || ''); el.textContent = label;
         const o = new kakao.maps.CustomOverlay({ position: LL(p), content: el, yAnchor: .5, xAnchor: .5 }); o.setMap(map); drawn.push(o); bounds.extend(LL(p)); };

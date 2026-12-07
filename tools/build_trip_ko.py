@@ -191,7 +191,7 @@ R = [  # (중국어 페이지에 있는 글자, 한국어 페이지에 넣을 �
     # ── 평가·지도 ──
     ("mode: 'trip', lang: 'zh',", "mode: 'trip', lang: 'ko',", 1),
     ("$('fbDone').textContent = '谢谢您的评价！';", "$('fbDone').textContent = '평가해 주셔서 고마워요!';", 1),
-    ("strokeColor: l.mode === 'walk' ? '#0E6E7E' : '#8A9399'", "strokeColor: l.mode === 'walk' ? '#2272EB' : '#8B95A1'", 1),
+    ("strokeColor: l.mode === 'walk' ? '#0E6E7E' : (real ? '#4E5968' : '#8A9399')", "strokeColor: l.mode === 'walk' ? '#2272EB' : (real ? '#4E5968' : '#8B95A1')", 1),      # [2026-12-07] 실제 길(real)은 진한 회색 실선
     ("pin(d.start, '住', 'home');", "pin(d.start, '출', 'home');", 1),
     # [2026-11-28] 돌아가는 길의 절반 넘게 어두울 때 (더 밝은 길이 없었음)
     ("'<small><b>这条路大部分较暗，附近没有找到更亮的路。</b></small>'", "'<small><b>이 길은 절반 넘게 어두워요. 주변에서 더 밝은 길을 찾지 못했어요.</b></small>'", 1),

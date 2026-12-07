@@ -251,6 +251,33 @@ def _kst_now():
     return datetime.now(timezone(timedelta(hours=9)))
 
 
+def thin_path(path, tol_m=12.0):
+    """[2026-12-07] 지도에 그릴 길 좌표를 줄임 (더글러스-포이커). 48km 찻길은 좌표가 수천 개라 응답이 무거워져서,
+    선에서 tol_m 안으로 벗어나는 점은 빼도 지도에서는 똑같이 보임. path = [[위도, 경도], …]"""
+    if len(path) < 3: return [list(p) for p in path]
+    k = math.cos(math.radians(path[0][0]))
+    xy = [((q[1]) * 111320.0 * k, q[0] * 110540.0) for q in path]
+    keep = [False] * len(path); keep[0] = keep[-1] = True
+    stack = [(0, len(path) - 1)]
+    while stack:
+        i, j = stack.pop()
+        (x1, y1), (x2, y2) = xy[i], xy[j]
+        dx, dy = x2 - x1, y2 - y1
+        L2 = dx * dx + dy * dy
+        far, idx = -1.0, -1
+        for m in range(i + 1, j):
+            px, py = xy[m]
+            if L2 == 0: dd = math.hypot(px - x1, py - y1)
+            else:
+                u = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / L2))
+                dd = math.hypot(px - (x1 + u * dx), py - (y1 + u * dy))
+            if dd > far: far, idx = dd, m
+        if far > tol_m:
+            keep[idx] = True
+            stack.append((i, idx)); stack.append((idx, j))
+    return [[round(p[0], 5), round(p[1], 5)] for p, f in zip(path, keep) if f]
+
+
 def _car_quota_ok():
     if CAR_DAILY_LIMIT <= 0: return False
     today = _kst_now().strftime("%Y-%m-%d")
@@ -310,19 +337,29 @@ def register(app, M):
             return None
 
     def car_leg(a, b):
-        """카카오모빌리티 자동차 길찾기로 두 점 사이 길 거리(m)·시간(초). 못 받으면 None (받은 값은 저장하지 않음)"""
+        """카카오모빌리티 자동차 길찾기로 두 점 사이 길 거리(m)·시간(초)·길 모양. 못 받으면 None (받은 값은 저장하지 않음)
+        [2026-12-07] 길 모양(path)도 함께 받음 — 하루 코스 지도에 곳과 곳을 직선으로 긋지 않고 실제 찻길을 그리려고.
+         (같은 한 번의 호출이라 하루 한도는 그대로. summary=false 로 받으면 roads[].vertexes 에 좌표가 들어 있음)"""
         if not M.KAKAO_API_KEY or not _car_quota_ok(): return None
         try:
-            rr = M._HTTP.get("https://apis-navi.kakaomobility.com/v1/directions", timeout=3,
+            rr = M._HTTP.get("https://apis-navi.kakaomobility.com/v1/directions", timeout=4,
                              headers={"Authorization": f"KakaoAK {M.KAKAO_API_KEY}"},
                              params={"origin": f"{a['lng']:.6f},{a['lat']:.6f}", "destination": f"{b['lng']:.6f},{b['lat']:.6f}",
-                                     "summary": "true", "priority": "RECOMMEND"})
+                                     "summary": "false", "priority": "RECOMMEND"})
             if rr.status_code != 200: return None
             r0 = ((rr.json() or {}).get("routes") or [{}])[0]
             if r0.get("result_code") not in (0, None): return None
             s = r0.get("summary") or {}
             d, t = int(s.get("distance") or 0), int(s.get("duration") or 0)
-            return (d, t) if d > 0 else None
+            if d <= 0: return None
+            path = []
+            for sec in r0.get("sections") or []:
+                for road in sec.get("roads") or []:
+                    v = road.get("vertexes") or []
+                    for k in range(0, len(v) - 1, 2):
+                        pt = [round(float(v[k + 1]), 5), round(float(v[k]), 5)]      # [위도, 경도]
+                        if not path or path[-1] != pt: path.append(pt)
+            return d, t, (thin_path(path) if len(path) >= 2 else None)
         except Exception:
             return None
 
@@ -376,6 +413,16 @@ def register(app, M):
             out.append((KIND_EN.get(nm.strip(), nm.strip()), cnt))
         return _merge_kinds(out, sep=" ")
 
+    def walk_path(a, b):
+        """[2026-12-07] 걷는 구간의 실제 길 모양 (자체 길찾기 엔진의 가장 짧은 길). 못 만들면 None → 화면은 직선으로 그림"""
+        try:
+            eng = M.road_engine.ENGINE
+            if not eng.ready: return None
+            r = eng.route(a["lat"], a["lng"], b["lat"], b["lng"], beta=0.0, snap_max=M.ENGINE_SNAP_OK_M)
+            return thin_path(r["coords"], 5.0) if r and len(r.get("coords") or []) >= 2 else None
+        except Exception:
+            return None
+
     def night_return(a, home):
         """[2026-11-27] 마지막 곳에서 숙소까지 걸어서 돌아가는 길: 자체 길찾기 엔진으로 가장 짧은 길과 밝은 길을 재서 견줌.
         밖의 서비스를 부르지 않고 우리 계산만 씀 (몇 ms). 길을 못 만들면 None → 화면은 지도 링크만 보여 줌"""
@@ -399,6 +446,7 @@ def register(app, M):
                 n_, m_ = dark(r)
                 if (m_, n_, r["distance_m"]) < (bm, bn, best["distance_m"]): best, bn, bm = r, n_, m_
             out = {"min": max(1, int(round(best["distance_m"] / 67.0))), "dist_m": int(best["distance_m"]), "dark_n": bn, "dark_m": bm,
+                   "path": thin_path(best["coords"], 5.0), "short_path": thin_path(sh["coords"], 5.0),
                    "short_min": max(1, int(round(sh["distance_m"] / 67.0))), "short_dist_m": int(sh["distance_m"]), "short_dark_n": sn, "short_dark_m": sm}
             # [2026-11-28] 공항·항구·경기장·광장 옆의 어두운 구간이면 시설 이름을 붙임 (시설이 따로 단 조명은 자료에 없어 실제로는 더 밝을 수 있음.
             #  공항에서 출발한 코스의 돌아오는 길 708m가 모두 '어두움'으로 나왔음)
@@ -543,16 +591,22 @@ def register(app, M):
                         if last and len(pairs) > 1:                           # 숙소로 돌아가는 마지막 구간: 밝은 길을 미리 재서 보여 줌
                             nr = night_return(a, b)
                             if nr:
+                                wl["path"] = nr.pop("path", None)                     # [2026-12-07] 지도에는 추천하는 밝은 길을 그림
+                                nr.pop("short_path", None)
                                 wl["night_return"] = nr
                                 wl["dist_m"], wl["min"] = nr["short_dist_m"], nr["short_min"]      # 이 구간의 거리·시간도 어림값(직선×1.25) 대신 실제 길로
+                        if not wl.get("path"):
+                            wl["path"] = walk_path(a, b)                          # [2026-12-07] 걷는 구간도 실제 길 모양으로 (자체 길찾기 엔진, 밖의 서비스 안 부름)
+                        if not wl.get("path"): wl.pop("path", None)
                         legs.append(wl)
                         continue
                     got_car = car_by.get(i)
-                    road, sec = (got_car if got_car else (int(d0 * ROAD_FACTOR), None))
+                    road, sec, car_path = (got_car if got_car else (int(d0 * ROAD_FACTOR), None, None))
                     lo, hi, tnight = taxi_fare(road, hour)
                     leg = {"mode": "ride", "dist_m": int(road), "road_exact": bool(got_car),
                            "taxi": {"low": lo, "high": hi, "night": tnight, "min": (max(1, int(round(sec / 60.0))) if sec else None)},
                            "map_url": f"{base}/map?" + urlencode({**lang_q, "mode": "bus", **xy})}
+                    if car_path: leg["path"] = car_path                          # [2026-12-07] 지도에 그릴 실제 찻길 (못 받으면 화면이 예전처럼 점선 직선)
                     try:
                         opts = bus.plan(a["lat"], a["lng"], b["lat"], b["lng"], max_options=1) if bus.BUS.get("ready") else []
                     except Exception:
