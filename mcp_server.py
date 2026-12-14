@@ -75,7 +75,7 @@ VERIFY_REPLY_GUIDE = (
 
 
 # [수정 2026-10-15 #33] 처음 쓰는 사람(평가자 등)에게 서비스를 소개하는 도구
-SERVICE_INTRO = """안심제주 소개 (예전 이름: 제주 SAFE-119, 카카오 PlayMCP 이름: 제주안심산책로) (사용자에게 3~5줄로 쉽게 풀어서 전하세요. 표나 긴 목록은 쓰지 마세요)
+SERVICE_INTRO = """안심제주 소개 (예전 이름: 제주 SAFE-119, 카카오 PlayMCP 이름: 제주안심산책로) (사용자에게 사용자가 쓰는 언어로 3~5줄로 쉽게 풀어서 전하세요. 표나 긴 목록은 쓰지 마세요)
 
 한 줄 소개: 일반 지도 앱은 가장 빠른 길만 알려 주지만, 안심제주는 제주 가로등 약 9만 곳의 위치로 가로등이 끊기는 구간을 피해 가는 걷기 길을 골라 주고, 버스 안내와 관광 코스까지 이어 줍니다.
 
@@ -105,8 +105,9 @@ SERVICE_INTRO = """안심제주 소개 (예전 이름: 제주 SAFE-119, 카카�
 @mcp.tool(title="제주 SAFE-119 소개", annotations=ToolAnnotations(title="제주 SAFE-119 소개", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 def service_intro() -> str:
     """Jeju Safe Walk (제주안심산책로): introduces what this Jeju walking-route service can do (bright routes by street lamps, flat or hilly routes, loop walks, stops on the way, bus + walk, vague destinations, tourism data).
-    Useful when the user asks what this service can do or how to use it.
-    Summarize the result in 3-5 short lines in the user's language."""
+    Useful when the user asks what this service can do or how to use it. Returns a short overview in Korean with example requests."""
+    # [2026-12-14] Claude 디렉터리 정책('도구 설명에는 AI 행동·다른 도구에 대한 지시를 넣지 않는다')에 맞춰, 다섯 도구의 설명을
+    #   '무엇을 하는 도구인지·언제 쓰면 좋은지'만 남김. AI에게 주는 안내(먼저 물어보기, 답하는 법, 다음에 부를 도구)는 예전부터 결과 글에 들어 있어 그대로 전해짐
     # [2026-12-14] Claude 디렉터리 심사 탈락 사유('필요 없는 호출을 시키는 도구 설명') 때문에 '길 찾기 전에 한 번 꼭 부르라'는 문장을 뺌
     # [2026-12-07] 소개 글을 지금 서비스(이름 안심제주, 하루 코스, 검증 숫자)에 맞춰 다시 씀. 도구 이름·제목·설명은 그대로 (PlayMCP·Claude 목록 심사)
     base = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
@@ -124,10 +125,8 @@ def service_intro() -> str:
 def find_places(start: Annotated[str, Field(description="Start place the user said (name or road address)")],
                 end: Annotated[str, Field(description="Destination. Leave empty for a loop walk that returns to the start")] = "",
                 stops: Annotated[str, Field(description="Places the user wants to stop by, comma-separated (e.g. '우진해장국, 온누리약국')")] = "") -> str:
-    """Jeju Safe Walk (제주안심산책로): looks up candidate locations in Jeju for the start, destination and optional stops, and returns their coordinates (xy). Useful when a place's location is not confirmed yet.
-    Then ask the user in ONE message: confirm the places found (offer other candidates briefly), and if the user has not chosen a route type yet, show the route-type list from the result and let them pick (several can be combined with '+'). For a loop walk without a time, also ask how many minutes.
-    Never choose the route type for the user (e.g. 'bright' because it is night, 'fast' because it is close).
-    After the user answers, call calculate_context_route with the confirmed xy values."""
+    """Jeju Safe Walk (제주안심산책로): looks up candidate locations in Jeju for a start, a destination and optional stops. Returns each candidate's name, address and coordinates (xy), together with the list of route types this service supports.
+    Useful when a place's exact location is not confirmed yet."""
     try:
         res = _get(f"{FASTAPI_BASE_URL}/api/places", params={"start": start, "end": end, "stops": stops}, timeout=30).json()
     except Exception as e:
@@ -167,23 +166,21 @@ def find_places(start: Annotated[str, Field(description="Start place the user sa
 # [수정 2026-10-14 #6 / 2026-10-15] 도구 설명에 사용 순서를 적음. AI는 이 설명을 읽고 그 순서대로 사용자와 대화함
 @mcp.tool(title="제주 걷기 길·산책 코스 추천", annotations=ToolAnnotations(title="제주 걷기 길·산책 코스 추천", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
 def calculate_context_route(
-        start: Annotated[str, Field(description="Start place name (e.g. '제주시외버스터미널'). If the user says '내 위치'/'여기', pass '내 위치' to get a GPS map link")],
+        start: Annotated[str, Field(description="Start place name (e.g. '제주시외버스터미널'). '내 위치' returns a map link that uses the phone's GPS")],
         end: Annotated[str, Field(description="Destination name. Leave empty for a loop walk")] = "",
-        purpose: Annotated[str, Field(description="Route type the USER said or picked: 빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 언덕 길 / 음식점이 많은 길 / 카페가 많은 길 / 관광지가 많은 길 / 옷가게가 많은 길, any place type (e.g. '약국'), or a food type (e.g. '국물 요리'). Up to 3 joined with '+', e.g. '밝은 길 + 평지 길'. For running: '러닝 코스 10km', '하프 마라톤', '마라톤' (one long course along the coast, no 5km limit; end optional, add '반시계' for the other direction)")] = "",
-        start_xy: Annotated[str, Field(description="Confirmed start 'lat,lng' from find_places")] = "",
-        end_xy: Annotated[str, Field(description="Confirmed destination 'lat,lng'")] = "",
+        purpose: Annotated[str, Field(description="Route type the user said or picked: 빠른 길 / 밝은 길 / 새로운 길 / 바닷가 길 / 평지 길 / 언덕 길 / 음식점이 많은 길 / 카페가 많은 길 / 관광지가 많은 길 / 옷가게가 많은 길, any place type (e.g. '약국'), or a food type (e.g. '국물 요리'). Up to 3 joined with '+', e.g. '밝은 길 + 평지 길'. For running: '러닝 코스 10km', '하프 마라톤', '마라톤' (one long course along the coast, no 5km limit; end optional, add '반시계' for the other direction). Empty when the user has not chosen: the tool then returns the list of choices")] = "",
+        start_xy: Annotated[str, Field(description="Start coordinates 'lat,lng', as returned by find_places or suggest_places")] = "",
+        end_xy: Annotated[str, Field(description="Destination coordinates 'lat,lng'")] = "",
         stops_xy: Annotated[str, Field(description="Stops 'lat,lng', several joined with '|'. The server orders them")] = "",
         stops_name: Annotated[str, Field(description="Stop names in the same order, joined with '|'")] = "",
         minutes: Annotated[int, Field(description="Loop walk length in minutes (10-120, default 30). Only for loop walks")] = 0,
-        variant: Annotated[int, Field(description="Loop course number: 0 first, +1 each time the user wants a different course")] = 0,
+        variant: Annotated[int, Field(description="Loop course number: 0 for the first course, 1, 2, ... for a different course")] = 0,
         avoid_roads: Annotated[str, Field(description="Roads the user usually takes, comma-separated (for 새로운 길)")] = "",
         via_xy: Annotated[str, Field(description="Deprecated: use stops_xy")] = "",
         via_name: Annotated[str, Field(description="Deprecated: use stops_name")] = "") -> str:
-    """Jeju Safe Walk (제주안심산책로): recommends and explains a walking route in Jeju (start → end) or a loop walk that returns to the start. Uses Tmap pedestrian paths and Jeju public data: street and security lamps, women's safe-return routes, nearby shops, elevation and Jeju tourism big data.
-    purpose must be what the user said or picked. Never choose it yourself from the time of day, distance or situation; if not chosen yet, call find_places and ask first.
-    Loop walk: leave end empty and set minutes; for another course raise variant by 1.
-    If the result says a condition is unsupported, relay the reason and offer the other choices. If no places were found, retry once with a synonym (빵집→베이커리). If it is too far to walk, call plan_bus_trip, unless the user wants to run: then use purpose '러닝 코스' (no 5km limit).
-    Follow the reply guide at the end of the result and always share the map link."""
+    """Jeju Safe Walk (제주안심산책로): calculates a walking route in Jeju (start → end) or a loop walk that returns to the start, for the route type the user chose. Returns distance and time, a reference safety score, dark sections, elevation, places along the way, tourism data for the neighbourhoods passed, and a map link.
+    Uses Tmap pedestrian paths and Jeju public data: street and security lamps, women's safe-return routes, nearby shops, elevation and Jeju tourism big data.
+    Useful when the user wants to walk, stroll or run between places in Jeju. Without a route type it returns the list of route types to choose from; when the trip is too far to walk, it says so."""
     try:
         params = {"start": start, "purpose": purpose}
         # [수정 2026-11-19] 산책 시간(minutes)과 장소(end)를 함께 주면 '그 장소를 들렀다 돌아오는 산책' → 서버가 들를 곳으로 바꿈.
@@ -474,11 +471,10 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
                   start: Annotated[str, Field(description="Start. Leave empty if unknown")] = "",
                   route_no: Annotated[str, Field(description="Bus number the user chose (e.g. '365'). Empty → the best bus is chosen")] = "",
                   purpose: Annotated[str, Field(description="Route type or food type the user said for the walking parts (e.g. '평지 길', '국물 요리'). Empty if not chosen")] = "",
-                  start_xy: Annotated[str, Field(description="Confirmed start 'lat,lng' if known")] = "",
-                  end_xy: Annotated[str, Field(description="Confirmed destination 'lat,lng' if known")] = "") -> str:
+                  start_xy: Annotated[str, Field(description="Start coordinates 'lat,lng' if known")] = "",
+                  end_xy: Annotated[str, Field(description="Destination coordinates 'lat,lng' if known")] = "") -> str:
     """Jeju Safe Walk (제주안심산책로): bus + walking directions in Jeju: walk to the boarding stop → bus number and direction → stop to get off → walk to the destination, with headway, first/last bus and low-floor buses.
-    Use it when calculate_context_route says the trip is too far to walk (pass the same start, end, xy and purpose), when the user wants to take a bus, or when the user already chose a bus ("365번 타고 노형 가서 ○○") — then pass route_no and end; start may be empty and the tool returns the best stop to get off.
-    Follow the reply guide at the end of the result."""
+    Useful when the destination is too far to walk, when the user wants to take a bus, or when the user already chose a bus number ("365번 타고 노형 가서 ○○"): with route_no and end only, it returns the best stop to get off."""
     try:
         params = {"end": end}
         for k, v in (("start", start), ("route_no", route_no), ("purpose", purpose), ("start_xy", start_xy), ("end_xy", end_xy)):
@@ -593,14 +589,13 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
 def suggest_places(start: Annotated[str, Field(description="Start (hotel, school, etc.)")],
                    want: Annotated[str, Field(description="What the user wants, in their words: '바다', '맛집', '음식점', '카페', '관광지', '밤 산책', '밤바다', '야시장', '무장애', '공원', or another place type")],
                    area: Annotated[str, Field(description="Area the user named (e.g. '애월', '함덕'). Empty → around the start")] = "",
-                   start_xy: Annotated[str, Field(description="Confirmed start 'lat,lng' if known")] = "",
+                   start_xy: Annotated[str, Field(description="Start coordinates 'lat,lng' if known")] = "",
                    end: Annotated[str, Field(description="Destination, only when looking for stops on the way")] = "",
                    end_xy: Annotated[str, Field(description="Destination 'lat,lng', only for stops on the way")] = "",
                    count: Annotated[int, Field(description="Number of candidates (1-8, default 4)")] = 4) -> str:
-    """Jeju Safe Walk (제주안심산책로): finds candidate destinations when the user is vague. Use it instead of find_places.
-    Examples: "제주대에서 주변 바다" → want="바다"; "애월 쪽 맛집" → want="맛집", area="애월"; "숙소 근처 먹을 데" → start=hotel, want="음식점"; "밤에 산책할 곳" → want="밤 산책" (pass "밤바다", "야시장" as said); "휠체어로 갈 만한 곳" → want="무장애"; parks on the way → want="공원" with end/end_xy.
-    Restaurants and cafes are returned as streets where shops cluster, not star ratings.
-    Follow the reply guide at the end of the result, then call calculate_context_route (walk) or plan_bus_trip (bus) with the chosen candidate's xy."""
+    """Jeju Safe Walk (제주안심산책로): finds candidate destinations in Jeju when the user names a kind of place or an area rather than one specific place. Returns each candidate with how to get there and its coordinates (xy).
+    Examples: "제주대에서 주변 바다" → want="바다"; "애월 쪽 맛집" → want="맛집", area="애월"; "숙소 근처 먹을 데" → start=hotel, want="음식점"; "밤에 산책할 곳" → want="밤 산책"; "휠체어로 갈 만한 곳" → want="무장애"; parks on the way → want="공원" with end/end_xy.
+    Restaurants and cafes are returned as streets where shops cluster, not star ratings."""
     try:
         params = {"start": start, "want": want}
         if end: params["end"] = end

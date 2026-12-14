@@ -15,6 +15,13 @@ def test_도구는_다섯_개이고_이름이_그대로(client):
     tools = js["result"]["tools"]
     assert code == 200 and [t["name"] for t in tools] == TOOLS
     assert all(t["annotations"]["readOnlyHint"] and t["description"] for t in tools)
+    # [2026-12-14] Claude 디렉터리 정책: 도구·입력 설명은 '무엇을 하는지, 언제 쓰면 좋은지'만. AI에게 시키는 말(부르라, 항상, 절대, 따르라)은 넣지 않음
+    import re
+    for tl in tools:
+        texts = [tl["description"]] + [v.get("description", "") for v in tl["inputSchema"]["properties"].values()]
+        for x in texts:
+            assert not re.search(r"\b(call|always|never|must|follow|instead of|ask the user|do not)\b", x, re.I), (tl["name"], x[:80])
+        assert "제주안심산책로" in tl["description"] and len(tl["description"]) <= 1024        # PlayMCP: 서비스 이름, 1,024자 이내
 
 
 def test_규격대로_답한다(client):
