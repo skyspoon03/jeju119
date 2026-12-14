@@ -9,7 +9,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 mcp = MCPServer("Jeju-SAFE-119", version="1.0.0",
-                instructions="Jeju Safe Walk(제주안심산책로) — 제주 걷기 길 추천 도구입니다. 처음이면 service_intro, 장소 확인은 find_places, 길찾기는 calculate_context_route, 걷기엔 멀거나 버스를 탈 때는 plan_bus_trip, 목적지가 애매하면(주변 바다, 애월 쪽 맛집, 숙소 근처 먹을 데) suggest_places 를 쓰세요.")
+                instructions="Jeju Safe Walk(제주안심산책로) — 제주 걷기 길 추천 도구입니다. 서비스 소개를 원하면 service_intro, 장소 확인은 find_places, 길찾기는 calculate_context_route, 걷기엔 멀거나 버스를 탈 때는 plan_bus_trip, 목적지가 애매하면(주변 바다, 애월 쪽 맛집, 숙소 근처 먹을 데) suggest_places 를 쓰세요.")
 FASTAPI_BASE_URL = os.environ.get("FASTAPI_BASE_URL", "http://127.0.0.1:8000")   # 서버에 올릴 땐 환경변수로 바꿀 수 있음
 
 
@@ -105,8 +105,9 @@ SERVICE_INTRO = """안심제주 소개 (예전 이름: 제주 SAFE-119, 카카�
 @mcp.tool(title="제주 SAFE-119 소개", annotations=ToolAnnotations(title="제주 SAFE-119 소개", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 def service_intro() -> str:
     """Jeju Safe Walk (제주안심산책로): introduces what this Jeju walking-route service can do (bright routes by street lamps, flat or hilly routes, loop walks, stops on the way, bus + walk, vague destinations, tourism data).
-    Call once per conversation before the first route request, or when the user asks what it can do or how to use it.
-    Summarize the result in 3-5 short lines in the user's language, then continue with the user's original request. Do not call it again in the same conversation."""
+    Useful when the user asks what this service can do or how to use it.
+    Summarize the result in 3-5 short lines in the user's language."""
+    # [2026-12-14] Claude 디렉터리 심사 탈락 사유('필요 없는 호출을 시키는 도구 설명') 때문에 '길 찾기 전에 한 번 꼭 부르라'는 문장을 뺌
     # [2026-12-07] 소개 글을 지금 서비스(이름 안심제주, 하루 코스, 검증 숫자)에 맞춰 다시 씀. 도구 이름·제목·설명은 그대로 (PlayMCP·Claude 목록 심사)
     base = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
     text = SERVICE_INTRO.replace("{TRIP}", f"이 주소를 ({base}/trip, 중국어 {base}/zh, 영어 {base}/en)" if base else "지도 페이지 첫 화면의 '하루 코스'를")
@@ -123,7 +124,7 @@ def service_intro() -> str:
 def find_places(start: Annotated[str, Field(description="Start place the user said (name or road address)")],
                 end: Annotated[str, Field(description="Destination. Leave empty for a loop walk that returns to the start")] = "",
                 stops: Annotated[str, Field(description="Places the user wants to stop by, comma-separated (e.g. '우진해장국, 온누리약국')")] = "") -> str:
-    """Jeju Safe Walk (제주안심산책로): the FIRST step for any walking route or walk in Jeju. Looks up candidate locations for the start, destination and optional stops, and returns their coordinates (xy).
+    """Jeju Safe Walk (제주안심산책로): looks up candidate locations in Jeju for the start, destination and optional stops, and returns their coordinates (xy). Useful when a place's location is not confirmed yet.
     Then ask the user in ONE message: confirm the places found (offer other candidates briefly), and if the user has not chosen a route type yet, show the route-type list from the result and let them pick (several can be combined with '+'). For a loop walk without a time, also ask how many minutes.
     Never choose the route type for the user (e.g. 'bright' because it is night, 'fast' because it is close).
     After the user answers, call calculate_context_route with the confirmed xy values."""
