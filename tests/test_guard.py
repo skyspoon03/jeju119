@@ -32,6 +32,8 @@ def test_긴_입력(client):
 
 def test_아이콘과_robots(client):
     assert client.get("/favicon.ico").status_code == 200 and client.get("/robots.txt").status_code == 200
+    r = client.get("/icon.png")          # [2026-12-15] 목록(디렉터리)에 보이는 로고: 진짜 PNG 여야 함
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:8] == b"\x89PNG\r\n\x1a\n"
 
 
 def test_횟수_제한(client, monkeypatch):

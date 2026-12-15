@@ -3218,6 +3218,15 @@ def favicon():
     return Response(_FAVICON_SVG, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=604800"})
 
 
+@app.get("/icon.png", include_in_schema=False)
+def icon_png():
+    """[2026-12-15] 서비스 로고 그림 (PNG, 512x512). 위 가로등 그림과 같은 모양.
+    Claude 커넥터 목록 심사에서 '로고를 찾지 못했다'고 나와서 추가: 주소창 그림(/favicon.ico)은 SVG라 밖에서 읽어 가지 못하는 곳이 있어,
+    어디서나 읽히는 PNG를 따로 둠. 목록의 Icon URL 칸에 이 주소를 적음"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages", "icon.png")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=604800"})
+
+
 @app.get("/robots.txt", include_in_schema=False)
 def robots():
     return Response("User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /mcp\n", media_type="text/plain; charset=utf-8",
