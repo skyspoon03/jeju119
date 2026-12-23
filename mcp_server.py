@@ -572,6 +572,13 @@ def plan_bus_trip(end: Annotated[str, Field(description="Destination (place name
             a, c = x["legs"]
             out += (f"\n⚡ 한 번 갈아타면 더 빨라요 (전체 약 {x['total_min_est']}분): {a['route_no']}번 '{a['board_stop']['name']}' → "
                     f"'{a['alight_stop']['name']}'에서 {c['route_no']}번으로 갈아타기 → '{c['alight_stop']['name']}'\n")
+        for w in res.get("alt_ways") or []:        # [2026-12-23] 버스가 오래 걸릴 때 다른 방법
+            if w.get("kind") == "taxi":
+                out += f"\n🚕 택시: 약 {w['min']}분, 대략 {w['fare_lo']:,}~{w['fare_hi']:,}원{' (심야)' if w.get('night') else ''}, 약 {w['km']}km (어림)\n"
+            elif w.get("kind") == "walk":
+                out += f"\n🚶 걸어서: 약 {w['min']}분, 약 {w['km']}km (어림)\n"
+        if res.get("slow"):
+            out += "💬 버스가 오래 걸려서(드물게 다니는 버스 등) 다른 버스·갈아타기·택시·걷기도 함께 짧게 알려 주세요\n"
         out += f"\nℹ️ {res.get('note', '')}\n"
         out += BUS_REPLY_GUIDE
         if not res.get("purpose_chosen"):

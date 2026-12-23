@@ -4570,7 +4570,9 @@ def _bus_transfer_result(request, s_info, e_info, xfers, purpose, t0):
 
 
 BUS_TOO_CLOSE_M = 300.0        # [2026-11-26] 출발지와 목적지가 이보다 가까우면 버스 안내 대신 '걸어가세요'
-BUS_XFER_CHECK_MIN = 35.0      # 바로 가는 버스가 이 시간(분)보다 오래 걸릴 때만 '갈아타는 방법'도 계산 (갈아타기는 20분 넘게 빠를 때만 보여 주므로)
+BUS_SLOW_MIN = 30.0            # [2026-12-23] 바로 가는 버스가 이 시간(분)보다 오래 걸리면 다른 방법(갈아타기·다른 버스·택시·걷기)도 함께 보여 줌
+BUS_WIDE_STOP_M = 1300         # 그때 '조금 더 걸어서 타는 다른 버스'를 찾는 거리
+BUS_XFER_CHECK_MIN = 30.0      # 바로 가는 버스가 이 시간(분)보다 오래 걸릴 때만 '갈아타는 방법'도 계산 ([2026-12-23] 35 → 30: 오래 걸릴 때 갈아타기도 보여 주려고)
 BUS_ALT_PLACE_M = 8000.0       # 찾은 장소 근처에 정류장이 없을 때, 같은 이름의 다른 후보를 이 거리 안에서 다시 찾아봄
 # 배를 타야 가는 섬 (버스만으로는 못 감): 이름, (남, 북, 서, 동), 배 타는 곳
 FERRY_ISLANDS = [
@@ -4688,6 +4690,35 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
             if place_note: _xr["place_note"] = place_note; _xr["note"] = f"{place_note} {_xr.get('note') or ''}".strip()
             return _xr
         faster_xfer = [x for x in xfers if opts and x["rank"] + 20 < opts[0]["rank"]][:2]   # 갈아타면 20분 넘게 빠를 때만 같이 알려 줌
+        # [2026-12-23] 버스가 오래 걸리면(드물게 다니는 버스 등) 네이버 지도처럼 다른 방법도 같이 보여 줌
+        #  왜: 헤리스가든 → 제주대에서 하루 11회 다니는 473번 하나만 안내해서 '기다리는 시간 약 44분 포함 61분'만 나왔음.
+        #  → 갈아타는 방법은 조금이라도 빠르면 보여 주고, 조금 더 걸어서 타는 다른 버스와 택시·걷기 어림값도 함께
+        slow = bool(opts) and not route_no and opts[0]["cost"] >= BUS_SLOW_MIN
+        alt_ways = []
+        if slow:
+            seen_no = {o["route"]["no"] for o in opts}
+            try:
+                wide = bus.plan(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"], radii=(BUS_WIDE_STOP_M,), max_options=6)
+            except Exception:
+                wide = []
+            for o in wide:
+                if o["route"]["no"] not in seen_no and o["cost"] + 5 < opts[0]["cost"] and len(opts) < 6:
+                    opts.append(o); seen_no.add(o["route"]["no"])
+            # 더 걸어서 타는 버스가 훨씬 빠르면 그 버스를 먼저 안내하고, 30분 넘게 더 걸리는 버스는 빼서 목록을 짧게
+            opts.sort(key=lambda o: o["rank"])
+            opts = [opts[0]] + [o for o in opts[1:] if o["cost"] <= opts[0]["cost"] + 30][:3]
+            slow = opts[0]["cost"] >= BUS_SLOW_MIN
+            faster_xfer = ([x for x in xfers if x["rank"] < opts[0]["rank"]] if slow
+                           else [x for x in xfers if x["rank"] + 20 < opts[0]["rank"]])[:2]
+        if slow:
+            try:
+                import trip_zh
+                road_m = haversine_distance(s_info["lat"], s_info["lng"], e_info["lat"], e_info["lng"]) * 1.3
+                lo, hi, night = trip_zh.taxi_fare(road_m, datetime.now(timezone(timedelta(hours=9))).hour)
+                alt_ways.append({"kind": "taxi", "min": max(3, int(round(road_m / 1000.0 / (25.0 if road_m < 5000 else 35.0) * 60))), "km": round(road_m / 1000.0, 1),
+                                 "fare_lo": lo, "fare_hi": hi, "night": night})
+            except Exception as e_:
+                print(f"⚠️ [버스] 택시 어림 실패: {e_}")
         if not opts:
             msg = (f"{route_no}번 버스로 갈아타지 않고 가는 방법을 찾지 못했어요." if route_no else
                    "출발지와 목적지 근처(약 900m 안)를 함께 지나는 버스를 찾지 못했어요. 갈아타야 하는 거리일 수 있어요.")
@@ -4711,6 +4742,8 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
         _note = "버스 타는 시간은 버스 종류별 평균 속도로 어림한 값이고, 기다리는 시간은 배차 간격의 절반으로 잡았어요 (실제 도착 시간은 정류장 안내판이나 버스 정보 앱으로 확인)."
         if _walk_faster:
             _note = (f"걸어가면 약 {_walk_min}분(어림)이라, 기다리는 시간까지 약 {int(round(best['cost']))}분 걸리는 버스보다 걷는 게 빠를 수 있어요. " + _note)
+        if slow and _direct <= WALK_MAX_M:
+            alt_ways.append({"kind": "walk", "min": _walk_min, "km": round(_direct * 1.3 / 1000.0, 1)})
         if place_note: _note = f"{place_note} {_note}"
         return {"success": True, "mode": "bus", "start": s_info["name"], "end": e_info["name"],
                 "walk_est_min": _walk_min, "walk_faster": _walk_faster, "place_note": place_note,
@@ -4725,6 +4758,7 @@ def bus_trip(request: Request, end: str = Query(...), start: str = Query(None), 
                 "arrivals": legs[4],       # [2026-10-30] 탈 정류장에 지금 오는 버스 (TAGO 실시간)
                 "transfer_options": [_bus_transfer_brief(x) for x in faster_xfer],
                 "other_options": [_bus_option_brief(o) for o in opts[1:]],
+                "slow": slow, "alt_ways": alt_ways,     # [2026-12-23] 오래 걸릴 때 택시·걷기 어림값
                 "note": _note,
                 "processing_time_sec": round((datetime.now() - t0).total_seconds(), 2)}
     finally:

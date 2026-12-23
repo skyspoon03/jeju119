@@ -2415,10 +2415,18 @@
       esc(L(`${stopBase(x.legs[0].alight_stop.name)}에서 갈아타기 · 전체 약 ${x.total_min_est}분`, `在「${stopBase(x.legs[0].alight_stop.name)}」换乘 · 全程约 ${x.total_min_est} 分钟`)) + '</li>';
     const others = d.other_options || [];
     const fast = (d.transfer_options || []).map(x => `<li>${L('⚡ 갈아타면 더 빨라요: ', '⚡ 换乘更快：')}</li>` + xferLine(x)).join('');
-    $('bOtherBlock').style.display = others.length || fast ? 'block' : 'none';
+    // [2026-12-23] 버스가 오래 걸리면 택시·걷기 어림값도 같이 (네이버 지도처럼 다른 방법을 한눈에)
+    const won = n => Number(n).toLocaleString('ko-KR');
+    const ways = (d.alt_ways || []).map(w => w.kind === 'taxi'
+      ? `<li>🚕 ${esc(L(`택시 약 ${w.min}분 · 대략 ${won(w.fare_lo)}~${won(w.fare_hi)}원${w.night ? ' (심야)' : ''} · 약 ${w.km}km (어림)`,
+                         `出租车约 ${w.min} 分钟 · 约 ${won(w.fare_lo)}~${won(w.fare_hi)} 韩元${w.night ? '（深夜）' : ''} · 约 ${w.km} 公里（估算）`))}</li>`
+      : `<li>🚶 ${esc(L(`걸어서 약 ${w.min}분 · 약 ${w.km}km (어림)`, `步行约 ${w.min} 分钟 · 约 ${w.km} 公里（估算）`))}</li>`).join('');
+    const oh = $('bOtherBlock').querySelector('h2');
+    if (oh) oh.textContent = ways ? L('버스가 오래 걸려요 · 다른 방법도 있어요', '公交耗时较长 · 也可以选择其他方式') : L('이 버스도 갈 수 있어요', '也可以坐这些公交');
+    $('bOtherBlock').style.display = others.length || fast || ways ? 'block' : 'none';
     $('bOthers').innerHTML = (xfer ? others.map(xferLine).join('') : others.map(x => `<li><span class="busno">${esc(x.route_no)}${L('번', '路')}</span> ` +
       esc([busDir(x), L(`${x.n_stops}정거장 · 약 ${x.total_min_est}분`, `坐 ${x.n_stops} 站 · 全程约 ${x.total_min_est} 分钟`),
-           stopBase(x.board_stop.name) !== stopBase(bd.name) ? L(`${stopBase(x.board_stop.name)}에서 타기`, `在「${stopBase(x.board_stop.name)}」上车`) : ''].filter(Boolean).join(' · ')) + '</li>').join('')) + fast;
+           stopBase(x.board_stop.name) !== stopBase(bd.name) ? L(`${stopBase(x.board_stop.name)}에서 타기`, `在「${stopBase(x.board_stop.name)}」上车`) : ''].filter(Boolean).join(' · ')) + '</li>').join('')) + fast + ways;
     if (bd.id) {
       $('bArrRefresh').onclick = e => { e.preventDefault(); refreshArrivals(bd.id, want); };
       arrTimer = setInterval(() => { if (!document.hidden && $('busResult').style.display === 'block') refreshArrivals(bd.id, want); }, 30000);

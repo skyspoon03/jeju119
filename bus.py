@@ -553,13 +553,13 @@ def _better_board(rank, route, pa, w1, cur):
     return rank < cur["rank"]
 
 
-def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
+def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3, radii=None):
     """출발지 → (걸어서) 탈 정류장 → 버스 → 내릴 정류장 → (걸어서) 목적지. 환승 없는 경우만.
     route_no 를 주면 그 번호 버스만 봄. 반환: 좋은 순서대로 안을 최대 max_options개"""
     if not BUS.get("ready"): return []
     want = _norm_no(route_no) if route_no else None
     best = {}
-    for radius in NEAR_STOP_M:
+    for radius in (radii or NEAR_STOP_M):      # radii: [2026-12-23] 오래 걸릴 때 '조금 더 걸어서 타는 다른 버스'를 찾을 때만 넓게
         near_s, near_e = _near(s_lat, s_lng, radius), _near(e_lat, e_lng, radius)
         if not near_s or not near_e: continue
         e_walk = dict(near_e)
