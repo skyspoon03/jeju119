@@ -151,6 +151,9 @@ def _download():
 def _build(data):
     stops, routes = {}, []
     for r in data["routes"]:
+        for k in ("start", "end"):      # 버스 방향 글('○○ → △△ 방향')에도 '가상정류소'가 나오지 않게
+            if "버스터미널(가상정류소)" in (r.get(k) or ""):
+                r[k] = r[k].replace("(가상정류소)", "(출발)")
         for s in r["stops"]:
             # [2026-12-23] 화면에 '가상정류소'라고 나오지 않게 (실제로 버스가 출발하는 터미널) — _no_board 참고
             if "버스터미널(가상정류소)" in (s.get("name") or ""):
