@@ -152,6 +152,9 @@ def _build(data):
     stops, routes = {}, []
     for r in data["routes"]:
         for s in r["stops"]:
+            # [2026-12-23] 화면에 '가상정류소'라고 나오지 않게 (실제로 버스가 출발하는 터미널) — _no_board 참고
+            if "버스터미널(가상정류소)" in (s.get("name") or ""):
+                s["name"] = s["name"].replace("(가상정류소)", "(출발)")
             stops.setdefault(s["id"], {"id": s["id"], "name": s["name"], "no": s["no"], "lat": s["lat"], "lng": s["lng"]})
         routes.append(r)
     ids = list(stops)
@@ -528,6 +531,25 @@ def board_sched(route, a, b=None, after_min=0.0):
             "trips_per_day": len(trips)}
 
 
+# [2026-12-23] 같은 버스를 앞 정류장에서 탈 수 있으면 그쪽을 고름
+#  왜: 세컨드밀(제주버스터미널 바로 옆) → 렛츠런파크에서, 253번이 터미널에서 출발하는데도
+#      다음 정류장 동산교까지 걸어가라고 했음. 어림 계산으로 0.7분 빨랐을 뿐인데, 버스를 쫓아가는 셈이라 놓칠 수 있고
+#      앉아 가기도 어려움 → 버스가 처음 출발하는 정류장(터미널 등)은, 걷는 거리가 거의 같고(150m 안)
+#      어림 시간 차이가 3분 안이면 그곳에서 타기. 중간 정류장끼리는 예전처럼 더 빠른 곳
+BOARD_EARLY_MIN = 3.0
+BOARD_EARLY_WALK_M = 150
+
+
+def _better_board(rank, route, pa, w1, cur):
+    """같은 번호 버스 후보 중 지금 것(rank, route, pa, w1)이 지금까지 고른 cur 보다 나은지"""
+    if cur["route"].get("id") == route.get("id") and cur.get("_pa") is not None:
+        if pa == 0 and cur["_pa"] > 0 and w1 <= cur["walk1_m"] + BOARD_EARLY_WALK_M:
+            return rank < cur["rank"] + BOARD_EARLY_MIN       # 출발 정류장: 조금 느려도 고름
+        if cur["_pa"] == 0 and pa > 0 and w1 + BOARD_EARLY_WALK_M >= cur["walk1_m"]:
+            return rank < cur["rank"] - BOARD_EARLY_MIN       # 이미 출발 정류장을 골랐으면, 확실히 빠를 때만 바꿈
+    return rank < cur["rank"]
+
+
 def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
     """출발지 → (걸어서) 탈 정류장 → 버스 → 내릴 정류장 → (걸어서) 목적지. 환승 없는 경우만.
     route_no 를 주면 그 번호 버스만 봄. 반환: 좋은 순서대로 안을 최대 max_options개"""
@@ -561,10 +583,10 @@ def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
                     cost = (w1 + w2) / 67.0 + ride_t + wait
                     rank = cost + (OFF_HOURS_PENALTY_MIN if off else 0)
                     key = r["no"]
-                    if key not in best or rank < best[key]["rank"]:
+                    if key not in best or _better_board(rank, r, pa, w1, best[key]):
                         best[key] = {"cost": cost, "rank": rank, "route": r, "board": r["stops"][pa], "alight": s2,
                                      "n_stops": pb - pa, "walk1_m": int(w1), "walk2_m": int(w2), "ride_m": int(ride),
-                                     "_bs": bs, "_off": off, "_wait": wait}
+                                     "_bs": bs, "_off": off, "_wait": wait, "_pa": pa}
         if best: break
     opts = sorted(best.values(), key=lambda o: o["rank"])[:max_options]
     for o in opts:
@@ -574,6 +596,7 @@ def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
         o["wait_min"], o["interval_text"] = _wait_min(o["route"])
         o["kind"] = kind_of(o["route"]["no"])
         o["off_hours"] = o.pop("_off")
+        o.pop("_pa", None)
         bs = o.pop("_bs"); wt = o.pop("_wait")
         if bs:
             o["timetable"] = bs
@@ -591,6 +614,10 @@ def plan(s_lat, s_lng, e_lat, e_lng, route_no=None, max_options=3):
 #  한 번에 가는 버스가 없을 때: 출발지 근처에서 버스 A → (같은 정류장이거나 걸어서 300m 안 정류장) → 버스 B → 목적지 근처
 def _no_board(stop):     # 타면 안 되는 정류장: 내리기만 하는 곳, 시스템용 가상 정류장
     n = stop.get("name") or ""
+    # [2026-12-23] 시외버스(251·253·282번 등)는 실제로 버스터미널에서 출발하는데, TAGO 는 그 첫 정류장을
+    #  '제주버스터미널(가상정류소)'로 적어 둠. 이걸 '타면 안 되는 곳'으로 빼서, 터미널 바로 앞에서도
+    #  다음 정류장(동산교 등)까지 걸어가라고 안내했음 → 버스터미널 가상정류소에서는 탈 수 있게 함
+    if "버스터미널(가상" in n: return False
     return "하차전용" in n or "가상" in n
 
 
